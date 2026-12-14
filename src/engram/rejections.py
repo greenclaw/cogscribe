@@ -36,7 +36,8 @@ REGEX_SHA = hashlib.sha256(f"{REJECTION.pattern}\0{QUOTED.pattern}\0{REJECTION.f
 
 
 def is_rejection(line: str) -> bool:
-    return bool(REJECTION.search(QUOTED.sub(" ", line)))
+    # whitespace collapsed first: the fixed-width lookbehinds ("not ", "не ") then also see "not  rejected"
+    return bool(REJECTION.search(one_line(QUOTED.sub(" ", line))))
 
 
 def lines(note) -> list[str]:

@@ -57,9 +57,22 @@ def test_lines_extracts_english_and_russian_markers():
     assert rejections.lines(ru) == ["Отклонено (2026-12-02): переход с uv на Poetry - остаёмся на uv."]
     for line in ("Не предлагать Redis для кэша.", "не предлагай снова pip", "владелец отклонил вариант B"):
         assert rejections.is_rejection(line), line
-    for line in ("Предложение не отклонено, ждём ответа.", "a rejection of the PR", "pnpm 10 rejects it",
+    for line in ("Предложение не отклонено, ждём ответа.", "not  rejected", "not\nrejected", "не\tотклонено",
+                 "a rejection of the PR", "pnpm 10 rejects it",
                  "the gate rejected 8 of 17 defects", 'never call it "rejected"'):
         assert not rejections.is_rejection(line), line
+
+
+def test_rejection_rows_read_as_invalidated_to_an_older_release(tmp_path, monkeypatch):
+    # The previous release has no `kind`: its recall skips rows with "invalidated", so it never prints a
+    # rejection row as an ordinary hit on an upgraded index. Fake vectors: no model needed.
+    monkeypatch.setattr(store, "Embedder", lambda: type("E", (), {"encode": lambda self, t: np.ones((len(t), 4), dtype=np.float32) / 2})())
+    mem = _store(tmp_path)
+    store.build_index(mem)
+    meta = store._load(mem)[1]
+    rows = [m for m in meta if m.get("kind") == "rejection"]
+    assert rows and all(m["invalidated"] for m in rows)
+    assert not any(m["invalidated"] for m in meta if m.get("kind") is None and m["name"] != "k8s")
 
 
 def test_invalidated_note_contributes_no_rows():

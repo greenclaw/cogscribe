@@ -25,7 +25,7 @@ BODY_HEAD = 500  # chars of body embedded alongside the description
 # Index layout version + the rejection-marker regex digest, stamped on every meta.json row: an index from
 # older code or another regex is stale, so it rebuilds once (vector reuse embeds only the new rows).
 # ponytail: per-row, not a top-level key — meta.json stays a list the previous release can still read.
-INDEX_STAMP = f"2:{rejections.REGEX_SHA}"
+INDEX_STAMP = f"3:{rejections.REGEX_SHA}"
 
 # Abstention floor on RAW cosine: drop hits below it so an unrelated query returns nothing rather than
 # a confidently-wrong top hit. Conservative by design — bge-m3's relevant/irrelevant cosine bands
@@ -172,7 +172,9 @@ def _build(mem_dir: Path, reuse: bool = True) -> int:
             "type": n.type,
             "importance": note_importance(n),
             "updated": updated.isoformat(),
-            "invalidated": bool(n.invalidated_by),
+            # A rejection row reads as invalidated to a release without `kind`, whose recall skips it, so an
+            # older binary on an upgraded index never prints it as a hit (new code selects rows by `kind`).
+            "invalidated": bool(n.invalidated_by) or line is not None,
             "mtime_ns": st.st_mtime_ns,
             "size": st.st_size,
             "key": key,
