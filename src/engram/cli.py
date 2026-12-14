@@ -197,20 +197,28 @@ def main(argv=None) -> int:
             from engram.store import recall
 
             try:
-                hits = recall(args.dir, prompt, k=args.k)
+                found = recall(args.dir, prompt, k=args.k)
             except MemoryNoteError as e:  # a bad note slipped past the write guard (Bash/python write)
                 why = " ".join(str(e).split())[:300]  # note-controlled text: one bounded line
                 print(f"engram: semantic recall is OFF for this project until this memory note is fixed — {why}. "
                       f"Fix its frontmatter ({QUOTE_HINT}).")
                 return 0
-            if hits:
+            out = []
+            for h in found:
+                # collapse whitespace/newlines: a note's text is untrusted, and a raw newline would
+                # inject a fake extra hit line into the agent's context (prompt injection via memory).
+                name = " ".join(str(h.name).split())
+                desc = " ".join(str(h.description).split())
+                out.append(f"- [{h.type}] {name} — {desc} ({h.path})")
+            try:  # recorded rejections on the prompt's topic; a failure here leaves the hits as they are
+                from engram.rejections import surface
+
+                out += surface(found)
+            except Exception as e:  # noqa: BLE001
+                print(f"engram hook: rejections: {e}", file=sys.stderr)
+            if out:
                 print("engram semantic recall (background context; verify before asserting — read the full note at its path if it matters):")
-                for h in hits:
-                    # collapse whitespace/newlines: a note's text is untrusted, and a raw newline would
-                    # inject a fake extra hit line into the agent's context (prompt injection via memory).
-                    name = " ".join(str(h.name).split())
-                    desc = " ".join(str(h.description).split())
-                    print(f"- [{h.type}] {name} — {desc} ({h.path})")
+                print("\n".join(out))
         except Exception as e:  # noqa: BLE001
             print(f"engram hook: {e}", file=sys.stderr)
         return 0

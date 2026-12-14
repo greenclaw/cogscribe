@@ -1,0 +1,84 @@
+"""Recorded rejections surfaced at prompt time by `engram hook`.
+
+A rejection entry is one whole note line (or the description) carrying a rejection marker, embedded as
+`<note name>: <line>` (the line alone loses its referent). Entries are extra rows of the recall index
+(kind 'rejection'), so they share its staleness check, lock and vector reuse; normal recall skips them.
+The hook prints the ones whose raw cosine with the prompt clears a floor: a false surface only costs
+context, so the floor sits lower than a reply-side judge would need (REJECT-1: one cosine score can't
+tell a re-proposal from the accepted alternative, so the check moved to the prompt).
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+
+MAX_LINES = 3
+CUT = 300
+# Calibrated on .horde/tasks/REJECT-2 (untracked: real stores + transcripts), see CLAUDE.md hook entry.
+DEFAULT_SURFACE_FLOOR = "0.525"
+
+QUOTED = re.compile(r'«[^»\n]*»|"[^"\n]*"|`[^`\n]*`')  # quoted words are mentions, not the line's claim
+# A line that records a rejection: "do not / don't / never (re-)propose|suggest|offer|recommend", an
+# owner/maintainer/user rejecting, a bare "rejected" (not "not rejected", "a rejection", "pnpm 10 rejects",
+# "the gate rejected 8 of 17"), and the Russian forms ("отклонено", "не предлагать"). Calibrated on the
+# owner's real store lines (REJECT-1).
+REJECTION = re.compile(
+    r"\b(?:do\s+not|don['’]t|never)\s+(?:re-?)?(?:propose|suggest|offer|recommend)"
+    r"|\b(?:owner|maintainer|user)\b[^.;\n]{0,40}?\breject(?:s|ed|ing)\b"
+    r"|(?<!not )\brejected\b(?!\s+\d)"
+    r"|(?<!не )\bотклон\w*"
+    r"|\bне\s+(?:пере)?предлага(?:ть|й)",
+    re.IGNORECASE,
+)
+# Part of the index version stamp: a marker change re-extracts every store once.
+REGEX_SHA = hashlib.sha256(f"{REJECTION.pattern}\0{QUOTED.pattern}\0{REJECTION.flags}".encode()).hexdigest()[:12]
+
+
+def is_rejection(line: str) -> bool:
+    return bool(REJECTION.search(QUOTED.sub(" ", line)))
+
+
+def lines(note) -> list[str]:
+    """The note's rejection lines (description first, then body lines, stripped, deduplicated);
+    none for an invalidated note."""
+    if note.invalidated_by:
+        return []
+    out = []
+    for line in [note.description, *note.body.splitlines()]:
+        line = line.strip()
+        if line and line not in out and is_rejection(line):
+            out.append(line)
+    return out
+
+
+def one_line(s) -> str:
+    return " ".join(str(s).split())  # untrusted note text: no raw newline may forge an extra context line
+
+
+def floor() -> float:
+    raw = os.environ.get("ENGRAM_REJECT_SURFACE_FLOOR", DEFAULT_SURFACE_FLOOR)  # read at use
+    try:
+        return float(raw)
+    except ValueError as e:
+        raise ValueError(f"ENGRAM_REJECT_SURFACE_FLOOR must be a number, got {raw!r}") from e
+
+
+def surface(found) -> list[str]:
+    """Hook lines for the rejection rows of a `store.recall` result (`store.Hits`) that clear the floor,
+    best first, at most MAX_LINES. A line already printed in its own note's hit (a description that is
+    the rejection) is skipped."""
+    tau = floor()
+    shown = {}
+    for h in found:
+        shown.setdefault(h.path, []).append(f"{one_line(h.name)} — {one_line(h.description)}")
+    out = []
+    for cos, m in sorted(found.rejections(), key=lambda r: -r[0]):
+        if cos < tau or len(out) == MAX_LINES:
+            break
+        text = one_line(m["text"])
+        line = one_line(m["description"])
+        if any(line in s for s in shown.get(m["path"], [])):
+            continue
+        out.append(f"- [rejected] {text[:CUT]} ({one_line(m['path'])})")
+    return out
