@@ -28,6 +28,16 @@ def _in_store(path: Path) -> bool:
     return False
 
 
+def _overdue(path: str) -> str:
+    """' — overdue: …' for a list note's recall hit line; '' for other notes or on any failure."""
+    try:
+        from engram.listnote import overdue_suffix
+
+        return overdue_suffix(Path(path).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 — the hit line prints unchanged
+        return ""
+
+
 def check_note() -> int:
     """PreToolUse hook on Write/Edit: refuse a memory note engram can't read (exit 2, reason on stderr →
     Claude rewrites it). Never blocks on its own failure. Registered with an `if` path filter, so it
@@ -45,8 +55,13 @@ def check_note() -> int:
         if path.suffix != ".md" or path.name == "MEMORY.md" or not _in_store(path):
             return 0
         new = inp.get("new_string") or ""
+        before = None  # the note on disk, for the list-flag rule
         if data.get("tool_name") == "Write":
             text = inp.get("content") or ""
+            try:
+                before = path.read_text(encoding="utf-8")
+            except (OSError, ValueError):  # absent or unreadable: nothing to compare against
+                pass
         elif data.get("tool_name") == "Edit":
             old = inp.get("old_string") or ""
             if not old:  # Edit with an empty old_string creates the file
@@ -54,7 +69,7 @@ def check_note() -> int:
                     return 0
                 text = new
             else:
-                text = path.read_text(encoding="utf-8")
+                text = before = path.read_text(encoding="utf-8")
                 if old not in text:  # Claude Code's Edit also matches curly quotes as straight ones
                     text = text.translate(_STRAIGHT)
                     if old not in text:
@@ -63,13 +78,22 @@ def check_note() -> int:
         else:
             return 0
         text = text.replace("\r\n", "\n")  # what read_text gives the indexer on disk
+        from engram import listnote
         from engram.core import frontmatter_error
 
         err = frontmatter_error(text, path)
-    except Exception:  # noqa: BLE001 — a guard bug must never block a write
+        problems = [] if err else listnote.violations(text, before)
+    except Exception as e:  # noqa: BLE001 — a guard bug must never block a write, but must show
+        why = " ".join(f"{type(e).__name__}: {e}".split())
+        print(f"engram check-note: internal error, not checked: {why}", file=sys.stderr)
         return 0
     if err:
         print(f"engram: memory note frontmatter is not valid — {err}", file=sys.stderr)
+        return 2
+    if problems:
+        print(f"engram: {path.name} is a list note (list: true) and breaks its rules:", file=sys.stderr)
+        for p in problems:
+            print(f"  {p}", file=sys.stderr)
         return 2
     return 0
 
@@ -210,7 +234,7 @@ def main(argv=None) -> int:
                     # inject a fake extra hit line into the agent's context (prompt injection via memory).
                     name = " ".join(str(h.name).split())
                     desc = " ".join(str(h.description).split())
-                    print(f"- [{h.type}] {name} — {desc} ({h.path})")
+                    print(f"- [{h.type}] {name} — {desc} ({h.path}){_overdue(h.path)}")
         except Exception as e:  # noqa: BLE001
             print(f"engram hook: {e}", file=sys.stderr)
         return 0
