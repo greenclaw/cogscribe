@@ -12,9 +12,11 @@ from engram.core import MemoryNoteError, _split_frontmatter
 
 _ID_CHARS = r"A-Za-z0-9._#/-"
 _ITEM_ID = re.compile(rf"- ([A-Za-z0-9#][{_ID_CHARS}]*):")
-_DUE = re.compile(r"\bdue:[ \t]*(\d{4}-\d{2}-\d{2})\b")
-_DONE = re.compile(r"\b(?:DONE|CLOSED|RESOLVED|FIXED|ГОТОВО|ЗАКРЫТО|СДЕЛАНО)\b|[✅✔☑]|\[[xX]\]|~~")
-_TOKEN = re.compile(f"[{_ID_CHARS}]+")
+_DUE = re.compile(r"\bdue:\s*(\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)  # \s: a no-break space too
+# Marker words are whole words that are not part of an id-like token (FIXED-auth, done-DONE stay ids);
+# a trailing '.' ends a sentence ("DONE.") unless a word char follows it (FIXED.v2).
+_DONE = re.compile(r"(?<![\w.#/-])(?:DONE|CLOSED|RESOLVED|FIXED|ГОТОВО|ЗАКРЫТО|СДЕЛАНО)(?![\w#/-]|\.\w)"
+                   r"|[✅✔☑]|\[[xX]\]|~~")
 
 
 def _meta_body(text: str) -> tuple[dict, str]:
@@ -96,25 +98,36 @@ def violations(text: str, before: str | None = None) -> list[str]:
                        f"(an event trigger may stay in the text, the date is still required)")
         elif due is None:
             out.append(f"{where}: due date '{raw}' is not a valid calendar date — fix it as YYYY-MM-DD")
-    tokens = set()
-    for t in _TOKEN.findall(str(meta.get("description", ""))):
-        tokens |= {t.lower(), t.rstrip(".").lower()}
-    named = sorted({s[0] for k, s in seen.items() if k in tokens}, key=str.lower)
+    named = _named_ids(str(meta.get("description", "")), [s[0] for s in seen.values()])
     if len(named) >= 2:
         out.append(f"description names items {', '.join(repr(i) for i in named)} — "
                    f"describe what the list is for, never which items it holds")
     return out
 
 
+def _named_ids(desc: str, ids: list[str]) -> list[str]:
+    """The ids `desc` names as whole tokens, case-insensitive. A token boundary is anything but a letter,
+    digit, '_' or '-' (so smoke/deploy-check names both, smoke-api doesn't name smoke). Longest ids match
+    first and blank their span, so id deploy/api doesn't also count as id deploy."""
+    named = []
+    for iid in sorted(ids, key=len, reverse=True):
+        pat = re.compile(rf"(?<![\w-]){re.escape(iid)}(?![\w-])", re.IGNORECASE)
+        desc, n = pat.subn(lambda m: " " * len(m.group(0)), desc)
+        if n:
+            named.append(iid)
+    return sorted(named, key=str.lower)
+
+
 def overdue_ids(text: str, today: date) -> list[str]:
-    """Ids of a list note's items whose due date is before `today` (in order, unique); [] for other notes."""
+    """Ids of a list note's items whose due date is before `today` (in order, unique ignoring case); [] for other notes."""
     meta, body = _meta_body(text)
     if not _is_list(meta):
         return []
-    ids = []
+    ids, seen = [], set()  # case-insensitive, like the duplicate-id rule
     for _, line, _ in _items(body, 1):
         m, (_, due) = _ITEM_ID.match(line), _due(line)
-        if m and due and due < today and m.group(1) not in ids:
+        if m and due and due < today and m.group(1).lower() not in seen:
+            seen.add(m.group(1).lower())
             ids.append(m.group(1))
     return ids
 

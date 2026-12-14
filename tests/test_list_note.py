@@ -9,7 +9,8 @@ from test_note_guard import _check, _store_path
 
 from engram import listnote
 from engram.cli import main
-from engram.store import Hit
+from engram.embed import model_available
+from engram.store import Hit, build_index
 
 PAST = (date.today() - timedelta(days=3)).isoformat()
 FUTURE = (date.today() + timedelta(days=30)).isoformat()
@@ -195,6 +196,64 @@ def test_hook_line_is_unchanged_when_the_list_note_cannot_be_read(tmp_path, monk
     mem.mkdir()
     _, lines = _hook(monkeypatch, capsys, mem, [_hit(mem / "gone.md")])
     assert lines[1] == f"- [project] post-release — open checks to run after a release ({mem / 'gone.md'})"
+
+
+# --- risk-check round -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("desc", ["covers smoke/deploy-check", "covers smoke.deploy-check", "SMOKE, deploy-check."])
+def test_description_naming_ids_joined_by_id_chars_is_refused(tmp_path, monkeypatch, capsys, desc):
+    body = f"- smoke: run the smoke due: {FUTURE}\n- deploy-check: check the deploy due: {FUTURE}\n"
+    head = HEAD.replace("open checks to run after a release", desc)
+    rc, _, err = _check(monkeypatch, capsys, _w(tmp_path, head + body))
+    assert rc == 2 and "description names items 'deploy-check', 'smoke'" in err
+
+
+@pytest.mark.parametrize("desc", ["smoke-api checks after a release", "the deploy/api checks"])
+def test_description_naming_one_id_that_contains_another_passes(tmp_path, monkeypatch, capsys, desc):
+    body = (f"- smoke: a due: {FUTURE}\n- smoke-api: b due: {FUTURE}\n"
+            f"- deploy: c due: {FUTURE}\n- deploy/api: d due: {FUTURE}\n")
+    head = HEAD.replace("open checks to run after a release", desc)
+    assert _check(monkeypatch, capsys, _w(tmp_path, head + body)) == (0, "", "")
+
+
+@pytest.mark.parametrize("item", [f"- FIXED-auth: recheck the auth fix due: {FUTURE}\n",
+                                  f"- done-DONE: x due: {FUTURE}\n",
+                                  f"- auth: see FIXED-auth and FIXED.v2 notes due: {FUTURE}\n"])
+def test_marker_word_inside_an_id_is_not_a_done_marker(tmp_path, monkeypatch, capsys, item):
+    assert _check(monkeypatch, capsys, _w(tmp_path, HEAD + item)) == (0, "", "")
+
+
+@pytest.mark.parametrize("item", [f"- DONE: smoke due: {FUTURE}\n", f"- smoke: ran it (DONE). due: {FUTURE}\n",
+                                  f"- smoke: FIXED. due: {FUTURE}\n"])
+def test_marker_word_as_id_or_in_prose_is_refused(tmp_path, monkeypatch, capsys, item):
+    rc, _, err = _check(monkeypatch, capsys, _w(tmp_path, HEAD + item))
+    assert rc == 2 and "done marker" in err
+
+
+@pytest.mark.parametrize("due", [f"Due: {FUTURE}", f"DUE:{FUTURE}", f"due:\u00a0{FUTURE}"])
+def test_due_label_case_and_no_break_space_are_accepted(tmp_path, monkeypatch, capsys, due):
+    assert _check(monkeypatch, capsys, _w(tmp_path, HEAD + f"- smoke: run it {due}\n")) == (0, "", "")
+
+
+def test_overdue_ids_are_unique_ignoring_case():
+    text = HEAD + f"- smoke: a due: {PAST}\n- Smoke: b due: {PAST}\n- other: c Due: {PAST}\n"
+    assert listnote.overdue_ids(text, date.today()) == ["smoke", "other"]
+
+
+@pytest.mark.skipif(not model_available(), reason="bge-m3 not in local HF cache")
+def test_overdue_shows_when_the_index_was_built_with_a_relative_dir(tmp_path, monkeypatch, capsys):
+    """The index records paths in the --dir form it was built with; recall rebuilds when the hook's --dir
+    form differs (store._is_stale compares paths), so the hit path is readable from the hook."""
+    mem = tmp_path / "memory"
+    mem.mkdir()
+    (mem / "list.md").write_text(HEAD + GOOD_BODY)
+    monkeypatch.chdir(tmp_path)
+    build_index("memory")  # relative paths in meta.json
+    monkeypatch.chdir(mem)  # the hook runs elsewhere, with an absolute --dir
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": "which checks are open after a release?"})))
+    main(["hook", "--dir", str(mem)])
+    out = capsys.readouterr().out
+    assert out.rstrip().endswith(" — overdue: #42"), out
 
 
 def test_overdue_skips_items_without_a_valid_date():
