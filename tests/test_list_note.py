@@ -92,6 +92,14 @@ def test_edit_breaking_items_is_refused(tmp_path, monkeypatch, capsys, old, new)
     assert _check(monkeypatch, capsys, _edit(note, old, new))[0] == 2
 
 
+def test_edit_making_the_description_enumerate_items_is_refused(tmp_path, monkeypatch, capsys):
+    note = _store_path(tmp_path)
+    note.write_text(GOOD)
+    rc, _, err = _check(monkeypatch, capsys, _edit(note, "description: open checks to run after a release",
+                                                   'description: "smoke-api and #42"'))
+    assert rc == 2 and "description names items" in err and "frontmatter" not in err
+
+
 def test_edit_of_a_list_note_with_old_violations_is_refused_until_fixed(tmp_path, monkeypatch, capsys):
     note = _store_path(tmp_path)
     note.write_text(GOOD + "- old: closed DONE due: 2026-01-01\n")
