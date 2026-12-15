@@ -87,7 +87,7 @@ def sweep(mem_dir) -> list[dict]:
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
     notes = [n for n in map(parse_note, _iter_notes(mem_dir)) if not n.invalidated_by]
     by_path = {str(n.path): n for n in notes}
-    out = []
+    out, seen = [], set()  # one candidate per unordered pair: two retiring notes near each other pair once
     for n in notes:
         if d := dated_lines(n):
             out.append({"kind": "dated-lines", "key": _key("dated-lines", [n]),
@@ -103,6 +103,9 @@ def sweep(mem_dir) -> list[dict]:
         hits.sort(key=lambda h: h.relevance, reverse=True)
         for h in hits[:NEIGHBOURS]:  # recall already dropped invalidated rows and those below the floor
             nb = by_path[h.path]
+            if frozenset((h.path, str(n.path))) in seen:
+                continue
+            seen.add(frozenset((h.path, str(n.path))))
             out.append({"kind": "retired-subject", "key": _key("retired-subject", [n, nb]),
                         "name": n.name, "path": str(n.path), **r,
                         "neighbour": {"name": nb.name, "path": h.path, "cosine": round(h.relevance, 4)}})

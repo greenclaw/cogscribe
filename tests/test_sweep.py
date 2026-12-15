@@ -85,6 +85,21 @@ def test_corrupt_acks_read_empty_and_missing_store(mem, capsys, tmp_path):
     assert main(["curate", "sweep", "--dir", str(tmp_path / "nope"), "--json"]) == 2
 
 
+def test_ack_and_json_are_exclusive(mem):
+    with pytest.raises(SystemExit):
+        main(["curate", "sweep", "--dir", str(mem), "--json", "--ack", "k"])
+
+
+@needs_model
+def test_two_retiring_neighbours_pair_once(tmp_path, capsys):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "runner-off", "The build runner was switched off", "The build runner was switched off on 2026-12-10.")
+    _write(d, "runner-gone", "The build runner was decommissioned", "The build runner was decommissioned in December.")
+    pairs = [frozenset((c["name"], c["neighbour"]["name"])) for c in _sweep(d, capsys)]
+    assert pairs.count(frozenset(("runner-off", "runner-gone"))) == 1
+
+
 def test_bad_note_fails_loud(mem, capsys):
     (mem / "bad.md").write_text("---\nname: bad\ndescription: [unclosed\n---\nx\n")
     assert main(["curate", "sweep", "--dir", str(mem), "--json"]) == 1

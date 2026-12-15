@@ -146,8 +146,9 @@ def main(argv=None) -> int:
 
     pcw = pcs.add_parser("sweep", help="read-only: list stale-memory candidates (dated lines, retired subjects)")
     pcw.add_argument("--dir", default=None, help="the memory/ dir to sweep (default: auto-memory store)")
-    pcw.add_argument("--json", action="store_true", help="emit candidates as one JSON array")
-    pcw.add_argument("--ack", nargs="+", metavar="KEY", help="hide these candidate keys from later sweeps")
+    pcw_mode = pcw.add_mutually_exclusive_group()
+    pcw_mode.add_argument("--json", action="store_true", help="emit candidates as one JSON array")
+    pcw_mode.add_argument("--ack", nargs="+", metavar="KEY", help="hide these candidate keys from later sweeps")
 
     from engram.wikiskill.cli import add_evolve_parser
 
