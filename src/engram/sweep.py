@@ -10,10 +10,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 
 from engram.core import parse_note
-from engram.store import INDEX_DIR, _atomic_write, _iter_notes, recall
+from engram.store import INDEX_DIR, _atomic_write, _iter_notes, _lock, recall
 
 DATE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
 # Word-start boundary, open end (inflections). Not "removed"/"disabled": too common for unrelated meanings.
@@ -28,7 +29,7 @@ LINE_CAP = 200
 
 
 def _lines(note) -> list[str]:
-    return [s for s in (ln.strip() for ln in [note.description, *note.body.splitlines()]) if s]
+    return [s for s in (ln.strip() for ln in [*note.description.splitlines(), *note.body.splitlines()]) if s]
 
 
 def dated_lines(note) -> dict | None:
@@ -73,10 +74,17 @@ def ack(mem_dir, keys) -> int:
     """Add keys (unknown ones too — they never match). Returns the number of stored keys."""
     if not Path(mem_dir).is_dir():  # no ghost store
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
-    acks = sorted(load_acks(mem_dir) | set(keys))
     f = _acks_file(mem_dir)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write(f, lambda fh: fh.write(json.dumps(acks, indent=0).encode("utf-8")))
+    with _lock(mem_dir):  # concurrent --ack runs must not drop each other's keys
+        old = load_acks(mem_dir)
+        try:
+            raw = f.read_text(encoding="utf-8").strip() if f.exists() else ""
+        except (OSError, ValueError):
+            raw = "?"
+        if not old and raw not in ("", "[]"):
+            print(f"engram curate sweep: {f} was unreadable; earlier acks are lost, starting afresh", file=sys.stderr)
+        acks = sorted(old | set(keys))
+        _atomic_write(f, lambda fh: fh.write(json.dumps(acks, indent=0).encode("utf-8")))
     return len(acks)
 
 

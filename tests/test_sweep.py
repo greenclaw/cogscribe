@@ -85,6 +85,34 @@ def test_corrupt_acks_read_empty_and_missing_store(mem, capsys, tmp_path):
     assert main(["curate", "sweep", "--dir", str(tmp_path / "nope"), "--json"]) == 2
 
 
+def test_multiline_description_lines_count_separately(tmp_path):
+    p = tmp_path / "n.md"
+    p.write_text("---\nname: n\ndescription: |\n  2026-01-01 old rule\n  2026-02-01 new rule\ntype: project\n---\nno dates\n")
+    assert dated_lines(parse_note(p))["dates"] == ["2026-01-01", "2026-02-01"]
+
+
+def test_ack_over_corrupt_file_warns(mem, capsys):
+    (mem / ".engram").mkdir()
+    (mem / ".engram" / "sweep-acks.json").write_text("{not json")
+    assert main(["curate", "sweep", "--dir", str(mem), "--ack", "k1"]) == 0
+    assert "sweep-acks.json" in capsys.readouterr().err
+    assert main(["curate", "sweep", "--dir", str(mem), "--ack", "k2"]) == 0
+    assert capsys.readouterr().err == ""  # a valid file merges silently
+    assert json.loads((mem / ".engram" / "sweep-acks.json").read_text()) == ["k1", "k2"]
+
+
+@needs_model
+def test_neighbours_capped_and_ordered_by_raw_cosine(tmp_path, capsys):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "runner-off", "The build runner was switched off", "The build runner was switched off on 2026-12-10.")
+    for i in range(8):
+        _write(d, f"runner-{i}", f"Build runner how-to {i}", f"Run job {i} on the build runner host.")
+    cands = [c for c in _sweep(d, capsys) if c["name"] == "runner-off"]
+    cos = [c["neighbour"]["cosine"] for c in cands]
+    assert len(cands) == 5 and cos == sorted(cos, reverse=True)
+
+
 def test_ack_and_json_are_exclusive(mem):
     with pytest.raises(SystemExit):
         main(["curate", "sweep", "--dir", str(mem), "--json", "--ack", "k"])
