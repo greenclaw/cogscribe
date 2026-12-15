@@ -15,6 +15,11 @@ Turn session learnings into gated edits of an engram memory store. You adjudicat
 ## Flow
 
 0. Drain the queue: `uv run engram pending list --dir <store>` — sessions the Stop hook queued since the last curation. Read each queued transcript for candidates alongside the live session. After the batch is applied (step 6), `uv run engram pending clear --dir <store> <ids...>` for the sessions you curated.
+0a. Sweep for stale memory: `uv run engram curate sweep --dir <store> --json` — read-only; prints `[]` when there is nothing. Read each candidate note (and neighbour) in full, then decide; sweep ops join the same single change-set and the same apply/gate steps as everything else. Each candidate is an object with `kind`, `key`, `name`, `path`, `lines` (the matching lines, stripped, cut to 200 chars) and:
+   - `dated-lines` (+ `dates`: sorted distinct ISO dates) — when a later dated line supersedes an earlier one (or the description already follows the newer line while the body keeps the old instruction), `UPDATE` the body to drop or rewrite the stale line (git keeps history). Compatible dated incident tags stay as they are (`NOOP`).
+   - `retired-subject` (+ `markers`: the matched retirement words; `neighbour`: `{name, path, cosine}`, one candidate per pair) — when the neighbour describes the retired subject, `INVALIDATE` it with `invalidated_by` = the retiring note's name and relation `retired`. When it also holds mechanics that are still valid, `ADD` a subject-agnostic note carrying them and `UPDATE` every note linking `[[old-name]]` to point at the new note (find them with `grep -rl '\[\[old-name\]\]' <store>`).
+   - Archived notes: the old note keeps its name and file and gets `invalidated_by` — no `history_*.md` names, no archive directory (recall ignores filenames and honours `invalidated_by`).
+   - After the batch is applied, `uv run engram curate sweep --dir <store> --ack <key...>` for the candidates judged `NOOP` (applied edits change the keys by themselves; any later edit of an involved note brings an acked candidate back).
 1. Gather candidates worth remembering: user corrections (especially repeated), hard-won gotchas (dead-end → working path), decisions with rationale, durable workflow lessons. Skip trivia, one-off details, and anything the repo/git history already records.
 2. Per candidate: `uv run engram recall "<candidate>" --dir <store> -k 5 --json`
 3. Adjudicate against the top hits:
@@ -46,7 +51,7 @@ There is no DELETE. Superseded ≠ removed: `INVALIDATE` keeps the note and mark
 
 5. `uv run engram curate apply <cs.json> --dir <store>` — non-interactive it prints the diff and applies nothing.
 6. Show the user that diff verbatim and ask for approval. Approved → re-run with `--yes` (writes + provenance commit). Rejected or amended → revise the change-set and return to step 5.
-7. After an approved apply: propose the affected `MEMORY.md` index-line edits (one-liner per fact) — **show them and get the same explicit approval as step 6 before writing**, then commit `MEMORY.md` and run `uv run engram index --dir <store>`. The index is the one store file engram doesn't manage; it still gets a gate.
+7. After an approved apply: propose the affected `MEMORY.md` index-line edits (one-liner per fact) — **show them and get the same explicit approval as step 6 before writing**, including dropping the line of every note invalidated in this batch and adding the line of every new note — then commit `MEMORY.md` and run `uv run engram index --dir <store>`. The index is the one store file engram doesn't manage; it still gets a gate.
 
 ## Red flags — stop and hand the gate back
 

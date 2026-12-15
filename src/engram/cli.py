@@ -144,6 +144,11 @@ def main(argv=None) -> int:
                      help="auto-approve iff every change's confidence ≥ TAU and no body-UPDATE "
                           "(bench-calibrated, μ−Zσ); otherwise fall back to the interactive gate")
 
+    pcw = pcs.add_parser("sweep", help="read-only: list stale-memory candidates (dated lines, retired subjects)")
+    pcw.add_argument("--dir", default=None, help="the memory/ dir to sweep (default: auto-memory store)")
+    pcw.add_argument("--json", action="store_true", help="emit candidates as one JSON array")
+    pcw.add_argument("--ack", nargs="+", metavar="KEY", help="hide these candidate keys from later sweeps")
+
     from engram.wikiskill.cli import add_evolve_parser
 
     add_evolve_parser(sub)
@@ -258,6 +263,28 @@ def main(argv=None) -> int:
             print(json.dumps(pending.load(args.dir), ensure_ascii=False, indent=2))
         else:  # clear
             print(f"cleared {pending.clear(args.dir, args.ids or None)}")
+    elif args.cmd == "curate" and args.curate_cmd == "sweep":
+        import json
+        import sys
+
+        from engram import sweep
+        from engram.core import MemoryNoteError
+
+        if not Path(args.dir).is_dir():
+            print(f"engram curate sweep: memory dir does not exist: {args.dir}", file=sys.stderr)
+            return 2
+        if args.ack:
+            print(f"acked {len(set(args.ack))} key(s); {sweep.ack(args.dir, args.ack)} stored")
+            return 0
+        try:
+            cands = sweep.sweep(args.dir)
+        except (FileNotFoundError, ValueError, MemoryNoteError) as e:  # as `engram recall`: clean error, exit 1
+            print(f"engram curate sweep: {e}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(cands, ensure_ascii=False, indent=2))
+        elif cands:
+            print(sweep.render(cands))
     elif args.cmd == "curate":
         import sys
 
