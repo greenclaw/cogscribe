@@ -3,6 +3,7 @@
 Model-free parts run always; the neighbour pairing needs bge-m3 and skips without it (like test_recall).
 """
 import json
+from datetime import date
 
 import pytest
 
@@ -106,11 +107,19 @@ def test_neighbours_capped_and_ordered_by_raw_cosine(tmp_path, capsys):
     d = tmp_path / "memory"
     d.mkdir()
     _write(d, "runner-off", "The build runner was switched off", "The build runner was switched off on 2026-12-10.")
-    for i in range(8):
-        _write(d, f"runner-{i}", f"Build runner how-to {i}", f"Run job {i} on the build runner host.")
+    # Closest by raw cosine, but low importance + old date: recall's blended score ranks it down.
+    (d / "runner-status.md").write_text(
+        "---\nname: runner-status\ndescription: The build runner was switched off\ntype: reference\n"
+        "updated: 2020-01-01\n---\nThe build runner was switched off.\n", encoding="utf-8")
+    for i in range(8):  # weaker matches, top importance, dated today
+        (d / f"runner-{i}.md").write_text(
+            f"---\nname: runner-{i}\ndescription: Build runner how-to {i}\ntype: feedback\n"
+            f"updated: {date.today().isoformat()}\n---\nRun job {i} on the build runner host.\n", encoding="utf-8")
+    _write(d, "coffee", "The office coffee machine is on the third floor.")
     cands = [c for c in _sweep(d, capsys) if c["name"] == "runner-off"]
     cos = [c["neighbour"]["cosine"] for c in cands]
     assert len(cands) == 5 and cos == sorted(cos, reverse=True)
+    assert cands[0]["neighbour"]["name"] == "runner-status"
 
 
 def test_ack_and_json_are_exclusive(mem):
