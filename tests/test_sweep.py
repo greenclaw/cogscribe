@@ -441,6 +441,9 @@ def test_bad_note_during_retired_subject_stays_loud(links_store, capsys, monkeyp
     ("see [[#How to apply]] and [[ghost]]", ["ghost"]),                  # same-note heading link
     ("- ```bash\n  cmd [[in-code]]\n  ```\nsee [[ghost]]", ["ghost"]),  # fence opened on a list item
     ("1. ```sh\n   [[in-code]]\n   ```\nsee [[ghost]]", ["ghost"]),
+    ("```\n- ```\n```\nsee [[ghost]]", ["ghost"]),                        # a list-marker line inside a block is code
+    ("- ```bash\n  [[in-code]]\nsee [[ghost]]", ["ghost"]),              # unclosed list-item fence ends with the item
+    ("```\n[[in-code]]\n\nstill code [[in-code2]]", []),                  # unclosed top-level fence runs to the end
 ])
 def test_fences_and_heading_links(tmp_path, capsys, body, dangling):
     d = tmp_path / "memory"

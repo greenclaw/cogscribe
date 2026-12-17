@@ -132,15 +132,22 @@ def _link_target(raw: str) -> str:
 
 def _prose_lines(text: str):
     """scan_lines minus fenced code blocks, with inline code spans blanked: [[x]] in code documents syntax."""
-    fence = None  # the opening marker run; only the same char, at least as long, with nothing after, closes it
+    # fence: the opening run; closed only by a line holding just that char, at least as long (no list marker:
+    # a "- ```" inside a block is code). Opened on a list item, it also ends at the first non-blank line indented
+    # less than the item's content (CommonMark ends the item there), so an unclosed one hides only its item.
+    fence, item_indent = None, 0
     for i, ln in scan_lines(text):
-        m = FENCE.match(ln)
         if fence:
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+            s = ln.strip()
+            if s and set(s) == {fence[0]} and len(s) >= len(fence):
                 fence = None
-            continue
+                continue
+            if not (item_indent and s and len(ln) - len(ln.lstrip()) < item_indent):
+                continue
+            fence = None  # the list item ended; this line is prose again
+        m = FENCE.match(ln)
         if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):  # ```x``` on one line is an inline span
-            fence = m.group(1)
+            fence, item_indent = m.group(1), (m.start(1) if ln.lstrip()[0] not in "`~" else 0)
             continue
         yield i, ln, CODE_SPAN.sub("", ln)
 
