@@ -348,6 +348,43 @@ def test_unrestorable_file_is_named(tmp_path, monkeypatch):
         mem.chmod(0o755)
 
 
+def test_unwritable_single_note_is_not_reported_applied(tmp_path, capsys):
+    # the write fails and leaves the note as in HEAD: that is a failure, not "HEAD already holds the change"
+    from engram.cli import main
+
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    (mem / "a.md").chmod(0o444)
+    cs = tmp_path / "cs.json"
+    cs.write_text(json.dumps({"changes": [{"op": "UPDATE", "target": "a", "description": "changed"}]}))
+    try:
+        assert main(["curate", "apply", str(cs), "--dir", str(mem)]) == 1
+    finally:
+        (mem / "a.md").chmod(0o644)
+    assert "rolled back" in capsys.readouterr().err
+    assert "old desc" in (mem / "a.md").read_text()
+    assert "engram: curate" not in _git(mem, "log", "--format=%s")
+
+
+def test_restore_handles_a_write_cut_inside_a_multibyte_char(tmp_path, monkeypatch):
+    from engram import curate
+
+    mem = tmp_path / "m"
+    _note(mem, "a", body="заметка")
+    _note(mem, "b")
+    before = {n: (mem / f"{n}.md").read_text() for n in ("a", "b")}
+
+    def cut(d, rel, cs):
+        (mem / "a.md").write_bytes("---\nname: a\n---\nза".encode()[:-1])  # half of a Cyrillic char
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(curate, "_commit", cut)
+    with pytest.raises(CurateError, match="rolled back"):
+        apply(mem, {"changes": [{"op": "UPDATE", "target": "a", "description": "x"},
+                                {"op": "UPDATE", "target": "b", "description": "y"}]})
+    assert {n: (mem / f"{n}.md").read_text() for n in ("a", "b")} == before
+
+
 def test_rollback_waits_for_a_journal_holding_the_lock(tmp_path, monkeypatch):
     # a Stop journal holds index.lock and commits our write a moment after our own commit failed
     import threading

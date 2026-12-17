@@ -223,8 +223,9 @@ def _restore(written) -> list[str]:
     stuck = []
     for path, old in written:
         try:
-            current = path.read_text(encoding="utf-8") if path.exists() else None
-            if current == old:
+            # bytes, not text: a write cut short may end inside a multibyte character (Russian notes)
+            current = path.read_bytes() if path.exists() else None
+            if current == (None if old is None else old.encode("utf-8")):
                 continue
             if old is None:
                 path.unlink()
@@ -277,15 +278,17 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
         if current != old:
             raise CurateError(f"{path.name} changed since the diff was shown — re-run curate")
     written = []
+    all_written = False
     try:
         for path, new, old in edits:
             path.parent.mkdir(parents=True, exist_ok=True)  # subdir notes (learnings/...)
-            written.append((path, old))
+            written.append((path, old))  # before the write: a write cut short is restored too
             path.write_text(new, encoding="utf-8")
+        all_written = True
         _commit(d, rel, changeset)
     except (subprocess.SubprocessError, OSError) as e:
         _wait_unlocked(d)  # a Stop journal holding the lock may be committing our write right now
-        if len(written) == len(edits) and _in_head(d, rel):  # it did: restoring would put the tree behind HEAD
+        if all_written and _in_head(d, rel):  # only a _commit failure: restoring would put the tree behind HEAD
             show(f"(the curate commit failed, but HEAD already holds the change: {_git_detail(e)})")
             return True
         stuck = _restore(written)  # no commit → no undo → take the write back
