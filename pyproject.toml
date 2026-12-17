@@ -6,7 +6,7 @@ license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
     "onnxruntime>=1.32.0",
-    "tokenizers>=0.23.3",
+    "tokenizers>=1.0",
     "numpy>=1.26",
     "pyyaml>=6.0.4",
     "huggingface-hub>=2.6.0",

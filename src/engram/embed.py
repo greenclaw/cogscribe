@@ -47,12 +47,15 @@ class Embedder:
 
     def _load(self) -> None:
         import onnxruntime as ort
-        from tokenizers import Tokenizer
+        from tokenizers import Padding, Tokenizer, Truncation
 
         onnx_path, tok_path = _resolve()
-        self._tok = Tokenizer.from_file(tok_path)
-        self._tok.enable_truncation(max_length=_MAX_LEN)
-        self._tok.enable_padding()
+        tok = Tokenizer.from_file(tok_path)
+        # tokenizers 1.x: settings live on the editable Tokenizer, encoding on the compiled one.
+        # Padding() defaults (right, pad_id 0, mask 0) = 0.x enable_padding(); vectors pinned by test_embed_golden.
+        tok.truncation = Truncation(max_length=_MAX_LEN)
+        tok.padding = Padding()
+        self._enc = tok.compile()
         self._sess = ort.InferenceSession(onnx_path, providers=["CPUExecutionProvider"])
 
     def encode(self, texts) -> np.ndarray:
@@ -61,7 +64,7 @@ class Embedder:
             return np.zeros((0, 1024), dtype=np.float32)
         rows = []
         for i in range(0, len(texts), _BATCH):  # chunk: cap padded-batch activations, not one huge matmul
-            encs = self._tok.encode_batch(texts[i:i + _BATCH])
+            encs = self._enc.encode_batch(texts[i:i + _BATCH])
             ids = np.array([e.ids for e in encs], dtype=np.int64)
             mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
             rows.append(self._sess.run(["sentence_embedding"], {"input_ids": ids, "attention_mask": mask})[0])

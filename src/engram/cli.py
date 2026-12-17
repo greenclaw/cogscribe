@@ -58,6 +58,11 @@ def _retired(path: str, meta) -> str:
         return ""
 
 
+def _recall_off(what: str, e: BaseException) -> str:
+    """The one hook line naming why a recall part is off; message bounded to one line (note text is untrusted)."""
+    return f"engram: {what} recall is OFF - {type(e).__name__}: {' '.join(str(e).split())[:300]}"
+
+
 def check_note() -> int:
     """PreToolUse hook on Write/Edit: refuse a memory note engram can't read (exit 2, reason on stderr →
     Claude rewrites it). Never blocks on its own failure. Registered with an `if` path filter, so it
@@ -235,8 +240,8 @@ def main(argv=None) -> int:
             for h in hits:
                 print(f"{h.score:.3f}  [{h.type}] {h.name} — {h.description}")
     elif args.cmd == "hook":
-        # A recall failure must NEVER block the user's prompt: any problem → silent exit 0
-        # (warning on stderr). ponytail: availability over strictness is deliberate for a hook.
+        # A recall failure must NEVER block the user's prompt (exit 0, no traceback), and must never
+        # vanish either: a stderr warning at exit 0 is invisible, so the reason goes to stdout (context).
         import json
         import sys
 
@@ -244,16 +249,11 @@ def main(argv=None) -> int:
             prompt = (json.load(sys.stdin).get("prompt") or "").strip()
             if len(prompt) < 15 or prompt.startswith("/"):
                 return 0
-            from engram.core import QUOTE_HINT, MemoryNoteError
+            if not Path(args.dir).is_dir():
+                return 0  # no store: silent, like the global-hook mode without one
             from engram.store import recall
 
-            try:
-                found = recall(args.dir, prompt, k=args.k)
-            except MemoryNoteError as e:  # a bad note slipped past the write guard (Bash/python write)
-                why = " ".join(str(e).split())[:300]  # note-controlled text: one bounded line
-                print(f"engram: semantic recall is OFF for this project until this memory note is fixed — {why}. "
-                      f"Fix its frontmatter ({QUOTE_HINT}).")
-                return 0
+            found = recall(args.dir, prompt, k=args.k)
             out, meta = [], getattr(found, "meta", ())  # recall's Hits; a plain list (stub) has no rows
             for h in found:
                 # collapse whitespace/newlines: a note's text is untrusted, and a raw newline would
@@ -261,17 +261,26 @@ def main(argv=None) -> int:
                 name = " ".join(str(h.name).split())
                 desc = " ".join(str(h.description).split())
                 out.append(f"- [{h.type}] {name} — {desc} ({h.path}){_overdue(h.path)}{_retired(h.path, meta)}")
+            off = None
             try:  # recorded rejections on the prompt's topic; a failure here leaves the hits as they are
                 from engram.rejections import surface
 
                 out += surface(found)
             except Exception as e:  # noqa: BLE001
-                print(f"engram hook: rejections: {e}", file=sys.stderr)
-            if out:
+                off = _recall_off("rejection", e)
+            if out:  # the header only over real hit lines: no hits keeps an off-topic prompt's context clean
                 print("engram semantic recall (background context; verify before asserting — read the full note at its path if it matters):")
                 print("\n".join(out))
-        except Exception as e:  # noqa: BLE001
-            print(f"engram hook: {e}", file=sys.stderr)
+            if off:
+                print(off)
+        except BaseException as e:  # model/tokenizer load, index, a bad note, a Rust panic (PanicException is a BaseException)
+            if isinstance(e, (KeyboardInterrupt, SystemExit)):
+                raise
+            core = sys.modules.get("engram.core")
+            hint = ""
+            if core is not None and isinstance(e, core.MemoryNoteError):  # slipped past the write guard
+                hint = f" Fix its frontmatter ({core.QUOTE_HINT})."
+            print(_recall_off("semantic", e) + hint)
         return 0
     elif args.cmd == "pending":
         import json

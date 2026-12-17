@@ -59,8 +59,13 @@ uv run engram curate apply changeset.json --dir <memory/>
 Install the CLI once and register two hooks globally in `~/.claude/settings.json`:
 
 ```bash
-uv tool install /path/to/engram
+cd /path/to/engram
+uv export --frozen --no-hashes --no-dev --no-emit-project -o /tmp/engram-constraints.txt
+uv tool install --force -c /tmp/engram-constraints.txt .
 ```
+
+`uv tool install` resolves dependencies afresh and ignores `uv.lock`; the exported constraints file
+installs exactly the versions CI tested.
 
 ```json
 {"hooks": {
@@ -70,7 +75,7 @@ uv tool install /path/to/engram
 
 From then on, every prompt in every project is recalled against that project's store and relevant
 notes land in context. Off-topic prompts stay silent thanks to an abstention floor, and a hook
-failure never blocks the prompt.
+failure never blocks the prompt: it prints one `engram: semantic recall is OFF - …` line instead.
 
 When `--dir` is omitted, Engram derives the store from the working directory: the Claude Code
 auto-memory path `~/.claude/projects/<slug>/memory`, with worktree sessions mapped to their main

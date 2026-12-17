@@ -19,7 +19,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-      - run: uv sync
+      - run: uv sync --locked
       # Fast job: pure logic + curate + hardening (model-dependent tests skip without a cached bge-m3).
       - run: uv run pytest -q
 
@@ -36,6 +36,8 @@ jobs:
         with:
           path: ~/.cache/huggingface
           key: hf-bge-m3-onnx-v1
-      - run: uv sync
+      - run: uv sync --locked
       - run: uv run hf download BAAI/bge-m3 onnx/model.onnx onnx/model.onnx_data tokenizer.json
+      # Fail here, not by skipping: every semantic test skips when the model can't be resolved.
+      - run: uv run python -c "from engram.embed import _resolve; _resolve()"
       - run: uv run pytest -q
