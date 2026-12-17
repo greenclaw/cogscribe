@@ -254,6 +254,54 @@ def test_failed_commit_rolls_back(tmp_path, monkeypatch):
     assert not (mem / "n.md").exists() and (mem / "a.md").read_text() == before
 
 
+def test_journal_committing_the_write_first_is_not_rolled_back(tmp_path, monkeypatch):
+    # a Stop journal landing between our write and our commit: HEAD holds the change, the tree must not go behind it
+    from engram import curate, journal
+
+    mem = tmp_path / "m"
+    _note(mem, "a")
+
+    def journal_wins(d, rel, cs):
+        journal._git(d, "add", "-A", "--", *rel)
+        journal._git(d, "commit", "-q", "-m", "engram: journal race", "--", *rel)
+        raise subprocess.CalledProcessError(1, ["git", "commit"], stderr="nothing to commit")
+
+    monkeypatch.setattr(curate, "_commit", journal_wins)
+    assert apply(mem, {"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "raced"},
+                                   {"op": "UPDATE", "target": "a", "description": "changed"}]}) is True
+    assert "raced" in (mem / "n.md").read_text() and "changed" in (mem / "a.md").read_text()
+    assert _git(mem, "status", "--porcelain") == ""
+
+
+def test_stale_index_lock_is_removed_fresh_one_refuses(tmp_path):
+    import os
+    import time
+
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    apply(mem, {"changes": [{"op": "ADD", "name": "seed", "description": "d", "body": "b"}]})
+    lock = mem / ".git" / "index.lock"
+    lock.write_text("")
+    with pytest.raises(CurateError, match="index.lock"):  # held by a live git: refuse, write nothing
+        apply(mem, {"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"}]})
+    assert not (mem / "n.md").exists()
+    old = time.time() - 3600
+    os.utime(lock, (old, old))  # a git killed mid-commit: removed, apply goes through
+    assert apply(mem, {"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"}]}) is True
+    assert not lock.exists()
+
+
+def test_symlinked_note_outside_store_is_refused_before_any_git(tmp_path):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_text("---\nname: ext\ndescription: old desc\ntype: project\n---\nbody\n")
+    (mem / "ext.md").symlink_to(outside)
+    with pytest.raises(CurateError, match="outside the memory dir"):
+        apply(mem, {"changes": [{"op": "UPDATE", "target": "ext", "description": "changed"}]})
+    assert "old desc" in outside.read_text() and not (mem / ".git").exists()
+
+
 def test_load_changeset(tmp_path):
     f = tmp_path / "cs.json"
     f.write_text(json.dumps({"changes": [{"op": "NOOP"}]}))

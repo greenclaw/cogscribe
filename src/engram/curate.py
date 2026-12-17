@@ -13,6 +13,7 @@ import difflib
 import json
 import subprocess
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
@@ -161,6 +162,13 @@ def _ensure_undo(d: Path) -> None:
         if top is None:
             journal._git(d, "init", "-q")
         journal._ensure_ignore(d)
+        # as journal.commit: a lock older than STALE_LOCK_S is a git killed mid-commit; a fresh one fails below
+        lock = d / journal._git(d, "rev-parse", "--git-path", "index.lock").stdout.strip()
+        try:
+            if time.time() - lock.stat().st_mtime >= journal.STALE_LOCK_S:
+                lock.unlink()
+        except FileNotFoundError:
+            pass
         # git fails a pathspec that matches nothing: a store with no note yet snapshots only its .gitignore
         specs = journal.NOTES if next(d.rglob("*.md"), None) else (".gitignore",)
         n = len(journal._git(d, "status", "--porcelain", "-uall", "--", *specs).stdout.splitlines())
@@ -181,12 +189,19 @@ def _git_detail(e: Exception) -> str:
     return " ".join((err or str(e)).split())[:300]
 
 
-def _commit(d: Path, rel: list[str], changeset: dict) -> str:
+def _commit(d: Path, rel: list[str], changeset: dict) -> None:
     ops = ", ".join(sorted({c.get("op") for c in changeset["changes"]
                             if isinstance(c, dict) and c.get("op") != "NOOP"}))
     journal._git(d, "add", "-A", "--", *rel)  # the journal's identity: no owner hooks, address or signing
     journal._git(d, "commit", "-q", "--no-verify", "-m", f"engram: curate ({ops})", "--", *rel)  # pathspec-only
-    return journal._git(d, "rev-parse", "--short", "HEAD").stdout.strip()
+
+
+def _in_head(d: Path, rel: list[str]) -> bool:
+    """Every path is tracked and matches HEAD: the write is committed (by us, or by a Stop journal that ran
+    between our write and our commit). False on any git failure."""
+    st = journal._git(d, "status", "--porcelain", "-uall", "--", *rel, check=False)
+    ls = journal._git(d, "ls-files", "--", *rel, check=False)
+    return st.returncode == ls.returncode == 0 and not st.stdout.strip() and len(ls.stdout.splitlines()) == len(rel)
 
 
 def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = False, show=print) -> bool:
@@ -218,24 +233,32 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
     if dry_run:
         return False
     d = mem_dir.resolve()
+    for path, _new, _old in edits:  # a symlinked note must not carry the write (or the commit) out of the store
+        if not path.resolve().is_relative_to(d):
+            raise CurateError(f"{path.name} resolves outside the memory dir — nothing written")
+    rel = [str(p.resolve().relative_to(d)) for p, _, _ in edits]
     _ensure_undo(d)
     for path, _new, old in edits:  # TOCTOU: an edit landing since the diff was computed must not be clobbered
         current = path.read_text(encoding="utf-8") if path.exists() else None
         if current != old:
             raise CurateError(f"{path.name} changed since the diff was shown — re-run curate")
-    rel = [str(p.resolve().relative_to(d)) for p, _, _ in edits]
     for path, new, _ in edits:
         path.parent.mkdir(parents=True, exist_ok=True)  # subdir notes (learnings/...)
         path.write_text(new, encoding="utf-8")
     try:
-        sha = _commit(d, rel, changeset)
-    except (subprocess.SubprocessError, OSError) as e:  # no commit → no undo → take the write back
-        for path, _new, old in edits:
+        _commit(d, rel, changeset)
+    except (subprocess.SubprocessError, OSError) as e:
+        if _in_head(d, rel):  # a concurrent Stop journal committed the write: restoring would put the tree behind HEAD
+            show(f"(the curate commit failed, but HEAD already holds the change: {_git_detail(e)})")
+            return True
+        for path, _new, old in edits:  # no commit → no undo → take the write back
             if old is None:
                 path.unlink(missing_ok=True)
             else:
                 path.write_text(old, encoding="utf-8")
         journal._git(d, "reset", "-q", "--", *rel, check=False)
         raise CurateError(f"provenance commit failed — changes rolled back, nothing written: {_git_detail(e)}") from e
+    head = journal._git(d, "rev-parse", "--short", "HEAD", check=False)  # informational: never triggers a rollback
+    sha = head.stdout.strip() if head.returncode == 0 else "HEAD"
     show(f"committed {sha} in {d} (undo: git -C {d} revert {sha})")
     return True
