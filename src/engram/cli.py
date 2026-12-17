@@ -179,7 +179,7 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
 
     # ENGRAM_DISABLE kill switch: silences the ambient hook entrypoints only (recall hook +
-    # Stop-hook enqueue) — instant rollback without editing settings or restarting sessions.
+    # Stop-hook enqueue + journal commit) — instant rollback without editing settings or restarting sessions.
     # Explicit commands (index/recall/curate/pending list|clear) stay live. Env read at use.
     ambient = args.cmd == "hook" or (args.cmd == "pending" and args.pending_cmd == "add")
     if ambient:
@@ -272,6 +272,11 @@ def main(argv=None) -> int:
             if core is not None and isinstance(e, core.MemoryNoteError):  # slipped past the write guard
                 hint = f" Fix its frontmatter ({core.QUOTE_HINT})."
             print(_recall_off("semantic", e) + hint)
+        from engram.journal import nested
+
+        top = nested(args.dir)  # the Stop-hook journal can't commit a store inside another repo: say so
+        if top is not None:
+            print(f"engram: journal is OFF - {Path(args.dir).resolve()} is inside repo {top}")
         return 0
     elif args.cmd == "pending":
         import json
@@ -281,6 +286,7 @@ def main(argv=None) -> int:
 
         if args.pending_cmd == "add":
             # Stop-hook semantics (like `hook`): any failure → warn on stderr, exit 0, never block
+            data = {}
             try:
                 data = json.load(sys.stdin)
                 sid, tp = data.get("session_id"), data.get("transcript_path")
@@ -288,6 +294,12 @@ def main(argv=None) -> int:
                     pending.add(args.dir, sid, tp)
             except Exception as e:  # noqa: BLE001
                 print(f"engram pending: {e}", file=sys.stderr)
+            try:  # its own try: a bad payload or queue error must not skip the commit
+                from engram import journal
+
+                journal.commit(args.dir, data.get("session_id") if isinstance(data, dict) else None)
+            except Exception as e:  # noqa: BLE001
+                print(f"engram journal: {' '.join(str(e).split())[:300]}", file=sys.stderr)
             return 0
         if args.pending_cmd == "list":
             print(json.dumps(pending.load(args.dir), ensure_ascii=False, indent=2))

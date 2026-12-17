@@ -87,6 +87,12 @@ The Stop hook is cheap: it only queues the finished session's transcript path fo
 deduplicated per session. The LLM work happens offline, the next time `/engram-curate` runs
 (`engram pending list` / `clear` inspect the queue).
 
+The same Stop hook keeps a git journal of the store: the store directory becomes its own repository
+on first use (`.engram/` is ignored), and every Stop commits whatever changed as `engram: journal
+<session> (<n> files)`, under a fixed `engram` identity, without your git hooks or signing. It never
+pushes and never blocks the session. A store that sits inside another repository is left alone, and
+the recall hook says so once per prompt (`engram: journal is OFF - ...`).
+
 To pause everything instantly, set `ENGRAM_DISABLE=1`. Both hooks go silent without editing
 settings or restarting sessions; explicit CLI commands keep working.
 
