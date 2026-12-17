@@ -48,7 +48,7 @@ Confirmed with the user; full rationale + sequencing in `PLAN.md` §Decisions:
 
 Python via **`uv`** (never pip). Deps are light: onnxruntime + tokenizers + numpy + pyyaml + huggingface-hub (no torch).
 - `uv sync` — set up the venv (CI runs `uv sync --locked`: it fails when pyproject.toml and uv.lock disagree).
-- Global tool (re)install from the lock — two commands, because `uv tool install` resolves afresh and ignores uv.lock (2026-12-17: it pulled tokenizers 1.0.0 against a 0.23.3 lock and recall went off everywhere):
+- Global tool (re)install: `zsh scripts/reinstall.sh` (run outside any sandbox; updates `.worktrees/release` to origin/main, installs from the lock, checks the installed hook). What it does to install is two commands, because `uv tool install` resolves afresh and ignores uv.lock (2026-12-17: it pulled tokenizers 1.0.0 against a 0.23.3 lock and recall went off everywhere):
   `uv export --project <path-to-engram> --frozen --no-hashes --no-dev --no-emit-project -o <file>` then `uv tool install --force -c <file> <path-to-engram>`. The constraints file pins every dependency to the versions CI tested; `--project` makes it the lock of the tree being installed, not of the current directory.
 - `uv run pytest -q` — full suite (`test_core` pure logic; `test_recall`/`test_eval` load the real bge-m3 and **skip** if it's not in the local HF cache).
 - `uv run pytest tests/test_core.py -q` — fast pure-logic tests only (no model).
