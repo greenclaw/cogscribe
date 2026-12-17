@@ -2,29 +2,43 @@
 
 The store dir is its own repository (`git init` on first use). A store nested in another repository is left
 alone (`nested` names that repo for the recall hook's OFF line). Commits use a fixed identity and run no
-user hooks or signing. A busy index.lock skips (the next Stop commits the same tree); one older than
-STALE_LOCK_S is a git killed mid-commit and is removed. Never pushes. Raises on git failure: the caller
-(`engram pending add`) turns any error into a stderr line and exit 0.
+user hooks or signing (GIT_CFG/git_env, shared with curate's commit). Only notes (`*.md` at any depth) and
+the store's .gitignore are staged; other files stay untracked. A held index.lock skips (the next Stop commits
+the same tree); one older than STALE_LOCK_S is a git killed mid-commit and is removed. Never pushes. commit()
+raises on any other git failure; stop() (the Stop-hook entry) records it in ERROR_FILE for the recall hook's
+OFF line and never raises.
 """
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 GIT = "git"
 STALE_LOCK_S = 600
 IGNORE = ".engram/"
-_CFG = ["-c", "user.name=engram", "-c", "user.email=engram@localhost",
-        "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
-# a caller's repo-location env (e.g. run from inside a git hook) must not redirect the store's git
-_ENV = {k: v for k, v in os.environ.items()
-        if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR")}
+ERROR_FILE = ".engram/journal-error"  # the last journal failure; removed by a later commit or a clean store
+NOTES = (":(glob)**/*.md", ".gitignore")  # the only paths the journal stages (deletions and renames too)
+# Every commit engram makes in a store (journal and curate): fixed identity, no user hooks, no signing.
+GIT_CFG = ["-c", "user.name=engram", "-c", "user.email=engram@localhost",
+           "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
+# a caller's repo-location env (e.g. run from inside a git hook) must not redirect the store's git, and an
+# identity env would override -c user.*
+_DROP_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
+             "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
+             "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE"}
+
+
+def git_env() -> dict:
+    """The environment for engram's git calls in a store (read at use)."""
+    return {k: v for k, v in os.environ.items() if k not in _DROP_ENV}
 
 
 def _git(d: Path, *args, check=True) -> subprocess.CompletedProcess:
-    return subprocess.run([GIT, *_CFG, *args], cwd=d, env=_ENV, capture_output=True, text=True,
+    return subprocess.run([GIT, *GIT_CFG, *args], cwd=d, env=git_env(), capture_output=True, text=True,
                           timeout=10, check=check)
 
 
@@ -89,14 +103,52 @@ def commit(mem_dir, session_id) -> str:
         lock.unlink()  # stale: a git killed mid-commit would keep the journal off forever
     except FileNotFoundError:
         pass
-    changed = _git(d, "status", "--porcelain", "-uall").stdout.splitlines()
+    changed = _git(d, "status", "--porcelain", "-uall", "--", *NOTES).stdout.splitlines()
     if not changed:
         return "clean"
     try:
-        _git(d, "add", "-A")
+        _git(d, "add", "-A", "--", *NOTES)
         _git(d, "commit", "-q", "--no-verify", "-m", f"engram: journal {str(session_id or 'unknown')[:8]} ({len(changed)} files)")
     except subprocess.CalledProcessError as e:
-        if "index.lock" in (e.stderr or ""):  # another git took the lock after our check
+        # busy only when another git really holds the lock: "Unable to create index.lock: Permission denied"
+        # (an unwritable .git) names the lock too, and is a failure that must show
+        if "index.lock" in (e.stderr or "") and lock.exists():
             return "busy"
-        raise RuntimeError(f"git {e.cmd[len(_CFG) + 1]} failed: {' '.join((e.stderr or '').split())[:200]}") from e
+        raise RuntimeError(f"git {e.cmd[len(GIT_CFG) + 1]} failed: {' '.join((e.stderr or '').split())[:200]}") from e
     return "committed"
+
+
+def stop(mem_dir, session_id) -> str:
+    """The Stop-hook entry: commit, keep ERROR_FILE in step (written on failure, removed by a commit or a clean
+    store). Never raises: a hook must not block, and a failure shows through the recall hook instead."""
+    err = Path(mem_dir) / ERROR_FILE
+    try:
+        res = commit(mem_dir, session_id)
+    except Exception as e:  # noqa: BLE001
+        line = f"{type(e).__name__}: {' '.join(str(e).split())}"[:300]
+        print(f"engram journal: {line}", file=sys.stderr)
+        try:
+            err.parent.mkdir(exist_ok=True)
+            err.write_text(f"{line} ({datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ})\n", encoding="utf-8")
+        except Exception as e2:  # noqa: BLE001 — stderr is all that is left
+            print(f"engram journal: cannot record the failure: {e2}", file=sys.stderr)
+        return "error"
+    if res in ("committed", "clean"):
+        try:
+            err.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return res
+
+
+def off_reason(mem_dir) -> str | None:
+    """Why the journal is off for the recall hook's line (nested wins over a recorded failure), else None.
+    Never raises."""
+    try:
+        d = Path(mem_dir).resolve()
+        top = nested(d)
+        if top is not None:
+            return f"{d} is inside repo {top}"
+        return " ".join((d / ERROR_FILE).read_text(encoding="utf-8").split())[:400] or None
+    except Exception:  # noqa: BLE001 — absent file (the usual case) or unreadable: no line
+        return None

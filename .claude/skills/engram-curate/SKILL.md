@@ -61,7 +61,7 @@ There is no DELETE. Superseded ≠ removed: `INVALIDATE` keeps the note and mark
 
 5. `uv run engram curate apply <cs.json> --dir <store>` — non-interactive it prints the diff and applies nothing.
 6. Show the user that diff verbatim and ask for approval. Approved → re-run with `--yes` (writes + provenance commit). Rejected or amended → revise the change-set and return to step 5.
-7. After an approved apply: propose the affected `MEMORY.md` index-line edits (one-liner per fact) — **show them and get the same explicit approval as step 6 before writing**, then commit `MEMORY.md` and run `uv run engram index --dir <store>`. The index is the one store file engram doesn't manage; it still gets a gate. These edits drop the line of every note invalidated in the batch and add the line of every new note. A `retired-identifier` hit in `MEMORY.md` and an `index-invalid` line are proposed here under the same approval even when the change-set is empty (no apply ran): rewrite or drop the stale index line.
+7. After an approved apply: propose the affected `MEMORY.md` index-line edits (one-liner per fact) — **show them and get the same explicit approval as step 6 before writing**, then run `uv run engram index --dir <store>` (do not commit `MEMORY.md` yourself: the journal commits it at the next Stop under engram's identity). The index is the one store file engram doesn't manage; it still gets a gate. These edits drop the line of every note invalidated in the batch and add the line of every new note. A `retired-identifier` hit in `MEMORY.md` and an `index-invalid` line are proposed here under the same approval even when the change-set is empty (no apply ran): rewrite or drop the stale index line.
 
 ## Red flags — stop and hand the gate back
 

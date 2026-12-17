@@ -63,6 +63,18 @@ def _recall_off(what: str, e: BaseException) -> str:
     return f"engram: {what} recall is OFF - {type(e).__name__}: {' '.join(str(e).split())[:300]}"
 
 
+def _journal_off(mem_dir) -> None:
+    """Print the journal's OFF line for a store (nested in another repo, or its last commit failed). Never raises."""
+    try:
+        if Path(mem_dir).is_dir():
+            from engram.journal import off_reason
+
+            if why := off_reason(mem_dir):
+                print(f"engram: journal is OFF - {why}")
+    except Exception:  # noqa: BLE001 — an extra line, never the hook's failure
+        pass
+
+
 def check_note() -> int:
     """PreToolUse hook on Write/Edit: refuse a memory note engram can't read (exit 2, reason on stderr →
     Claude rewrites it). Never blocks on its own failure. Registered with an `if` path filter, so it
@@ -77,7 +89,7 @@ def check_note() -> int:
         data = json.load(sys.stdin)
         inp = data.get("tool_input") or {}
         path = Path(inp.get("file_path") or "")
-        if path.suffix != ".md" or path.name == "MEMORY.md" or not _in_store(path):
+        if path.suffix != ".md" or not _in_store(path):
             return 0
         new = inp.get("new_string") or ""
         before = None  # the note on disk, for the list-flag rule
@@ -104,9 +116,15 @@ def check_note() -> int:
             return 0
         text = text.replace("\r\n", "\n")  # what read_text gives the indexer on disk
         from engram import listnote
-        from engram.core import frontmatter_error
+        from engram.core import INDEX_FILE, frontmatter_error, secret_error
 
-        err = frontmatter_error(text, path)
+        err = secret_error(text, path)
+        if path.name == INDEX_FILE:  # the index: only the secret rule
+            if err:
+                print(f"engram: {err}", file=sys.stderr)
+                return 2
+            return 0
+        err = err or frontmatter_error(text, path)
         problems = [] if err else listnote.violations(text, before)
     except Exception as e:  # noqa: BLE001 — a guard bug must never block a write, but must show
         why = " ".join(f"{type(e).__name__}: {e}".split())
@@ -236,7 +254,7 @@ def main(argv=None) -> int:
         import json
         import sys
 
-        try:
+        try:  # finally: the journal OFF line shows on every run with a store, skipped prompts included
             prompt = (json.load(sys.stdin).get("prompt") or "").strip()
             if len(prompt) < 15 or prompt.startswith("/"):
                 return 0
@@ -272,11 +290,8 @@ def main(argv=None) -> int:
             if core is not None and isinstance(e, core.MemoryNoteError):  # slipped past the write guard
                 hint = f" Fix its frontmatter ({core.QUOTE_HINT})."
             print(_recall_off("semantic", e) + hint)
-        from engram.journal import nested
-
-        top = nested(args.dir)  # the Stop-hook journal can't commit a store inside another repo: say so
-        if top is not None:
-            print(f"engram: journal is OFF - {Path(args.dir).resolve()} is inside repo {top}")
+        finally:
+            _journal_off(args.dir)
         return 0
     elif args.cmd == "pending":
         import json
@@ -297,8 +312,8 @@ def main(argv=None) -> int:
             try:  # its own try: a bad payload or queue error must not skip the commit
                 from engram import journal
 
-                journal.commit(args.dir, data.get("session_id") if isinstance(data, dict) else None)
-            except Exception as e:  # noqa: BLE001
+                journal.stop(args.dir, data.get("session_id") if isinstance(data, dict) else None)
+            except Exception as e:  # noqa: BLE001 — stop() never raises; an import failure still must not block
                 print(f"engram journal: {' '.join(str(e).split())[:300]}", file=sys.stderr)
             return 0
         if args.pending_cmd == "list":

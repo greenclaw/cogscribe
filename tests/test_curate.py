@@ -207,3 +207,33 @@ def test_update_replaces_retires_where_it_lives(tmp_path):
     nested = _meta(mem / "nested.md")
     assert "retires" not in nested and nested["metadata"]["retires"] == new
     assert _meta(mem / "none.md")["retires"] == new
+
+
+def test_curate_commit_uses_engram_identity_and_runs_no_hooks(tmp_path, monkeypatch):
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    subprocess.run(["git", "init", "-q", str(mem)], check=True)
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    for h in ("pre-commit", "commit-msg"):
+        (hooks / h).write_text("#!/bin/sh\nexit 1\n")
+        (hooks / h).chmod(0o755)
+    subprocess.run(["git", "-C", str(mem), "config", "core.hooksPath", str(hooks)], check=True)
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", "owner@example.com")
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "owner@example.com")
+    apply(mem, {"changes": [{"op": "ADD", "name": "b", "description": "d", "body": "x"}]}, confirm=YES)
+    log = subprocess.run(["git", "-C", str(mem), "log", "--format=%an <%ae>|%ce|%s"], capture_output=True,
+                         text=True, check=True).stdout
+    assert log == "engram <engram@localhost>|engram@localhost|engram: curate (ADD)\n"
+
+
+@pytest.mark.parametrize("op", ["ADD", "UPDATE"])
+def test_changeset_carrying_a_key_fails_whole(tmp_path, op):
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    key = "AKIA" + "EXAMPLE0" * 2
+    ch = {"op": op, "body": f"aws key {key}", **({"name": "b"} if op == "ADD" else {"target": "a"})}
+    cs = {"changes": [{"op": "ADD", "name": "ok", "body": "fine"}, ch]}
+    with pytest.raises(CurateError, match="aws access key id") as e:
+        apply(mem, cs, confirm=YES)
+    assert key not in str(e.value) and not (mem / "ok.md").exists()
