@@ -29,16 +29,21 @@ def _store_of(path: Path) -> Path | None:
     return None
 
 
-def _near_miss_links(path: Path, text: str, store: Path) -> list[tuple[str, str]]:
+def _near_miss_links(path: Path, text: str, store: Path, before: str | None = None) -> list[tuple[str, str]]:
     """check-note's link rule: (target, stem) per [[link]] of the resulting note that resolves to no note but
-    loosely matches exactly one live note. Notes are read from disk, frontmatter only (the hot path); the note
-    being written counts with its new text."""
+    loosely matches exactly one live note, minus those the note already held (`before`, the text on disk): an
+    unrelated edit of a note with an old near miss passes, fix-links clears those. Notes are read from disk,
+    frontmatter only (the hot path); the note being written counts once, with its new text (compared resolved:
+    a hook path with .. or a symlink must not add its old copy)."""
     from engram.core import INDEX_FILE, link_index, link_near_misses, note_header
 
+    me = path.resolve()
     notes = [(p, *note_header(p.read_text(encoding="utf-8"), p)) for p in store.rglob("*.md")
-             if p.name != INDEX_FILE and ".engram" not in p.relative_to(store).parts and p != path]
+             if p.name != INDEX_FILE and ".engram" not in p.relative_to(store).parts and p.resolve() != me]
     exact, loose = link_index([*notes, (path, *note_header(text, path))])
-    return link_near_misses(text, exact, loose)
+    found = link_near_misses(text, exact, loose)
+    old = {t for t, _ in link_near_misses(before.replace("\r\n", "\n"), exact, loose)} if before else set()
+    return [(t, s) for t, s in found if t not in old]
 
 
 def _overdue(path: str) -> str:
@@ -139,7 +144,7 @@ def check_note() -> int:
             return 2 if secret else 0
         err = frontmatter_error(text, path)
         problems = [] if err else listnote.violations(text, before)
-        links = [] if err or problems else _near_miss_links(path, text, store)
+        links = [] if err or problems else _near_miss_links(path, text, store, before)
     except Exception as e:  # noqa: BLE001 — a guard bug must never block a write, but must show
         why = " ".join(f"{type(e).__name__}: {e}".split())
         print(f"engram check-note: internal error, not checked: {why}", file=sys.stderr)
@@ -379,6 +384,8 @@ def main(argv=None) -> int:
             return 1
         print(f"fixed {c['fixed']} link(s) in {c['notes']} note(s); left {c['ambiguous']} ambiguous, "
               f"{c['unmatched']} unmatched" + ("; dry run: nothing written" if args.dry_run and c["fixed"] else ""))
+        for why in c["skipped"]:
+            print(f"engram curate fix-links: skipped, not parsed: {why}", file=sys.stderr)
     elif args.cmd == "curate":
         import sys
 

@@ -341,23 +341,29 @@ def fix_links(mem_dir, *, dry_run: bool = False, show=print) -> dict:
     """Rewrite each [[target]] / [[target|alias]] outside code in a live note's body that resolves to no note but
     loosely matches exactly one live note to that note's file stem (alias and #section kept). A byte-level
     substitution of the link text: frontmatter, other bytes and MEMORY.md stay as they are, no recency bump.
-    Ambiguous (2+ loose matches) and unmatched links are counted and left alone. One provenance commit, like
-    apply. Returns {fixed, notes, ambiguous, unmatched}; raises CurateError (nothing written) like apply."""
+    Ambiguous (2+ loose matches) and unmatched links are counted and left alone; a note that does not parse is
+    skipped and named. One provenance commit, like apply. Returns {fixed, notes, ambiguous, unmatched, skipped};
+    raises CurateError (nothing written) like apply."""
     from engram.store import _iter_notes
 
     mem_dir = Path(mem_dir)
     if not mem_dir.is_dir():
         raise CurateError(f"memory dir does not exist: {mem_dir}")
-    try:
-        notes = [core.parse_note(p) for p in _iter_notes(mem_dir)]
-    except core.MemoryNoteError as e:
-        raise CurateError(str(e)) from e
-    exact, loose = core.link_index((n.path, n.name, bool(n.invalidated_by)) for n in notes)
-    edits, counts = [], {"fixed": 0, "notes": 0, "ambiguous": 0, "unmatched": 0}
-    for n in notes:
-        if n.invalidated_by:
+    # A note parse_note refuses (bad YAML) still resolves links by its stem/name (core.note_header) but is not
+    # rewritten: one bad note must not stop the fixes of every other (AUTO-1 runs this unattended); it is named.
+    entries, skipped = [], []
+    for p in _iter_notes(mem_dir):
+        try:
+            n = core.parse_note(p)
+            entries.append((p, n.name, bool(n.invalidated_by), True))
+        except core.MemoryNoteError as e:
+            skipped.append(str(e))
+            entries.append((p, *core.note_header(p.read_text(encoding="utf-8"), p), False))
+    exact, loose = core.link_index((p, name, inv) for p, name, inv, _ in entries)
+    edits, counts = [], {"fixed": 0, "notes": 0, "ambiguous": 0, "unmatched": 0, "skipped": skipped}
+    for path, _name, invalidated, ok in entries:
+        if invalidated or not ok:
             continue
-        path = Path(n.path)
         old = _raw(path)
         folded = old.replace("\r\n", "\n")  # same line count; the parser needs \n frontmatter delimiters
         end, lines = core._front_end(folded), old.split("\n")

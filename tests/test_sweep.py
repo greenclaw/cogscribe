@@ -626,3 +626,13 @@ def test_own_note_statement_lines_skipped_only_in_the_recording_note(tmp_path, c
     _write(d, "o", "other", "old-host.example.internal was removed")  # another note: a stale line, listed
     got = {(c["name"], ln["text"]) for c in _sweep(d, capsys) for ln in c["lines"]}
     assert got == {("r", "connect to old-host.example.internal"), ("o", "old-host.example.internal was removed")}
+
+
+def test_same_name_same_line_in_two_files_get_distinct_keys(tmp_path, capsys):
+    d = tmp_path / "memory"
+    (d / "sub").mkdir(parents=True)
+    _write(d, "r", "host retirement", "gone", extra="retires: [old-host.example.internal]\n")
+    for p in (d / "twin.md", d / "sub" / "twin.md"):
+        p.write_text("---\nname: twin\ndescription: d\ntype: project\n---\nssh old-host.example.internal\n")
+    keys = [c["key"] for c in _sweep(d, capsys)]
+    assert len(keys) == 2 and len(set(keys)) == 2

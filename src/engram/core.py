@@ -384,10 +384,13 @@ def near_miss(target: str, exact: set[str], loose: dict) -> list[str] | None:
 
 
 def link_near_misses(text: str, exact: set[str], loose: dict) -> list[tuple[str, str]]:
-    """(target, stem) for each distinct [[link]] outside code that resolves to no note but loosely matches
-    exactly one live note."""
-    out = {}
-    for _i, _ln, prose in _prose_lines(text):
+    """(target, stem) for each distinct [[link]] in the body, outside code, that resolves to no note but loosely
+    matches exactly one live note. The body only: fix-links rewrites only there, so a description link it could
+    not fix is never refused."""
+    out, end = {}, _front_end(text)
+    for i, _ln, prose in _prose_lines(text):
+        if i <= end:
+            continue
         for m in LINK.finditer(prose):
             t = _link_target(m.group(1))
             if t and (stems := near_miss(t, exact, loose)) and len(stems) == 1:

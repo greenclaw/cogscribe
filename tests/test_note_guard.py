@@ -342,3 +342,35 @@ def test_link_rule_is_fast_on_a_400_note_store(tmp_path, monkeypatch, capsys):
     rc, _, err = _check(monkeypatch, capsys, payload)
     assert rc == 2 and "[[note_7]]" in err
     assert time.perf_counter() - t < 0.5  # ponytail: loose CI bound; the smoke reports the real wall time
+
+
+def test_description_near_miss_passes_since_fix_links_cannot_fix_it(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "memory"
+    payload = _write(mem / "x.md", GOOD.replace("postgres pool size is 20", "see [[foo-bar]]"))
+    (mem / "foo_bar.md").write_text("---\nname: other-name\ndescription: d\ntype: project\n---\nb\n")
+    assert _check(monkeypatch, capsys, payload) == (0, "", "")
+
+
+def test_old_near_miss_does_not_block_an_unrelated_edit_but_a_new_one_is_refused(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "memory"
+    _write(mem / "x.md", "")
+    (mem / "foo_bar.md").write_text("---\nname: other-name\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "pg_pool2.md").write_text("---\nname: pg_pool2\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "x.md").write_text(GOOD.replace("body", "old [[foo-bar]] link\nmore"))
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": str(mem / "x.md"), "old_string": "more",
+                                                "new_string": "more text"}}
+    assert _check(monkeypatch, capsys, edit) == (0, "", "")
+    edit["tool_input"]["new_string"] = "more [[pg-pool2]]"
+    rc, _, err = _check(monkeypatch, capsys, edit)
+    assert rc == 2 and "[[pg_pool2]]" in err and "foo" not in err
+
+
+def test_note_written_through_a_dotdot_path_counts_once(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "memory"
+    (mem / "sub").mkdir(parents=True)
+    (mem / "MEMORY.md").write_text("# index\n")
+    (mem / "x_y.md").write_text("---\nname: x_y\ndescription: d\ntype: project\n---\nb\n")
+    content = "---\nname: x_y\ndescription: d\ntype: project\n---\nsee [[x-y]]\n"
+    payload = {"tool_name": "Write", "tool_input": {"file_path": str(mem / "sub" / ".." / "x_y.md"), "content": content}}
+    rc, _, err = _check(monkeypatch, capsys, payload)
+    assert rc == 2 and "[[x_y]]" in err  # one loose match (itself), not an ambiguous pair

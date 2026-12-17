@@ -671,4 +671,12 @@ def test_fix_links_skips_invalidated_notes_and_targets(tmp_path):
     (mem / "gone.md").write_text("---\nname: gone\ndescription: d\ntype: project\ninvalidated_by: n\n---\n[[old-one]]\n")
     (mem / "live.md").write_text("---\nname: live\ndescription: d\ntype: project\n---\n[[old-one]]\n")
     assert fix_links(mem, dry_run=True, show=lambda s: None) == {"fixed": 0, "notes": 0, "ambiguous": 0,
-                                                                  "unmatched": 1}
+                                                                  "unmatched": 1, "skipped": []}
+
+
+def test_fix_links_skips_and_names_an_unparsable_note_and_fixes_the_rest(tmp_path, capsys):
+    mem, _ = _links_store(tmp_path)
+    (mem / "bad.md").write_text("---\nname: bad\ndescription: lists are [{uuid: data}] x\n---\n[[foo-bar]]\n")
+    assert main(["curate", "fix-links", "--dir", str(mem), "--dry-run"]) == 0
+    res = capsys.readouterr()
+    assert "fixed 2 link(s) in 1 note(s)" in res.out and "skipped, not parsed: bad.md" in res.err

@@ -96,10 +96,11 @@ OWN_STATEMENT = re.compile(
 )
 
 
-def retired_identifier(r, hit_name: str, hit_path: Path) -> dict | None:
+def retired_identifier(r, hit_name: str, hit_path: Path, rel: str | None = None) -> dict | None:
     """The candidate for note `r` (with non-empty retires) against the file at hit_path, or None. In r itself,
     its description and the lines matching OWN_STATEMENT state the retirement and are skipped; the rest (a leftover
-    recipe naming the old file) is stale like any other line."""
+    recipe naming the old file) is stale like any other line. `rel`: the hit file's store-relative path (key part;
+    default its file name)."""
     text = hit_path.read_text(encoding="utf-8")
     own_end = _front_end(text) if hit_path == Path(r.path) else None
     hits = [(i, ln.strip(), ids) for i, ln in scan_lines(text)
@@ -110,7 +111,8 @@ def retired_identifier(r, hit_name: str, hit_path: Path) -> dict | None:
     found = sorted({i for _, _, ids in hits for i in ids})
     # Key over the matched ids (not r's whole list, so extending it keeps judged hits acked) + the hit file's name
     # and matched lines (not the whole file: every curation adds MEMORY.md lines; not line numbers either).
-    key = _h("retired-identifier", r.name, *found, hit_name, *(s for _, s, _ in hits))
+    # The relative path too: two notes sharing a frontmatter name and a matched line must not share one ack.
+    key = _h("retired-identifier", r.name, *found, hit_name, rel or hit_path.name, *(s for _, s, _ in hits))
     return {"kind": "retired-identifier", "key": key, "name": hit_name, "path": str(hit_path),
             "retired_by": {"name": r.name, "path": str(r.path)}, "identifiers": found,
             "lines": [{"line": i, "text": s[:LINE_CAP], "identifiers": ids} for i, s, ids in hits]}
@@ -246,7 +248,7 @@ def sweep(mem_dir, subject: bool = False) -> list[dict]:
         if not r.retires:
             continue
         for name, path in targets:
-            if c := retired_identifier(r, name, path):
+            if c := retired_identifier(r, name, path, str(path.relative_to(mem_dir))):
                 out.append(c)
     out += integrity(mem_dir, all_notes, notes)
     try:
