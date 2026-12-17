@@ -385,6 +385,26 @@ def test_restore_handles_a_write_cut_inside_a_multibyte_char(tmp_path, monkeypat
     assert {n: (mem / f"{n}.md").read_text() for n in ("a", "b")} == before
 
 
+def test_unwritable_crlf_note_rolls_back_intact(tmp_path, capsys):
+    from engram.cli import main
+
+    mem = tmp_path / "m"
+    mem.mkdir()
+    p = mem / "a.md"
+    raw = b"---\r\nname: a\r\ndescription: old desc\r\ntype: project\r\n---\r\nbody\r\n"
+    p.write_bytes(raw)
+    p.chmod(0o444)
+    cs = tmp_path / "cs.json"
+    cs.write_text(json.dumps({"changes": [{"op": "UPDATE", "target": "a", "description": "changed"}]}))
+    try:
+        assert main(["curate", "apply", str(cs), "--dir", str(mem)]) == 1
+    finally:
+        p.chmod(0o644)
+    err = capsys.readouterr().err
+    assert "rolled back" in err and "could not be restored" not in err
+    assert p.read_bytes() == raw
+
+
 def test_rollback_waits_for_a_journal_holding_the_lock(tmp_path, monkeypatch):
     # a Stop journal holds index.lock and commits our write a moment after our own commit failed
     import threading

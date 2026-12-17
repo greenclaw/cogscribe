@@ -219,18 +219,18 @@ def _wait_unlocked(d: Path) -> None:
 
 
 def _restore(written) -> list[str]:
-    """Put each written file back to its old text (None: remove it), each on its own; names the ones that failed."""
+    """Put each written file back to its original bytes (None: remove it), each on its own; names the ones that
+    failed. Bytes, not text: a write cut short may end inside a multibyte character, and CRLF must survive."""
     stuck = []
-    for path, old in written:
+    for path, orig in written:
         try:
-            # bytes, not text: a write cut short may end inside a multibyte character (Russian notes)
             current = path.read_bytes() if path.exists() else None
-            if current == (None if old is None else old.encode("utf-8")):
+            if current == orig:
                 continue
-            if old is None:
+            if orig is None:
                 path.unlink()
             else:
-                path.write_text(old, encoding="utf-8")
+                path.write_bytes(orig)
         except OSError:
             stuck.append(path.name)
     return stuck
@@ -280,9 +280,11 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
     written = []
     all_written = False
     try:
-        for path, new, old in edits:
+        for path, new, _old in edits:
             path.parent.mkdir(parents=True, exist_ok=True)  # subdir notes (learnings/...)
-            written.append((path, old))  # before the write: a write cut short is restored too
+            # the original BYTES (read_text folds CRLF): compare and restore with them; recorded before the write,
+            # so a write cut short is restored too
+            written.append((path, path.read_bytes() if path.exists() else None))
             path.write_text(new, encoding="utf-8")
         all_written = True
         _commit(d, rel, changeset)
