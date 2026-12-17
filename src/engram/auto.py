@@ -1,7 +1,7 @@
 """Automatic curation: `engram curate auto` drains a store's idle queued sessions with a headless Claude curator.
 
 The Stop hook (`engram pending add`) calls maybe_spawn(), which starts one detached run when a queued session other
-than the current one has gone idle, the store's last run is older than ENGRAM_AUTO_INTERVAL_S and no run holds a lock.
+than the current one has gone idle or is unreadable (the run records it), the store's last run is older than ENGRAM_AUTO_INTERVAL_S and no run holds a lock.
 A run (run()): per-store and machine-wide locks (one curator at a time; the Max quota is shared with interactive
 sessions) -> queue hygiene (missing transcripts and entries older than ENGRAM_AUTO_MAX_AGE_S are dropped) -> select
 idle entries -> fix-links -> one `claude -p` with the packaged engram-curate skill in a temp cwd outside any repo ->
@@ -146,7 +146,8 @@ def _locks_free(d: Path) -> bool:
 
 def maybe_spawn(mem_dir, session_id) -> str:
     """The Stop hook's trigger: start one detached `engram curate auto` when a queued session other than the
-    current one would be selected, the last run is older than ENGRAM_AUTO_INTERVAL_S and no run holds a lock.
+    current one would be selected or is unreadable (the run records it), the last run is older than
+    ENGRAM_AUTO_INTERVAL_S and no run holds a lock.
     Returns what it did. Never raises; a failure is recorded in ERROR_FILE (and stderr)."""
     if os.environ.get("ENGRAM_AUTO", "") == "0":
         return "off"
