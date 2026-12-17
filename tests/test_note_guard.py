@@ -232,3 +232,41 @@ def test_retiring_note_with_retires_or_invalidated_passes(tmp_path, monkeypatch,
 def test_marker_in_body_only_is_refused(tmp_path, monkeypatch, capsys):
     content = GOOD.replace("body", "Сервер выключен 2026-12-01.")
     assert _check(monkeypatch, capsys, _write(_store_path(tmp_path), content))[0] == 2
+
+
+# fake but format-valid credentials, assembled at runtime so secret scanners don't flag this file
+SECRETS = {
+    "private key": "-----BEGIN " + "RSA PRIVATE KEY-----",
+    "aws access key id": "AKIA" + "EXAMPLE0" * 2,
+    "github token": "ghp" + "_" + "a1B2" * 9,
+    "github pat": "github" + "_pat_" + "11AB" * 6,
+    "slack token": "xox" + "b-" + "1234567890-abcdefghij",
+    "anthropic key": "sk-" + "ant-api03-" + "Ab1x" * 12,
+    "openai key": "sk-" + "proj-" + "x9Y_" * 12,
+    "short sk key": "sk-" + "abcdefghij" * 2,
+    "hyphenated sk key": "sk-" + "proj-" + "Ab1-" * 12,
+    "google api key": "AIza" + "Sy0" + "a1b2c" * 6 + "dd",
+}
+
+
+@pytest.mark.parametrize("kind", SECRETS)
+def test_note_with_a_secret_is_refused_without_echoing_it(tmp_path, monkeypatch, capsys, kind):
+    value = SECRETS[kind]
+    rc, out, err = _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", GOOD + f"token: {value}\n"))
+    assert rc == 2 and "secret" in err and "keyring" in err and value not in err + out
+    assert "frontmatter" not in err  # the agent must remove the value, not re-quote YAML
+
+
+@pytest.mark.parametrize("text", [
+    "sha256 " + "0123456789abcdef" * 4, "id 123e4567-e89b-12d3-a456-426614174000",
+    "a task-notification arrived", "see sk-learn-pipeline-tuning-notes-for-the-model", "the risk-assessment step",
+])
+def test_digests_ids_and_slugs_are_not_secrets(tmp_path, monkeypatch, capsys, text):
+    assert _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", GOOD + text + "\n")) == (0, "", "")
+
+
+def test_index_with_a_secret_is_refused_and_a_plain_index_passes(tmp_path, monkeypatch, capsys):
+    idx = tmp_path / "memory" / "MEMORY.md"
+    rc, out, err = _check(monkeypatch, capsys, _write(idx, "# index\n- [k](k.md) — " + SECRETS["github token"] + "\n"))
+    assert rc == 2 and "MEMORY.md" in err and SECRETS["github token"] not in err
+    assert _check(monkeypatch, capsys, _write(idx, "# index\n- [k](k.md) — key: no: [{x}]\n")) == (0, "", "")

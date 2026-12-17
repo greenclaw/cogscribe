@@ -180,6 +180,101 @@ def test_global_hook_that_fails_does_not_stop_the_commit(mem, monkeypatch, tmp_p
     cfg = tmp_path / "gitconfig"
     cfg.write_text(f"[core]\n\thooksPath = {hooks}\n[commit]\n\tgpgsign = true\n")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
-    monkeypatch.setattr(journal, "_ENV", dict(os.environ))
     assert stop(monkeypatch, mem) == 0
     assert git(mem, "log", "--format=%s").startswith("engram: journal")
+
+
+def hook_out(monkeypatch, capsys, mem, prompt="hi"):
+    monkeypatch.setattr("engram.store.recall", lambda *a, **k: [])
+    monkeypatch.setattr("engram.rejections.surface", lambda found: [])
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": prompt})))
+    capsys.readouterr()
+    assert main(["hook", "--dir", str(mem)]) == 0
+    return capsys.readouterr().out
+
+
+@pytest.fixture
+def readonly_git(mem, monkeypatch):
+    stop(monkeypatch, mem)
+    gitdir = mem / ".git"
+    subprocess.run(["chmod", "-R", "a-w", str(gitdir)], check=True)
+    yield gitdir
+    subprocess.run(["chmod", "-R", "u+w", str(gitdir)], check=True)
+
+
+def test_unwritable_git_raises_not_busy(mem, readonly_git):
+    (mem / "b.md").write_text(NOTE)
+    with pytest.raises(RuntimeError, match="index.lock"):
+        journal.commit(mem, "x")
+
+
+def test_failure_is_recorded_shown_once_and_cleared_by_a_good_commit(mem, monkeypatch, capsys, readonly_git):
+    (mem / "b.md").write_text(NOTE)
+    assert stop(monkeypatch, mem) == 0
+    err = mem / journal.ERROR_FILE
+    assert err.read_text().startswith("RuntimeError: git add failed: ") and err.read_text().count("\n") == 1
+    for prompt in ("hi", "/retro now", "where do we deploy the application?"):  # every run, skipped ones too
+        out = hook_out(monkeypatch, capsys, mem, prompt)
+        assert out.count("engram: journal is OFF - ") == 1 and out.startswith("engram: journal is OFF - RuntimeError: git add")
+        assert out.count("\n") == 1
+    subprocess.run(["chmod", "-R", "u+w", str(readonly_git)], check=True)
+    assert stop(monkeypatch, mem) == 0
+    assert not err.exists() and hook_out(monkeypatch, capsys, mem) == ""
+    assert "b.md" in git(mem, "show", "--name-only", "--format=", "HEAD")
+
+
+def test_clean_store_clears_a_recorded_failure(mem, monkeypatch):
+    stop(monkeypatch, mem)
+    (mem / journal.ERROR_FILE).write_text("RuntimeError: old (2026-01-01T00:00:00Z)\n")
+    assert journal.stop(mem, "x") == "clean" and not (mem / journal.ERROR_FILE).exists()
+
+
+def test_nested_line_wins_over_a_recorded_failure(tmp_path, monkeypatch, capsys):
+    git(tmp_path, "init", "-q")
+    d = tmp_path / "memory"
+    (d / ".engram").mkdir(parents=True)
+    (d / "a.md").write_text(NOTE)
+    (d / journal.ERROR_FILE).write_text("RuntimeError: x\n")
+    assert hook_out(monkeypatch, capsys, d) == f"engram: journal is OFF - {d.resolve()} is inside repo {tmp_path.resolve()}\n"
+
+
+def test_only_notes_and_gitignore_are_committed(mem, monkeypatch):
+    stop(monkeypatch, mem)
+    (mem / "gone.md").write_text(NOTE)
+    stop(monkeypatch, mem)
+    (mem / "gone.md").unlink()
+    (mem / "notes" / "sub").mkdir(parents=True)
+    (mem / "notes" / "sub" / "x.md").write_text(NOTE)
+    (mem / "debug.log").write_text("log")
+    (mem / "shot.png").write_bytes(b"\x89PNG")
+    assert journal.commit(mem, "s3") == "committed"
+    assert git(mem, "log", "-1", "--format=%s") == "engram: journal s3 (2 files)\n"
+    assert git(mem, "ls-files").split() == [".gitignore", "a.md", "notes/sub/x.md"]
+    assert sorted(git(mem, "status", "--porcelain").splitlines()) == ["?? debug.log", "?? shot.png"]
+    assert journal.commit(mem, "s4") == "clean"  # untracked non-notes don't make the store dirty
+
+
+def test_files_staged_by_someone_else_are_not_committed(mem, monkeypatch):
+    stop(monkeypatch, mem)
+    (mem / "debug.log").write_text("log")
+    git(mem, "add", "debug.log")
+    (mem / "b.md").write_text(NOTE)
+    assert journal.commit(mem, "x") == "committed"
+    assert git(mem, "show", "--name-only", "--format=", "HEAD").split() == ["b.md"]
+    assert "debug.log" not in git(mem, "ls-tree", "-r", "--name-only", "HEAD")
+
+
+def test_empty_store_clears_a_recorded_failure(tmp_path):
+    d = tmp_path / "mem"
+    (d / ".engram").mkdir(parents=True)
+    (d / journal.ERROR_FILE).write_text("RuntimeError: old\n")
+    assert journal.stop(d, "x") == "empty" and not (d / journal.ERROR_FILE).exists()
+
+
+def test_identity_env_does_not_change_the_author(mem, monkeypatch):
+    for k in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"):
+        monkeypatch.setenv(k, "owner")
+    for k in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.setenv(k, "owner@example.com")
+    stop(monkeypatch, mem)
+    assert git(mem, "log", "--format=%an <%ae>|%cn <%ce>") == "engram <engram@localhost>|engram <engram@localhost>\n"

@@ -88,10 +88,17 @@ deduplicated per session. The LLM work happens offline, the next time `/engram-c
 (`engram pending list` / `clear` inspect the queue).
 
 The same Stop hook keeps a git journal of the store: the store directory becomes its own repository
-on first use (`.engram/` is ignored), and every Stop commits whatever changed as `engram: journal
-<session> (<n> files)`, under a fixed `engram` identity, without your git hooks or signing. It never
-pushes and never blocks the session. A store that sits inside another repository is left alone, and
-the recall hook says so once per prompt (`engram: journal is OFF - ...`).
+on first use (`.engram/` is ignored), and every Stop commits the notes that changed (`*.md` at any
+depth, deletions included, plus the store's `.gitignore`; other files stay untracked) as `engram: journal
+<session> (<n> files)`, under a fixed `engram` identity, without your git hooks or signing. Curator
+commits use the same identity. It never pushes and never blocks the session. A store that sits inside
+another repository is left alone, and a commit that fails is recorded in `.engram/journal-error` until
+the next Stop that is not blocked by a busy lock; in both cases the recall hook says so on every prompt
+(`engram: journal is OFF - ...`).
+
+The write guard (`engram check-note`) also refuses a note or `MEMORY.md` holding a well-known credential
+format (private key, AWS, GitHub, Slack, OpenAI/Anthropic, Google keys); `curate apply` refuses such a
+change-set. Store the secret's name in your keyring instead.
 
 To pause everything instantly, set `ENGRAM_DISABLE=1`. Both hooks go silent without editing
 settings or restarting sessions; explicit CLI commands keep working.

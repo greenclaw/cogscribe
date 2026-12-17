@@ -47,6 +47,30 @@ RETIRES_HINT = ("list the retired system's concrete identifiers (hosts, IPs, fil
                 "URLs) as `retires: [...]`, or write `retires: []` when nothing concrete was retired")
 
 
+# Well-known credential formats a note must never hold (check-note and curate apply refuse them). Left-anchored,
+# fixed prefixes only: a generic high-entropy rule would trip on sha256 digests and ids. sk-: 20+ chars with no
+# hyphen after the known prefixes, or 40+ with hyphens and a digit (real keys' base64url bodies hold "-"); slugs like
+# "task-notification" or "sk-learn-notes" stay clear.
+SECRET = re.compile(
+    r"(?P<private_key>-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----)"
+    r"|(?P<aws_access_key_id>(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9]))"
+    r"|(?P<github_token>(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}))"
+    r"|(?P<slack_token>(?<![A-Za-z0-9])xox[abprs]-[A-Za-z0-9-]{10,})"
+    r"|(?P<api_key_sk>(?<![A-Za-z0-9])sk-(?:(?:ant-(?:api|admin)\d+-|ant-|proj-|svcacct-|admin-)?[A-Za-z0-9_]{20,}"
+    r"|(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{40,}))"
+    r"|(?P<google_api_key>(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35})"
+)
+
+
+def secret_error(text: str, path) -> str | None:
+    """Why a note can't hold this text (it carries a credential), or None. Names the rule, never the value."""
+    m = SECRET.search(text)
+    if not m:
+        return None
+    return (f"{Path(path).name}: holds what looks like a secret ({m.lastgroup.replace('_', ' ')}); store a reference "
+            "instead (the secret's name in the owner's keyring), never the value")
+
+
 class MemoryNoteError(Exception):
     """A note has invalid frontmatter. Fail-loud policy: corrupt curated data must surface with the
     offending filename, never be silently skipped nor crash with a cryptic yaml/float traceback."""

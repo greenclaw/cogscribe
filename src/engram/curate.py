@@ -16,6 +16,7 @@ from pathlib import Path
 import yaml
 
 from engram import core
+from engram.journal import GIT_CFG, git_env
 
 
 class CurateError(Exception):
@@ -150,7 +151,7 @@ def _diff(edits, mem_dir: Path) -> str:
 def _commit(mem_dir: Path, paths, changeset: dict) -> None:
     try:
         top = subprocess.run(["git", "-C", str(mem_dir), "rev-parse", "--show-toplevel"],
-                             check=True, capture_output=True, text=True).stdout.strip()
+                             check=True, capture_output=True, text=True, env=git_env()).stdout.strip()
     except (subprocess.CalledProcessError, FileNotFoundError):
         print("(not a git repo — files written, no provenance commit)")
         return
@@ -162,10 +163,11 @@ def _commit(mem_dir: Path, paths, changeset: dict) -> None:
     rel = [str(p) for p in paths]
     ops = ", ".join(sorted({c.get("op") for c in changeset["changes"]
                             if isinstance(c, dict) and c.get("op") != "NOOP"}))
-    try:  # a git failure (gitignored, nothing-to-commit, hook) must not crash after files were written
-        subprocess.run(["git", "-C", str(mem_dir), "add", *rel], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(mem_dir), "commit", "-q", "-m", f"engram: curate ({ops})", "--", *rel],
-                       check=True, capture_output=True)
+    git = ["git", *GIT_CFG, "-C", str(mem_dir)]  # the journal's identity: no owner hooks, address or signing
+    try:  # a git failure (gitignored, nothing-to-commit) must not crash after files were written
+        subprocess.run([*git, "add", *rel], check=True, capture_output=True, env=git_env())
+        subprocess.run([*git, "commit", "-q", "--no-verify", "-m", f"engram: curate ({ops})", "--", *rel],
+                       check=True, capture_output=True, env=git_env())
     except subprocess.CalledProcessError as e:
         detail = (e.stderr or b"").decode(errors="replace").strip() or "git error"
         print(f"(files written; git commit skipped: {detail})")
@@ -182,6 +184,8 @@ def apply(mem_dir, changeset: dict, confirm, now: date | None = None) -> bool:
         if e is None:
             continue
         path, new = e
+        if err := core.secret_error(new, path):  # every resulting note: INVALIDATE writes free-text invalidated_by
+            raise CurateError(f"{ch['op']} {ch.get('name') or ch.get('target')}: {err}")
         if path in seen:  # edits are computed against the original text — a second op would silently win
             raise CurateError(f"multiple ops target {path.name}; merge them into one change")
         seen.add(path)
