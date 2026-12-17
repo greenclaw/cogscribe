@@ -122,9 +122,10 @@ def test_neighbours_capped_and_ordered_by_raw_cosine(tmp_path, capsys):
     assert cands[0]["neighbour"]["name"] == "runner-status"
 
 
-def test_ack_and_json_are_exclusive(mem):
+@pytest.mark.parametrize("flag", ["--json", "--subject"])
+def test_ack_excludes_json_and_subject(mem, flag):
     with pytest.raises(SystemExit):
-        main(["curate", "sweep", "--dir", str(mem), "--json", "--ack", "k"])
+        main(["curate", "sweep", "--dir", str(mem), flag, "--ack", "k"])
 
 
 @needs_model

@@ -331,6 +331,8 @@ def main(argv=None) -> int:
         if not Path(args.dir).is_dir():
             print(f"engram curate sweep: memory dir does not exist: {args.dir}", file=sys.stderr)
             return 2
+        if args.ack and args.subject:  # an ack run lists nothing; a silently dropped flag would mislead
+            p.error("curate sweep: --subject is not allowed with --ack")
         if args.ack:
             print(f"acked {len(set(args.ack))} key(s); {sweep.ack(args.dir, args.ack)} stored")
             return 0
