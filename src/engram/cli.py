@@ -127,7 +127,7 @@ def main(argv=None) -> int:
     import sys
 
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["check-note"]:  # ponytail: dispatched before the parser — skips the evolve imports (hot path)
+    if argv[:1] == ["check-note"]:  # ponytail: dispatched before the parser (hot path)
         return check_note()
     p = argparse.ArgumentParser(prog="engram", description="Curated agent memory: service-less semantic recall.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -176,16 +176,7 @@ def main(argv=None) -> int:
     pcw_mode.add_argument("--json", action="store_true", help="emit candidates as one JSON array")
     pcw_mode.add_argument("--ack", nargs="+", metavar="KEY", help="hide these candidate keys from later sweeps")
 
-    from engram.wikiskill.cli import add_evolve_parser
-
-    add_evolve_parser(sub)
-
     args = p.parse_args(argv)
-
-    if args.cmd == "evolve":  # its own workspace (--ws), never the memory store
-        from engram.wikiskill import cli as wcli
-
-        return wcli.run_evolve(args)
 
     # ENGRAM_DISABLE kill switch: silences the ambient hook entrypoints only (recall hook +
     # Stop-hook enqueue) — instant rollback without editing settings or restarting sessions.
