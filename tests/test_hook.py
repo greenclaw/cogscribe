@@ -129,3 +129,39 @@ def test_rust_panic_is_one_visible_line(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(tokenizers.Tokenizer, "from_file", boom)
     rc, out = _run(monkeypatch, capsys, {"prompt": "how is the app deployed to production?"}, _note_store(tmp_path))
     assert rc == 0 and out == "engram: semantic recall is OFF - PanicException: tokenizer panicked\n"
+
+@pytest.mark.skipif(not model_available(), reason="bge-m3 not in local HF cache")
+def test_hit_naming_a_retired_identifier_gets_a_suffix(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    (mem / "host-off.md").write_text(
+        "---\nname: host-off\ndescription: old build host decommissioned\ntype: project\n"
+        "retires: [build-01.example.internal, 10.20.30.40]\n---\nThe old build host is gone.\n")
+    (mem / "gateway.md").write_text(
+        "---\nname: gateway\ndescription: The office network gateway address\ntype: project\n---\n"
+        "The gateway answers at 10.20.30.40.\n")
+    (mem / "dns.md").write_text(
+        "---\nname: dns\ndescription: The office network DNS resolver address\ntype: project\n---\n"
+        "The resolver answers at 10.20.30.53.\n")
+    rc, out = _run(monkeypatch, capsys, {"prompt": "what is the office network gateway address?"}, mem, k=5)
+    assert rc == 0
+    gw = next(ln for ln in out.splitlines() if "] gateway" in ln)
+    assert gw.endswith(" — mentions retired: 10.20.30.40")
+    assert all("mentions retired" not in ln for ln in out.splitlines() if "] gateway" not in ln)
+
+
+
+def test_retired_suffix_failure_shows_on_stderr(tmp_path, monkeypatch, capsys):
+    from engram.store import Hit, Hits
+
+    p = tmp_path / "n.md"
+    p.write_text("---\nname: n\ndescription: d\ntype: project\n---\nb\n")
+    hits = Hits([Hit(name="n", description="d", type="project", path=str(p), score=1.0, relevance=1.0)], None,
+                [{"path": "other", "retires": ["old-host.internal"]}])
+    monkeypatch.setattr("engram.store.recall", lambda *a, **k: hits)
+    monkeypatch.setattr("engram.sweep.scan_lines", lambda t: 1 / 0)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": "a long enough prompt to recall"})))
+    assert main(["hook", "--dir", str(tmp_path)]) == 0
+    cap = capsys.readouterr()
+    assert "- [project] n — d" in cap.out and "mentions retired" not in cap.out
+    assert "engram hook: retired:" in cap.err

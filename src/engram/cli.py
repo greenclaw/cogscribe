@@ -38,6 +38,26 @@ def _overdue(path: str) -> str:
         return ""
 
 
+def _retired(path: str, meta) -> str:
+    """' — mentions retired: …' when the note at path names an identifier a live note lists in `retires`
+    (sweep's matching rule); '' otherwise or on any failure."""
+    try:
+        from engram.sweep import matched_ids, scan_lines
+
+        ids = {i for m in meta if m.get("retires") and not m.get("invalidated") and m.get("path") != path
+               for i in m["retires"]}
+        if not ids:
+            return ""
+        lines = scan_lines(Path(path).read_text(encoding="utf-8"))
+        found = sorted({i for _, ln in lines for i in matched_ids(ln, ids)})
+        return f" — mentions retired: {', '.join(' '.join(i.split()) for i in found)}" if found else ""
+    except Exception as e:  # noqa: BLE001 — the hit line prints unchanged, the failure shows on stderr
+        import sys
+
+        print(f"engram hook: retired: {' '.join(str(e).split())[:200]}", file=sys.stderr)
+        return ""
+
+
 def _recall_off(what: str, e: BaseException) -> str:
     """The one hook line naming why a recall part is off; message bounded to one line (note text is untrusted)."""
     return f"engram: {what} recall is OFF - {type(e).__name__}: {' '.join(str(e).split())[:300]}"
@@ -149,7 +169,8 @@ def main(argv=None) -> int:
                      help="auto-approve iff every change's confidence ≥ TAU and no body-UPDATE "
                           "(bench-calibrated, μ−Zσ); otherwise fall back to the interactive gate")
 
-    pcw = pcs.add_parser("sweep", help="read-only: list stale-memory candidates (dated lines, retired subjects)")
+    pcw = pcs.add_parser("sweep", help="read-only: list stale-memory candidates (dated lines, retired subjects, "
+                                         "retired identifiers)")
     pcw.add_argument("--dir", default=None, help="the memory/ dir to sweep (default: auto-memory store)")
     pcw_mode = pcw.add_mutually_exclusive_group()
     pcw_mode.add_argument("--json", action="store_true", help="emit candidates as one JSON array")
@@ -233,13 +254,13 @@ def main(argv=None) -> int:
             from engram.store import recall
 
             found = recall(args.dir, prompt, k=args.k)
-            out = []
+            out, meta = [], getattr(found, "meta", ())  # recall's Hits; a plain list (stub) has no rows
             for h in found:
                 # collapse whitespace/newlines: a note's text is untrusted, and a raw newline would
                 # inject a fake extra hit line into the agent's context (prompt injection via memory).
                 name = " ".join(str(h.name).split())
                 desc = " ".join(str(h.description).split())
-                out.append(f"- [{h.type}] {name} — {desc} ({h.path}){_overdue(h.path)}")
+                out.append(f"- [{h.type}] {name} — {desc} ({h.path}){_overdue(h.path)}{_retired(h.path, meta)}")
             off = None
             try:  # recorded rejections on the prompt's topic; a failure here leaves the hits as they are
                 from engram.rejections import surface

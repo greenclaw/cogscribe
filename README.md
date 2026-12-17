@@ -5,6 +5,11 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/scene-dark.svg">
+  <img alt="Engram as a steam-power machine: a prompt enters through a pipe, the recall valve draws the closest markdown notes from the brass memory tank kept under git and sends them to the agent, the check-note safety valve refuses a malformed note, the curator boiler turns the finished session into an ADD, UPDATE and INVALIDATE diff that the ledger gear commits to git, and the sweep gauge marks a stale note invalidated, dimmed but kept." src="docs/assets/scene-light.svg" width="100%">
+</picture>
+
 Curated, git-native, plain-text memory for Claude Code agents.
 
 Your memory is a folder of markdown files that you own and edit. Engram adds the two layers a
