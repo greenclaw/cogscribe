@@ -59,6 +59,13 @@ uv run engram curate apply changeset.json --dir <memory/>
 Install the CLI once and register two hooks globally in `~/.claude/settings.json`:
 
 ```bash
+zsh /path/to/engram/scripts/reinstall.sh
+```
+
+The script installs `origin/main` (through the release worktree `.worktrees/release`) and checks that
+the installed hook recalls a note. What it does to install, usable by hand on any checkout:
+
+```bash
 cd /path/to/engram
 uv export --frozen --no-hashes --no-dev --no-emit-project -o /tmp/engram-constraints.txt
 uv tool install --force -c /tmp/engram-constraints.txt .
