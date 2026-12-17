@@ -158,7 +158,8 @@ def maybe_spawn(mem_dir, session_id) -> str:
                 return "recent"
         except FileNotFoundError:
             pass
-        if not triage(pending.load(d), time.time(), exclude={str(session_id)})[2]:  # unreadable ones: skipped
+        _, _, sel, unreadable = triage(pending.load(d), time.time(), exclude={str(session_id)})
+        if not sel and not unreadable:  # an unreadable one alone still spawns: the run records it, auto-last paces it
             return "nothing"
         if not _locks_free(d):
             return "busy"

@@ -352,6 +352,13 @@ def test_an_unreadable_transcript_is_kept_named_and_the_rest_curated(env, unread
     assert stop(monkeypatch, env.mem) == 0 and len(spawns) == 1  # the trigger skips the entry, never fails on it
 
 
+def test_only_an_unreadable_entry_still_spawns_and_the_run_names_it(env, unreadable, monkeypatch, spawns):
+    assert stop(monkeypatch, env.mem) == 0 and len(spawns) == 1
+    assert auto.run(env.mem) == 1
+    assert " unreadable: s-locked: PermissionError" in err(env) and env.calls() == []
+    assert "s-locked" in pending.load(env.mem)
+
+
 def test_an_unreadable_transcript_over_age_is_dropped(env, unreadable, monkeypatch):
     q = pending.load(env.mem)
     q["s-locked"]["ts"] = time.time() - 3 * 86400
