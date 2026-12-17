@@ -70,7 +70,13 @@ def test_model_free_sweep_ack_and_invalidated(mem, capsys):
     assert [(c["kind"], c["name"]) for c in cands] == [("dated-lines", "api-access")]
     assert cands[0]["dates"] == ["2026-12-09", "2026-12-10"]
     assert not (mem / ".engram" / "index.npy").exists()  # no retiring note → no embedder, no index
-    assert main(["curate", "sweep", "--dir", str(mem), "--ack", cands[0]["key"], "unknown-key"]) == 0
+    key = cands[0]["key"]
+    capsys.readouterr()
+    assert main(["curate", "sweep", "--dir", str(mem), "--ack", key, "a" * 64]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"acked {key[:12]} dated-lines api-access",
+        "acked aaaaaaaaaaaa (no current candidate; a retired-subject key needs no --subject here)",
+        "acked 2 key(s); 2 stored"]
     assert _sweep(mem, capsys) == []
     capsys.readouterr()
     assert main(["curate", "sweep", "--dir", str(mem)]) == 0 and capsys.readouterr().out == ""
@@ -95,11 +101,46 @@ def test_multiline_description_lines_count_separately(tmp_path):
 def test_ack_over_corrupt_file_warns(mem, capsys):
     (mem / ".engram").mkdir()
     (mem / ".engram" / "sweep-acks.json").write_text("{not json")
-    assert main(["curate", "sweep", "--dir", str(mem), "--ack", "k1"]) == 0
+    assert main(["curate", "sweep", "--dir", str(mem), "--ack", "a" * 64]) == 0
     assert "sweep-acks.json" in capsys.readouterr().err
-    assert main(["curate", "sweep", "--dir", str(mem), "--ack", "k2"]) == 0
+    assert main(["curate", "sweep", "--dir", str(mem), "--ack", "b" * 64]) == 0
     assert capsys.readouterr().err == ""  # a valid file merges silently
-    assert json.loads((mem / ".engram" / "sweep-acks.json").read_text()) == ["k1", "k2"]
+    assert json.loads((mem / ".engram" / "sweep-acks.json").read_text()) == ["a" * 64, "b" * 64]
+
+
+@pytest.mark.parametrize("bad", [["unknown-key"], ["a" * 12], ["A" * 64], ["a" * 65], ["a" * 64, "abc123"]])
+def test_ack_refuses_malformed_keys_and_stores_nothing(mem, capsys, bad):
+    acks = mem / ".engram" / "sweep-acks.json"
+    capsys.readouterr()
+    assert main(["curate", "sweep", "--dir", str(mem), "--ack", *bad]) == 2
+    res = capsys.readouterr()
+    wrong = [k for k in bad if k != "a" * 64]
+    assert res.err.splitlines() == [
+        f"engram curate sweep: not a candidate key (64 lowercase hex chars expected): {k}" for k in wrong]
+    assert res.out == "" and not acks.exists()
+
+
+def test_re_ack_of_a_current_key_names_it_again(mem, capsys):
+    key = _sweep(mem, capsys)[0]["key"]
+    for _ in range(2):
+        assert main(["curate", "sweep", "--dir", str(mem), "--ack", key]) == 0
+        assert capsys.readouterr().out.splitlines() == [f"acked {key[:12]} dated-lines api-access",
+                                                       "acked 1 key(s); 1 stored"]
+
+
+def test_ack_stores_keys_when_the_naming_sweep_fails(mem, capsys, monkeypatch):
+    import engram.sweep as sw
+
+    def boom(*a, **k):
+        raise ValueError("bad\nnote")
+
+    monkeypatch.setattr(sw, "sweep", boom)
+    capsys.readouterr()
+    assert main(["curate", "sweep", "--dir", str(mem), "--ack", "a" * 64]) == 0
+    res = capsys.readouterr()
+    assert res.out == "acked 1 key(s); 1 stored\n"
+    assert res.err == "engram curate sweep: acked without naming candidates - ValueError: bad note\n"
+    assert json.loads((mem / ".engram" / "sweep-acks.json").read_text()) == ["a" * 64]
 
 
 @needs_model
@@ -588,7 +629,7 @@ def ab_store(tmp_path):
            "use ssh old-host.example.internal for logs",
            extra="retires: [bot-x, old-host.example.internal]\n")
     _write(d, "b_note", "where logs live", "intro line\nLogs sit on old-host.example.internal.")
-    (d / "MEMORY.md").write_text("# index\n\n- [A](a.md) — bot-x disabled\n", encoding="utf-8")
+    (d / "MEMORY.md").write_text("# index\n\n- [A](a.md) — bot-x account\n", encoding="utf-8")
     return d
 
 
@@ -613,7 +654,7 @@ def test_ack_of_index_hit_survives_unrelated_index_edit_and_returns_on_matched_l
     other = d / "b_note.md"
     other.write_text(other.read_text().replace("intro line", "intro line, reworded"), encoding="utf-8")
     assert "MEMORY.md" not in {c["name"] for c in _sweep(d, capsys)}  # unrelated lines changed: still acked
-    idx.write_text(idx.read_text().replace("bot-x disabled", "bot-x is gone"), encoding="utf-8")
+    idx.write_text(idx.read_text().replace("bot-x account", "bot-x user"), encoding="utf-8")
     assert "MEMORY.md" in {c["name"] for c in _sweep(d, capsys)}  # the matched line changed: back
 
 
@@ -646,3 +687,20 @@ def test_remote_is_not_a_deletion_statement(tmp_path, capsys):
            extra="retires: [old-host.example.internal]\n")
     got = [ln["text"] for c in _sweep(d, capsys) for ln in c["lines"]]
     assert got == ["Удалённый доступ: ssh old-host.example.internal", "удаленный old-host.example.internal"]
+
+
+# --- SWEEP-5: the recording note's own index line ---------------------------------------------------
+
+def test_recording_notes_index_statement_line_is_skipped(tmp_path, capsys):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "retiring", "host retirement", "gone", extra="retires: [old-host.example.internal]\n")
+    _write(d, "other", "ci", "builds")
+    (d / "MEMORY.md").write_text(
+        "# index\n- [X](retiring.md) — old-host.example.internal disabled\n"   # own statement: skipped
+        "- [Y](other.md) — runs on old-host.example.internal\n"                # another note's line: hit
+        "- [X](<retiring.md>) — old-host.example.internal notes\n"             # own line, no statement word: hit
+        "- [Z](other.md) — old-host.example.internal disabled\n"               # statement, other target: hit
+        "- [G](gone.md) — old-host.example.internal disabled\n", encoding="utf-8")  # missing target: hit
+    mem = [c for c in _sweep(d, capsys) if c["name"] == "MEMORY.md" and c["kind"] == "retired-identifier"]
+    assert [ln["line"] for ln in mem[0]["lines"]] == [3, 4, 5, 6]

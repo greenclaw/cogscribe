@@ -175,12 +175,17 @@ def main(argv=None) -> int:
     import sys
 
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["check-note"]:  # ponytail: dispatched before the parser (hot path)
+    # ponytail: dispatched before the parser (hot path); only -h/--help reaches argparse, since an argparse
+    # error (exit 2) would read as "refuse the write" to a registered hook.
+    if argv[:1] == ["check-note"] and not {"-h", "--help"} & set(argv[1:]):
         return check_note()
     p = argparse.ArgumentParser(prog="engram", description="Curated agent memory: service-less semantic recall.")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check-note", help="PreToolUse hook: refuse a Write/Edit that leaves a memory note's "
-                                       "frontmatter unreadable (stdin hook JSON)")
+                                       "frontmatter unreadable (stdin hook JSON)",
+                   description="PreToolUse hook for Write/Edit of memory notes: reads the hook JSON on stdin; "
+                               "exit 2 with a reason refuses the write, exit 0 lets it through. Register it bare as "
+                               "`engram check-note` (no arguments).")
 
     pi = sub.add_parser("index", help="(re)build the recall index over a memory dir")
     pi.add_argument("--dir", default=None,
@@ -367,7 +372,23 @@ def main(argv=None) -> int:
         if args.ack and args.subject:  # an ack run lists nothing; a silently dropped flag would mislead
             p.error("curate sweep: --subject is not allowed with --ack")
         if args.ack:
-            print(f"acked {len(set(args.ack))} key(s); {sweep.ack(args.dir, args.ack)} stored")
+            if bad := [k for k in args.ack if not sweep.KEY.fullmatch(k)]:  # a prefix would be stored, never match
+                for k in bad:
+                    print(f"engram curate sweep: not a candidate key (64 lowercase hex chars expected): {k}",
+                          file=sys.stderr)
+                return 2
+            stored = sweep.ack(args.dir, args.ack)
+            try:  # name what each key hides, acked ones included (a re-ack); model-free, so no retired-subject
+                cur = {c["key"]: c for c in sweep.sweep(args.dir, include_acked=True)}
+            except Exception as e:  # the keys are stored already: naming them is a courtesy, never a blocker
+                print(f"engram curate sweep: acked without naming candidates - {type(e).__name__}: "
+                      f"{' '.join(str(e).split())[:300]}", file=sys.stderr)
+            else:
+                for k in dict.fromkeys(args.ack):
+                    c = cur.get(k)
+                    print(f"acked {k[:12]} {c['kind']} {c['name']}" if c else
+                          f"acked {k[:12]} (no current candidate; a retired-subject key needs no --subject here)")
+            print(f"acked {len(set(args.ack))} key(s); {stored} stored")
             return 0
         try:
             cands = sweep.sweep(args.dir, subject=args.subject)
