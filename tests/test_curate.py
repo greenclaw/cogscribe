@@ -172,3 +172,38 @@ def test_load_changeset(tmp_path):
     bad.write_text("[]")  # not an object with a 'changes' list
     with pytest.raises(CurateError):
         load_changeset(str(bad))
+
+
+# --- retires (SWEEP-2) ----------------------------------------------------------------------------
+
+def test_add_with_retires_writes_it(tmp_path):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    ids = ["build-01.example.internal", "10.20.30.40"]
+    cs = {"changes": [{"op": "ADD", "name": "host-off", "description": "old build host decommissioned",
+                       "body": "gone", "retires": ids}]}
+    assert apply(mem, cs, confirm=YES)
+    assert _meta(mem / "host-off.md")["retires"] == ids
+
+
+@pytest.mark.parametrize("bad", ["aws", ["ab"], [1234], None])
+def test_bad_retires_is_rejected(tmp_path, bad):
+    mem = tmp_path / "m"
+    _note(mem, "host-off")
+    for ch in ({"op": "ADD", "name": "new", "retires": bad}, {"op": "UPDATE", "target": "host-off", "retires": bad}):
+        with pytest.raises(CurateError, match="retires"):
+            apply(mem, {"changes": [ch]}, confirm=YES)
+
+
+def test_update_replaces_retires_where_it_lives(tmp_path):
+    mem = tmp_path / "m"
+    _note(mem, "top", front_extra="retires: [old-host.internal]\n")
+    _note(mem, "nested", front_extra="metadata:\n  retires: [old-host.internal]\n")
+    _note(mem, "none")
+    new = ["new-id.internal"]
+    cs = {"changes": [{"op": "UPDATE", "target": t, "retires": new} for t in ("top", "nested", "none")]}
+    apply(mem, cs, confirm=YES)
+    assert _meta(mem / "top.md")["retires"] == new
+    nested = _meta(mem / "nested.md")
+    assert "retires" not in nested and nested["metadata"]["retires"] == new
+    assert _meta(mem / "none.md")["retires"] == new

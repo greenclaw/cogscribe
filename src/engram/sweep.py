@@ -1,29 +1,35 @@
 """Read-only curation sweep: candidates for stale memory the curator should look at.
 
-Two kinds: `dated-lines` (a note holding several distinct ISO dates on different lines — a later line may
-supersede an earlier one) and `retired-subject` (a note saying something was switched off, paired by raw
-cosine with notes that may still describe it). The sweep only lists; the engram-curate skill decides and
+Three kinds: `dated-lines` (a note holding several distinct ISO dates on different lines — a later line may
+supersede an earlier one), `retired-subject` (a note saying something was switched off, paired by raw
+cosine with notes that may still describe it) and `retired-identifier` (a live note or MEMORY.md line naming
+an identifier a note lists in `retires:`; model-free, and it replaces retired-subject for that note). The sweep only lists; the engram-curate skill decides and
 emits change-set ops. Acked candidate keys live in `.engram/sweep-acks.json` (derived state like the index).
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
 import sys
 from pathlib import Path
 
-from engram.core import parse_note
+import yaml
+
+from engram.core import (
+    _FRONTMATTER,
+    INDEX_FILE,
+    RETIREMENT,
+    MemoryNoteError,
+    meta_retires_error,
+    parse_note,
+)
 from engram.store import INDEX_DIR, _atomic_write, _iter_notes, _lock, recall
 
+__all__ = ["RETIREMENT"]  # re-exported: the marker list lives in core (check-note hot path)
+
 DATE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
-# Word-start boundary, open end (inflections). Not "removed"/"disabled": too common for unrelated meanings.
-RETIREMENT = re.compile(
-    r"\b(?:decommission\w*|switched\s+off|shut\s+down|turned\s+off|torn\s+down|retired|sunset|deprecated"
-    r"|no\s+longer\s+(?:used|in\s+use|exists|available)"
-    r"|выключ\w*|отключ\w*|выведен\w*\s+из\s+эксплуатации|снят\w*\s+с\s+эксплуатации|списан\w*)",
-    re.IGNORECASE,
-)
 NEIGHBOURS = 5
 LINE_CAP = 200
 
@@ -48,6 +54,63 @@ def retirement(note) -> dict | None:
         return None
     markers = sorted({m.group(0).lower() for ln in lines for m in RETIREMENT.finditer(ln)})
     return {"markers": markers, "lines": [ln[:LINE_CAP] for ln in lines]}
+
+
+@functools.lru_cache(maxsize=1024)  # the hook matches the same ids on every prompt
+def _id_re(ident: str) -> re.Pattern:
+    # No identifier char directly around it; a trailing "." counts as one only when an identifier char follows
+    # (a sentence period after a host still matches, also before ) " ` ,): 10.20.30.4 ≠ 10.20.30.40,
+    # build-01 ≠ rebuild-01 / build-01.old.
+    return re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(ident) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])",
+                      re.IGNORECASE)
+
+
+def matched_ids(line: str, ids) -> list[str]:
+    """The identifiers of `ids` that `line` names (sorted, as given)."""
+    return sorted({i for i in ids if _id_re(i).search(line)})
+
+
+def scan_lines(text: str) -> list[tuple[int, str]]:
+    """(1-based file line number, line) for the description and body lines of a note's raw text; other
+    frontmatter keys (retires itself, names, dates) are skipped. Text without frontmatter: every line."""
+    lines = text.split("\n")
+    m = _FRONTMATTER.match(text)
+    try:  # as core._split_frontmatter: a block that is not a YAML mapping (a --- rule) is body
+        front = m and isinstance(yaml.safe_load(m.group(1)), dict)
+    except yaml.YAMLError:
+        front = False
+    end = m.group(1).count("\n") + 3 if front else 0  # opening ---, frontmatter lines, closing ---
+    out, desc = [], False
+    for i, ln in enumerate(lines, start=1):
+        if i <= end:
+            if 1 < i < end and ln and not ln[0].isspace() and not ln.startswith("-"):
+                desc = ln.startswith("description:")  # a new top-level key; continuations keep the state
+            if not (desc and 1 < i < end):
+                continue
+        out.append((i, ln))
+    return out
+
+
+def _front(path) -> dict:
+    m = _FRONTMATTER.match(Path(path).read_text(encoding="utf-8"))
+    meta = yaml.safe_load(m.group(1)) if m else {}  # parse_note already proved it parses
+    return meta if isinstance(meta, dict) else {}
+
+
+def retired_identifier(r, hit_name: str, hit_path: Path) -> dict | None:
+    """The candidate for note `r` (with non-empty retires) against the file at hit_path, or None."""
+    text = hit_path.read_text(encoding="utf-8")
+    lines = [{"line": i, "text": ln.strip()[:LINE_CAP], "identifiers": ids}
+             for i, ln in scan_lines(text) if (ids := matched_ids(ln, r.retires))]
+    if not lines:
+        return None
+    found = sorted({i for ln in lines for i in ln["identifiers"]})
+    # Key over the matched ids (not r's whole list, so extending it keeps judged hits acked) + the hit file.
+    h = hashlib.sha256(b"retired-identifier\0" + r.name.encode())
+    for part in [*found, hit_name, text]:
+        h.update(b"\0" + part.encode())
+    return {"kind": "retired-identifier", "key": h.hexdigest(), "name": r.name, "path": str(r.path),
+            "note": {"name": hit_name, "path": str(hit_path)}, "identifiers": found, "lines": lines}
 
 
 def _key(kind: str, notes) -> str:
@@ -94,13 +157,26 @@ def sweep(mem_dir) -> list[dict]:
     if not mem_dir.is_dir():
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
     notes = [n for n in map(parse_note, _iter_notes(mem_dir)) if not n.invalidated_by]
+    for n in notes:  # parse is lenient on retires (recall stays on); the sweep must not pass a bad list as clean
+        if err := meta_retires_error(_front(n.path)):  # also a present-but-null key (parse reads it as absent)
+            raise MemoryNoteError(f"{Path(n.path).name}: {err}")
     by_path = {str(n.path): n for n in notes}
     out, seen = [], set()  # one candidate per unordered pair: two retiring notes near each other pair once
     for n in notes:
         if d := dated_lines(n):
             out.append({"kind": "dated-lines", "key": _key("dated-lines", [n]),
                         "name": n.name, "path": str(n.path), **d})
+    index = mem_dir / INDEX_FILE  # loaded into every session, so its stale lines matter most
+    targets = [(n.name, Path(n.path)) for n in notes] + ([(INDEX_FILE, index)] if index.is_file() else [])
+    for r in notes:
+        if not r.retires:
+            continue
+        for name, path in targets:
+            if path != Path(r.path) and (c := retired_identifier(r, name, path)):
+                out.append(c)
     for n in notes:
+        if n.retires:  # its identifiers are the precise signal; no marker+neighbour pairing
+            continue
         r = retirement(n)
         if not r:
             continue
@@ -128,6 +204,12 @@ def render(cands: list[dict]) -> str:
         head = f"[{c['kind']}] {c['name']} ({c['path']})\n  key: {c['key']}"
         if c["kind"] == "dated-lines":
             body = f"  dates: {', '.join(c['dates'])}"
+        elif c["kind"] == "retired-identifier":
+            nb = c["note"]
+            blocks.append("\n".join([head, f"  identifiers: {', '.join(c['identifiers'])}",
+                                      f"  in: {nb['name']} ({nb['path']})",
+                                      *(f"  | {ln['line']}: {ln['text']}" for ln in c["lines"])]))
+            continue
         else:
             nb = c["neighbour"]
             body = f"  markers: {', '.join(c['markers'])}\n  neighbour: {nb['name']} ({nb['path']}) cosine {nb['cosine']:.3f}"
