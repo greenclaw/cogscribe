@@ -695,15 +695,17 @@ def test_fix_links_keeps_code_text_in_a_section(tmp_path):
 def test_fix_links_survives_bad_dates_bytes_and_keeps_unparsed_names_and_invalidation(tmp_path, capsys):
     mem, _ = _links_store(tmp_path)
     (mem / "date.md").write_text("---\nname: date\ndescription: d\nupdated: 2026-02-30\n---\nb\n")
-    (mem / "bytes.md").write_bytes(b"---\nname: bytes\n---\n\xff\xfe\n")
+    (mem / "bytes.md").write_bytes(b"---\nname: zap-zop\n---\n\xff\xfe\n")  # non-UTF-8, name != stem
+    (mem / "zap_zop.md").write_text("---\nname: zap_zop\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "dead.md").write_bytes(b"---\nname: dead_one\ninvalidated_by: n\n---\n\xff\n")  # invalidated, non-UTF-8
     # an unparsable note named like the link: [[baz-qux]] resolves to it, never rewritten to baz_qux
     (mem / "other.md").write_text("---\nname: baz-qux\ndescription: a: b\n---\nb\n")
     (mem / "baz_qux.md").write_text("---\nname: baz_qux\ndescription: d\ntype: project\n---\nb\n")
     # an unparsable invalidated note is no rewrite target
     (mem / "gone_note.md").write_text("---\nname: gone_note\ndescription: a: b\ninvalidated_by: n\n---\nb\n")
-    (mem / "links.md").write_text("---\nname: links\ndescription: d\ntype: project\n---\n[[baz-qux]] [[gone-note]]\n")
+    (mem / "links.md").write_text("---\nname: links\ndescription: d\ntype: project\n---\n[[baz-qux]] [[gone-note]] [[zap-zop]] [[dead-one]]\n")
     assert main(["curate", "fix-links", "--dir", str(mem), "--dry-run"]) == 0
     res = capsys.readouterr()
-    assert "fixed 2 link(s) in 1 note(s); left 1 ambiguous, 2 unmatched" in res.out  # hub's own links only
+    assert "fixed 2 link(s) in 1 note(s); left 1 ambiguous, 3 unmatched" in res.out  # hub's own links only
     assert all(f"skipped, not parsed: {f}" in res.err for f in ("date.md", "bytes.md", "other.md", "gone_note.md"))
-    assert "+[[baz" not in res.out
+    assert "+[[baz" not in res.out and "zap_zop]]" not in res.out and "dead_one" not in res.out

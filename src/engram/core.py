@@ -371,10 +371,11 @@ def note_header(text: str, path) -> tuple[str, bool]:
 
 
 def read_header(path) -> tuple[str, bool]:
-    """note_header of the file at path; a file that cannot be read (non-UTF-8, a dangling symlink, a directory
-    named *.md) counts by its stem, live, so one bad file never turns the link rule off for the others."""
+    """note_header of the file at path; a stray non-UTF-8 byte is replaced (its name and invalidated_by still
+    read); a file that cannot be read (a dangling symlink, a directory named *.md) counts by its stem, live, so
+    one bad file never turns the link rule off for the others."""
     try:
-        return note_header(Path(path).read_text(encoding="utf-8"), path)
+        return note_header(Path(path).read_text(encoding="utf-8", errors="replace"), path)
     except (OSError, ValueError):
         return Path(path).stem, False
 
