@@ -237,6 +237,8 @@ def test_plain_render_of_retired_identifier(retired_store, capsys):
 @pytest.mark.parametrize("line,hit", [
     ("ssh build-01.example.internal.", True), ("at 10.20.30.40.\tthen", True), ("(10.20.30.40)", True),
     ("BUILD-01.EXAMPLE.INTERNAL works", True), ("10.20.30.40:8080", True),
+    ("(on build-01.example.internal.)", True), ("`10.20.30.40.`", True), ("10.20.30.40., then", True),
+    ("10.20.30.40.5", False), ("build-01.example.internal.-x", False),
     ("10.20.30.401", False), ("110.20.30.40", False), ("build-01.example.internal.old", False),
     ("rebuild-01.example.internal", False), ("build-01.example.internal_x", False), ("x.10.20.30.40", False),
 ])
@@ -265,3 +267,15 @@ def sweep_mod(d):
     from engram.sweep import sweep
 
     return sweep(d)
+
+
+def test_scan_lines_line_numbers_and_frontmatter_keys(tmp_path):
+    from engram.sweep import scan_lines
+
+    text = ("---\nname: n\ndescription: |\n  first host-a.internal\n  - dash line host-b.internal\n"
+            "retires:\n- host-c.internal\n- host-d.internal\ntype: project\n---\nbody host-e.internal\n")
+    got = [(i, ln.strip()) for i, ln in scan_lines(text) if ".internal" in ln]
+    assert got == [(4, "first host-a.internal"), (5, "- dash line host-b.internal"), (11, "body host-e.internal")]
+    flow = "---\ndescription: on host-a.internal\nretires: [host-c.internal]\n---\n"
+    assert [i for i, ln in scan_lines(flow) if ".internal" in ln] == [2]
+    assert [i for i, ln in scan_lines("no front host-a.internal\n\nx host-b.internal") if ".internal" in ln] == [1, 3]

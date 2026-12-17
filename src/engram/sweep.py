@@ -8,6 +8,7 @@ emits change-set ops. Acked candidate keys live in `.engram/sweep-acks.json` (de
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
@@ -46,10 +47,13 @@ def retirement(note) -> dict | None:
     return {"markers": markers, "lines": [ln[:LINE_CAP] for ln in lines]}
 
 
+@functools.lru_cache(maxsize=1024)  # the hook matches the same ids on every prompt
 def _id_re(ident: str) -> re.Pattern:
-    # No identifier char directly around it; a "." counts as one only when more text follows (a sentence
-    # period after a host still matches): 10.20.30.4 ≠ 10.20.30.40, build-01 ≠ rebuild-01 / build-01.old.
-    return re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(ident) + r"(?![A-Za-z0-9_-]|\.\S)", re.IGNORECASE)
+    # No identifier char directly around it; a trailing "." counts as one only when an identifier char follows
+    # (a sentence period after a host still matches, also before ) " ` ,): 10.20.30.4 ≠ 10.20.30.40,
+    # build-01 ≠ rebuild-01 / build-01.old.
+    return re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(ident) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])",
+                      re.IGNORECASE)
 
 
 def matched_ids(line: str, ids) -> list[str]:
