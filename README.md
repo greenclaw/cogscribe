@@ -24,8 +24,10 @@ away from you.
 - **The curator proposes, never writes.** At session end, an LLM reviews what was learned and
   emits a change-set of ADD / UPDATE / INVALIDATE / NOOP operations, with contradictions detected
   rather than overwritten.
-- **A human gate guards every commit.** You review a unified diff before anything touches the
-  store; git keeps the provenance. The gate doubles as the defense against memory poisoning.
+- **Automated checks guard every commit, git gives undo.** `curate apply` validates the change-set
+  (paths contained, required fields, unknown ops, duplicates), refuses secrets and bad `retires`,
+  prints the diff, and lands it as one provenance commit after a journal snapshot of any
+  uncommitted note, so `git revert` undoes exactly the curator's change. No human approval step.
 
 Each of these ingredients exists in some tool already; none combines all four. The survey and
 prior-art verdict are in [`RESEARCH.md`](RESEARCH.md).
@@ -50,7 +52,7 @@ uv run engram index --dir ~/.claude/projects/<proj>/memory
 # semantic recall: top-k notes, scored by relevance, importance, and recency
 uv run engram recall "how do we deploy to production?" --dir <memory/> -k 5
 
-# apply a curator change-set behind the human gate: diff, y/N, git commit
+# apply a curator change-set: validate, print the diff, write, git commit (--dry-run: diff only)
 uv run engram curate apply changeset.json --dir <memory/>
 ```
 
@@ -115,15 +117,12 @@ settings or restarting sessions; explicit CLI commands keep working.
 The `/engram-curate` skill (`.claude/skills/engram-curate/`) drives the write path. Claude gathers
 the session's learnings, recalls each candidate's neighbors, decides the operation and its relation
 to existing notes (compatible, contradictory, subsumes, subsumed), and hands one change-set to
-`engram curate apply` — which shows you the diff and writes nothing until you approve. A
-contradiction marks the old note with `invalidated_by:` and keeps it; both git and the file hold
-the history.
-
-For scripted flows there is a calibrated auto-gate. `curate apply --auto-threshold 0.770`
-auto-approves a change-set only when every change carries `confidence ≥ τ` and none of them
-rewrites hand-written note prose — body edits always fall back to the human gate. The threshold
-comes from `bench_curate.py`'s μ−2σ calibration; recalibrate it for your own model before relying
-on it.
+`engram curate apply`, which validates it, prints the diff, writes and commits — no prompt. Before
+the first write it makes undo possible: a store that is not yet a repository is initialized with a
+snapshot commit, any uncommitted note is committed first, and a store nested inside another
+repository is refused with nothing written. The output names the commit and its undo
+(`git -C <store> revert <sha>`). A contradiction marks the old note with `invalidated_by:` and
+keeps it; both git and the file hold the history.
 
 ### Skill evolution
 
@@ -150,7 +149,7 @@ flowchart LR
     style CTX fill:#1c4428,stroke:#2ea043,color:#adbac7
 ```
 
-The write path — the curator proposes, the human gate decides, git remembers:
+The write path — the curator decides, automated checks guard, git remembers:
 
 ```mermaid
 sequenceDiagram
@@ -167,21 +166,19 @@ sequenceDiagram
     end
     Note over C: adjudicate each: ADD / UPDATE /<br/>INVALIDATE / NOOP + relation
     C->>E: engram curate apply changeset.json
-    E-->>C: unified diff — nothing written
-    C-->>U: diff verbatim + approval request
-    alt approved
-        U->>C: yes
-        C->>E: curate apply --yes
-        E->>S: write notes + git commit (provenance)
-    else rejected / amended
-        U->>C: no
-        Note over S: store untouched
+    E->>E: validate (paths, fields, ops, secrets, retires)
+    alt valid
+        E->>S: snapshot uncommitted notes, write, git commit (provenance)
+        E-->>C: diff + commit sha (undo: git revert)
+    else invalid / nested store
+        E-->>C: error — store untouched
     end
+    Note over U,S: undo any time: git -C store revert sha
 ```
 
 Both diagrams encode the same invariant: the LLM never writes the store. Reads flow through
-recall, writes flow through the gate, and only `engram` — after your explicit yes — touches the
-files.
+recall, writes flow through `curate apply`'s checks, and only `engram` touches the files, each
+write as a revertable commit.
 
 A few design notes:
 
@@ -204,7 +201,7 @@ The instruments live in the repo; the caveats are part of the results.
 |---|---|---|
 | `bench_recall.py` | semantic 100%@5 vs lexical 0%@5 | paraphrase set constructed for zero lexical overlap (n=12) — proves the semantic gap closes, not an effect size |
 | `bench_curate.py` | op-accuracy 100%, contradiction-catch 100%, false-invalidates 0, over 3 runs | clean-case set, adjudicated by headless `claude -p` |
-| `bench_curate.py` (hard set) | same 100/100/0 over 5 runs; gate calibration τ=0.770, coverage 95% | confusable neighbors, value-change-vs-contradiction boundaries, cross-lingual; risk 0/60 is an upper bound (≲5% at 95% CI), not a measurement — auto-commit stays opt-in |
+| `bench_curate.py` (hard set) | same 100/100/0 over 5 runs; confidence calibration τ=0.770, coverage 95% | confusable neighbors, value-change-vs-contradiction boundaries, cross-lingual; risk 0/60 is an upper bound (≲5% at 95% CI), not a measurement; τ gates nothing since 2026-12-17 |
 | `bench_quality.py` | confusables p@1 88%, negation 100%, exact-keyword 100%, RU↔EN 100%; 112-note store recalls identically to 12 notes | small n per dimension (4–12); the p@1 misses trace to scoring weights, not retrieval; one off-topic leak at cosine 0.374, inside the known 0.37–0.45 overlap band |
 
 ## Guardrails
@@ -213,7 +210,7 @@ These are non-negotiable and define the design:
 
 - Markdown files are the source of truth; every index is a rebuildable secondary.
 - No running service, no external database, no daemon.
-- The curator never writes durable memory directly — diff, then gate, then commit.
+- The curator never writes durable memory directly — change-set, then checks, then a revertable commit.
 - Invalidate, don't delete; never clobber curated prose.
 - Curation runs offline at session end, never inline in a task.
 

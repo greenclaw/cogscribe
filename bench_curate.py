@@ -175,8 +175,8 @@ def main() -> None:
         else:
             print(f"\ncalibration (z={args.z:g}, n={c['n']}): threshold τ={c['threshold']:.3f}  "
                   f"coverage={c['coverage']:.0%}  risk={c['risk']:.0%}")
-            print("  → `engram curate apply --auto-threshold "
-                  f"{c['threshold']:.3f}` auto-applies only when risk is ~0%")
+            print("  (measurement only: curate apply has no approval gate since GATE-1; τ tracks curator "
+                  "confidence quality)")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,4 @@
-"""Decision-3 auto-gate: confidence-based auto-approve + the μ−Zσ calibration math."""
-import json
-
+"""Bench-only confidence predicate (no longer gates apply) + the μ−Zσ calibration math."""
 import pytest
 
 from bench_curate import calibrate, score_changeset
@@ -33,7 +31,7 @@ def test_bool_confidence_is_not_a_number():
 
 
 def test_body_update_never_auto_applies():
-    # decision 3 carve-out: re-touches of curated prose stay human-gated regardless of confidence
+    # the old decision-3 carve-out, kept for the bench's coverage/risk numbers
     cs = _cs({"op": "UPDATE", "target": "x", "body": "rewritten", "confidence": 1.0})
     assert not auto_approvable(cs, 0.5)
 
@@ -45,38 +43,6 @@ def test_frontmatter_only_update_may_auto_apply():
 
 def test_noop_only_changeset_does_not_auto_approve():
     assert not auto_approvable(_cs({"op": "NOOP", "confidence": 1.0}), 0.5)
-
-
-# --- CLI wiring --------------------------------------------------------------
-
-def _store(tmp_path):
-    mem = tmp_path / "mem"
-    mem.mkdir()
-    return mem
-
-
-def test_cli_auto_threshold_applies_without_prompt(tmp_path, capsys):
-    from engram.cli import main
-
-    mem = _store(tmp_path)
-    cs = tmp_path / "cs.json"
-    cs.write_text(json.dumps({"changes": [{"op": "ADD", "name": "auto-note", "type": "gotcha",
-                                           "description": "d", "body": "b", "confidence": 0.97}]}))
-    assert main(["curate", "apply", str(cs), "--dir", str(mem), "--auto-threshold", "0.9"]) == 0
-    assert (mem / "auto-note.md").exists()
-    assert "auto-approved" in capsys.readouterr().out
-
-
-def test_cli_auto_threshold_falls_back_to_gate_when_low(tmp_path, capsys):
-    from engram.cli import main
-
-    mem = _store(tmp_path)
-    cs = tmp_path / "cs.json"
-    cs.write_text(json.dumps({"changes": [{"op": "ADD", "name": "auto-note", "type": "gotcha",
-                                           "description": "d", "body": "b", "confidence": 0.3}]}))
-    # non-interactive + below threshold -> gate declines, nothing written
-    assert main(["curate", "apply", str(cs), "--dir", str(mem), "--auto-threshold", "0.9"]) == 0
-    assert not (mem / "auto-note.md").exists()
 
 
 # --- calibration -------------------------------------------------------------
