@@ -307,3 +307,38 @@ def test_retires_required_only_for_identifier_shaped_retirements(tmp_path, monke
     assert (rc == 2) == refused, err
     if refused:
         assert "records a retirement but has no 'retires' field" in err
+
+
+# --- SWEEP-4: near-miss [[links]] ----------------------------------------------------------------
+
+def test_near_miss_link_is_refused_naming_the_stem(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "memory"
+    payload = _write(mem / "x.md", GOOD.replace("body", "see [[foo-bar]] and [[pg-pool]]"))
+    (mem / "foo_bar.md").write_text("---\nname: other-name\ndescription: d\ntype: project\n---\nb\n")
+    rc, _, err = _check(monkeypatch, capsys, payload)
+    assert rc == 2 and "[[foo-bar]]" in err and "[[foo_bar]]" in err and "pg-pool" not in err  # self-link resolves
+
+
+@pytest.mark.parametrize("body", ["see [[never-written-note]]", "see [[foo_bar]]", "see [[other-name|alias]]",
+                                  "code `[[foo-bar]]` only", "see [[x-y]]", "see [[old-one]]"])
+def test_resolving_unmatched_ambiguous_code_and_invalidated_links_pass(tmp_path, monkeypatch, capsys, body):
+    mem = tmp_path / "memory"
+    payload = _write(mem / "x.md", GOOD.replace("body", body))
+    (mem / "foo_bar.md").write_text("---\nname: other-name\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "x_y.md").write_text("---\nname: x_y\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "x-y-2.md").write_text("---\nname: X Y\ndescription: d\ntype: project\n---\nb\n")  # 2 loose: ambiguous
+    (mem / "old_one.md").write_text("---\nname: old_one\ndescription: d\ntype: project\ninvalidated_by: new\n---\nb\n")
+    assert _check(monkeypatch, capsys, payload) == (0, "", "")
+
+
+def test_link_rule_is_fast_on_a_400_note_store(tmp_path, monkeypatch, capsys):
+    import time
+
+    mem = tmp_path / "memory"
+    payload = _write(mem / "x.md", GOOD.replace("body", "see [[note-7]]"))
+    for i in range(400):
+        (mem / f"note_{i}.md").write_text(f"---\nname: note_{i}\ndescription: 'd: {i}'\ntype: project\n---\nbody {i}\n")
+    t = time.perf_counter()
+    rc, _, err = _check(monkeypatch, capsys, payload)
+    assert rc == 2 and "[[note_7]]" in err
+    assert time.perf_counter() - t < 0.5  # ponytail: loose CI bound; the smoke reports the real wall time

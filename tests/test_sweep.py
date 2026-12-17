@@ -198,16 +198,16 @@ def test_retired_identifier_sweep_lists_exact_hits_and_acks(retired_store, capsy
     d = retired_store
     cands = _sweep(d, capsys)
     assert {c["kind"] for c in cands} == {"retired-identifier"}  # no retired-subject for a note with retires
-    got = {c["note"]["name"]: c for c in cands}
+    got = {c["name"]: c for c in cands}
     assert set(got) == {"ci-deploy", "cluster-access", "MEMORY.md"}
-    assert all(c["name"] == "build-host-off" and c["path"] == str(d / "build-host-off.md") for c in cands)
+    assert all(c["retired_by"] == {"name": "build-host-off", "path": str(d / "build-host-off.md")} for c in cands)
     ci = got["ci-deploy"]
-    assert ci["note"]["path"] == str(d / "ci-deploy.md")
+    assert ci["path"] == str(d / "ci-deploy.md") and "note" not in ci
     assert ci["identifiers"] == ["build-01.example.internal"]
     assert ci["lines"] == [{"line": 6, "text": "Deploys run on build-01.example.internal via ssh.",
                             "identifiers": ["build-01.example.internal"]}]
     assert [ln["line"] for ln in got["cluster-access"]["lines"]] == [8]  # below a blank line: file line number
-    assert got["MEMORY.md"]["note"]["path"] == str(d / "MEMORY.md")
+    assert got["MEMORY.md"]["path"] == str(d / "MEMORY.md")
     assert [(ln["line"], ln["identifiers"]) for ln in got["MEMORY.md"]["lines"]] == [(3, ["10.20.30.40"])]
     assert not (d / ".engram" / "index.npy").exists()  # model-free
     assert main(["curate", "sweep", "--dir", str(d), "--ack", *[c["key"] for c in cands]]) == 0
@@ -224,7 +224,7 @@ def test_retired_identifier_key_survives_extending_the_list(retired_store, capsy
     assert {c["key"] for c in _sweep(d, capsys)} == keys
     p = d / "ci-deploy.md"
     p.write_text(p.read_text() + "Also: ping 10.20.30.40.\n")  # hit note edited → candidate comes back re-keyed
-    again = {c["note"]["name"]: c for c in _sweep(d, capsys)}
+    again = {c["name"]: c for c in _sweep(d, capsys)}
     assert again["ci-deploy"]["key"] not in keys
     assert again["ci-deploy"]["identifiers"] == ["10.20.30.40", "build-01.example.internal"]
 
@@ -233,7 +233,8 @@ def test_plain_render_of_retired_identifier(retired_store, capsys):
     capsys.readouterr()
     assert main(["curate", "sweep", "--dir", str(retired_store)]) == 0
     out = capsys.readouterr().out
-    assert "[retired-identifier] build-host-off" in out and "ci-deploy" in out and "6: Deploys run on" in out
+    assert f"[retired-identifier] ci-deploy ({retired_store / 'ci-deploy.md'})" in out
+    assert f"  retired by: build-host-off ({retired_store / 'build-host-off.md'})" in out and "6: Deploys run on" in out
 
 
 @pytest.mark.parametrize("line,hit", [
@@ -262,7 +263,7 @@ def test_retires_parse_precedence_and_nested(tmp_path):
     d.mkdir()
     _write(d, "r", "host retired", "the host was retired", extra="metadata:\n  retires: [old-host.internal]\n")
     _write(d, "u", "uses it", "connect to old-host.internal")
-    assert [c["note"]["name"] for c in sweep_mod(d)] == ["u"]
+    assert [c["name"] for c in sweep_mod(d)] == ["u"]
 
 
 def sweep_mod(d):
@@ -301,7 +302,7 @@ def test_leading_rule_block_is_body_not_frontmatter(retired_store, capsys):
 
     assert scan_lines("---\nSee build-01.example.internal\n---\nx")[:2] == [(1, "---"), (2, "See build-01.example.internal")]
     (retired_store / "MEMORY.md").write_text("---\n- gateway 10.20.30.40\n---\n", encoding="utf-8")
-    mem = [c for c in _sweep(retired_store, capsys) if c["note"]["name"] == "MEMORY.md"]
+    mem = [c for c in _sweep(retired_store, capsys) if c["name"] == "MEMORY.md"]
     assert [ln["line"] for ln in mem[0]["lines"]] == [2]
 
 
@@ -545,13 +546,13 @@ def test_replay_shape_lists_9_of_9_with_own_recipe_line(replay_store, capsys, mo
     res = capsys.readouterr()
     cands = json.loads(res.out)
     assert {c["kind"] for c in cands} == {"retired-identifier"} and calls == [] and res.err == ""
-    got = {(c["note"]["name"], ln["text"]) for c in cands for ln in c["lines"]}
+    got = {(c["name"], ln["text"]) for c in cands for ln in c["lines"]}
     own = ("old-infra-off", "Recipe: use ~/.kube/old-cluster.kubeconfig for the cluster.")
     assert got == REPLAY_STALE | {own}  # 9 of 9; R's description and its marker lines stay out
-    mine = next(c for c in cands if c["note"]["name"] == "old-infra-off")
-    assert mine["path"] == mine["note"]["path"] and [ln["line"] for ln in mine["lines"]] == [9]
+    mine = next(c for c in cands if c["name"] == "old-infra-off")
+    assert mine["path"] == mine["retired_by"]["path"] and [ln["line"] for ln in mine["lines"]] == [9]
     assert main(["curate", "sweep", "--dir", str(replay_store), "--ack", mine["key"]]) == 0
-    assert own not in {(c["note"]["name"], ln["text"]) for c in _sweep(replay_store, capsys) for ln in c["lines"]}
+    assert own not in {(c["name"], ln["text"]) for c in _sweep(replay_store, capsys) for ln in c["lines"]}
 
 
 def test_subject_flag_runs_the_pairing(replay_store, capsys, monkeypatch):
@@ -574,3 +575,54 @@ def test_recording_note_description_is_not_scanned(tmp_path, capsys):
     _write(d, "host-swap", "old-host.example.internal replaced by new-host", "Use new-host for builds.",
            extra="retires: [old-host.example.internal]\n")
     assert _sweep(d, capsys) == []
+
+
+# --- SWEEP-4: hit file first, line-scoped keys, own-note statement lines -----------------------------
+
+@pytest.fixture
+def ab_store(tmp_path):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "a", "bot and host retirement",
+           "The bot user bot-x is disabled.\nhost old-host.example.internal STOPPED since 2026-12-01.\n"
+           "use ssh old-host.example.internal for logs",
+           extra="retires: [bot-x, old-host.example.internal]\n")
+    _write(d, "b_note", "where logs live", "intro line\nLogs sit on old-host.example.internal.")
+    (d / "MEMORY.md").write_text("# index\n\n- [A](a.md) — bot-x disabled\n", encoding="utf-8")
+    return d
+
+
+def test_hit_file_is_top_level_and_recording_note_is_retired_by(ab_store, capsys):
+    d = ab_store
+    got = {c["name"]: c for c in _sweep(d, capsys)}
+    assert set(got) == {"a", "b_note", "MEMORY.md"}
+    b = got["b_note"]
+    assert b["path"] == str(d / "b_note.md") and b["retired_by"] == {"name": "a", "path": str(d / "a.md")}
+    assert [(ln["line"], ln["text"]) for ln in b["lines"]] == [(7, "Logs sit on old-host.example.internal.")]
+    # own note: the two statement lines are skipped (disabled / STOPPED since <date>), the recipe line stays
+    assert [ln["text"] for ln in got["a"]["lines"]] == ["use ssh old-host.example.internal for logs"]
+    assert got["a"]["path"] == got["a"]["retired_by"]["path"] == str(d / "a.md")
+
+
+def test_ack_of_index_hit_survives_unrelated_index_edit_and_returns_on_matched_line_edit(ab_store, capsys):
+    d = ab_store
+    key = next(c["key"] for c in _sweep(d, capsys) if c["name"] == "MEMORY.md")
+    assert main(["curate", "sweep", "--dir", str(d), "--ack", key]) == 0
+    idx = d / "MEMORY.md"
+    idx.write_text(idx.read_text() + "- [B](b_note.md) — where logs live\n", encoding="utf-8")
+    other = d / "b_note.md"
+    other.write_text(other.read_text().replace("intro line", "intro line, reworded"), encoding="utf-8")
+    assert "MEMORY.md" not in {c["name"] for c in _sweep(d, capsys)}  # unrelated lines changed: still acked
+    idx.write_text(idx.read_text().replace("bot-x disabled", "bot-x is gone"), encoding="utf-8")
+    assert "MEMORY.md" in {c["name"] for c in _sweep(d, capsys)}  # the matched line changed: back
+
+
+def test_own_note_statement_lines_skipped_only_in_the_recording_note(tmp_path, capsys):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "r", "host retirement", "old-host.example.internal moved to new-host\n"
+           "old-host.example.internal остановлен\nconnect to old-host.example.internal",
+           extra="retires: [old-host.example.internal]\n")
+    _write(d, "o", "other", "old-host.example.internal was removed")  # another note: a stale line, listed
+    got = {(c["name"], ln["text"]) for c in _sweep(d, capsys) for ln in c["lines"]}
+    assert got == {("r", "connect to old-host.example.internal"), ("o", "old-host.example.internal was removed")}
