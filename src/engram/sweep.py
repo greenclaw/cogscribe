@@ -16,6 +16,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 import yaml
 
@@ -117,8 +118,27 @@ def retired_identifier(r, hit_name: str, hit_path: Path) -> dict | None:
 
 # [[target]] / [[target|alias]]; the target resolves to a note whose file stem or frontmatter name equals it.
 LINK = re.compile(r"\[\[([^\[\]|\n]+?)(?:\|[^\[\]\n]*)?\]\]")
-# A MEMORY.md line's markdown link target file: [Title](file.md) (an #anchor after it is ignored).
-INDEX_LINK = re.compile(r"\]\(([^()\s#]+\.md)(?:#[^()\s]*)?\)")
+# A MEMORY.md line's markdown link target file: [Title](file.md), (<my file.md>), (file.md "title"); an #anchor is ignored.
+INDEX_LINK = re.compile(r"\]\(\s*(?:<([^<>\n]+?\.md)(?:#[^<>\n]*)?>|([^()\s#<>]+\.md)(?:#[^()\s]*)?)(?:\s+\"[^\"\n]*\")?\s*\)")
+CODE_SPAN = re.compile(r"`+[^`\n]*`+")
+FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def _link_target(raw: str) -> str:
+    """[[note#section]] and [[note.md]] resolve to note."""
+    t = raw.split("#", 1)[0].strip()
+    return t[:-3] if t.lower().endswith(".md") else t
+
+
+def _prose_lines(text: str):
+    """scan_lines minus fenced code blocks, with inline code spans blanked: [[x]] in code documents syntax."""
+    fenced = False
+    for i, ln in scan_lines(text):
+        if FENCE.match(ln):
+            fenced = not fenced
+            continue
+        if not fenced:
+            yield i, ln, CODE_SPAN.sub("", ln)
 
 
 def _loose(s: str) -> str:
@@ -139,20 +159,23 @@ def _h(kind: str, *parts: str) -> str:
 def integrity(mem_dir: Path, all_notes, live) -> list[dict]:
     """dangling-link / link-invalid (from live notes) and index-invalid (from MEMORY.md). Targets resolve
     against all_notes, invalidated ones included."""
-    by_ref, loose = {}, {}
-    for n in all_notes:  # first note per stem/name wins (sorted discovery order)
+    # Stem before name, live before invalidated, then sorted discovery order: a live note's stem is never
+    # shadowed by an invalidated note's name.
+    by_stem, by_name, loose = {}, {}, {}
+    for n in sorted(all_notes, key=lambda n: bool(n.invalidated_by)):
+        by_stem.setdefault(Path(n.path).stem, n)
+        by_name.setdefault(n.name, n)
         for k in (Path(n.path).stem, n.name):
-            by_ref.setdefault(k, n)
             loose.setdefault(_loose(k), (k, n))
     out = []
     for n in live:
         text = Path(n.path).read_text(encoding="utf-8")
         hits: dict[str, list[dict]] = {}
-        for i, ln in scan_lines(text):
-            for t in dict.fromkeys(m.group(1).strip() for m in LINK.finditer(ln)):
+        for i, ln, prose in _prose_lines(text):
+            for t in dict.fromkeys(_link_target(m.group(1)) for m in LINK.finditer(prose)):
                 hits.setdefault(t, []).append({"line": i, "text": ln.strip()[:LINE_CAP]})
         for t, lines in hits.items():
-            tgt = by_ref.get(t)
+            tgt = by_stem.get(t) or by_name.get(t)
             if tgt is None:
                 link, hint = loose.get(_loose(t), (None, None))
                 out.append({"kind": "dangling-link", "key": _h("dangling-link", n.name, text, t),
@@ -166,7 +189,7 @@ def integrity(mem_dir: Path, all_notes, live) -> list[dict]:
         return out
     by_path = {Path(n.path).resolve(): n for n in all_notes}
     for i, ln in enumerate(index.read_text(encoding="utf-8").split("\n"), start=1):
-        for f in dict.fromkeys(INDEX_LINK.findall(ln)):
+        for f in dict.fromkeys(unquote(a or b) for a, b in INDEX_LINK.findall(ln)):
             if "://" in f:
                 continue
             p = (mem_dir / f).resolve()
@@ -246,6 +269,8 @@ def sweep(mem_dir) -> list[dict]:
     out += integrity(mem_dir, all_notes, notes)
     try:
         out += _retired_subjects(mem_dir, notes, by_path)
+    except MemoryNoteError:  # a bad note stays fail-loud (exit 1), as before the isolation
+        raise
     except Exception as e:  # recall-based (model, index): its failure drops only this kind
         print(f"engram curate sweep: retired-subject skipped - {type(e).__name__}: {e}", file=sys.stderr)
     acked = load_acks(mem_dir)

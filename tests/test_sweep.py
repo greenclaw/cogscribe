@@ -380,3 +380,54 @@ def test_retired_subject_failure_keeps_other_kinds(links_store, capsys, monkeypa
     cands = json.loads(res.out)
     assert len(cands) == 5 and "retired-subject" not in {c["kind"] for c in cands}
     assert res.err.strip() == "engram curate sweep: retired-subject skipped - RuntimeError: no model"
+
+
+@pytest.mark.parametrize("body,dangling", [
+    ("see `[[ghost]]` syntax", []), ("```\n[[ghost]]\n```\nafter [[ghost2]]", ["ghost2"]),
+    ("[[b-note#section]] and [[b-note.md]] and [[b-note.md#x|alias]]", []), ("[[ghost#sec]]", ["ghost"]),
+])
+def test_links_in_code_and_section_or_md_suffix(tmp_path, capsys, body, dangling):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "b-note", "b")
+    _write(d, "a", "a", body)
+    assert [c["target"] for c in _sweep(d, capsys)] == dangling
+
+
+def test_live_stem_beats_invalidated_name(tmp_path, capsys):
+    d = tmp_path / "memory"
+    d.mkdir()
+    (d / "aaa.md").write_text("---\nname: target\ndescription: old\ntype: project\ninvalidated_by: target\n---\nx\n")
+    _write(d, "target", "the live one")
+    _write(d, "zz", "linker", "see [[target]]")
+    assert _sweep(d, capsys) == []
+    _write(d, "zz", "linker", "see [[aaa]]")
+    assert [c["kind"] for c in _sweep(d, capsys)] == ["link-invalid"]
+
+
+@pytest.mark.parametrize("line,dead", [
+    ('- [A](gone.md "title")', True), ("- [A](<my gone.md>)", True), ("- [A](my%20gone.md)", True),
+    ("- [A](<my note.md>)", False), ("- [A](my%20note.md#x)", False), ('- [A](b.md "t")', False),
+])
+def test_index_link_forms(tmp_path, capsys, line, dead):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "b", "b")
+    (d / "my note.md").write_text("---\nname: my-note\ndescription: m\ntype: project\n---\nx\n")
+    (d / "MEMORY.md").write_text(line + "\n")
+    assert [c["kind"] for c in _sweep(d, capsys)] == (["index-invalid"] if dead else [])
+
+
+def test_bad_note_during_retired_subject_stays_loud(links_store, capsys, monkeypatch):
+    import engram.sweep as sw
+    from engram.core import MemoryNoteError
+
+    _write(links_store, "runner", "the build runner was switched off")
+
+    def boom(*a, **k):
+        raise MemoryNoteError("x.md: invalid YAML")
+
+    monkeypatch.setattr(sw, "recall", boom)
+    capsys.readouterr()
+    assert main(["curate", "sweep", "--dir", str(links_store), "--json"]) == 1
+    assert "x.md: invalid YAML" in capsys.readouterr().err
