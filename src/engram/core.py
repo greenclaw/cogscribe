@@ -33,6 +33,19 @@ _IMPORTANCE_BY_TYPE = {
 _DEFAULT_IMPORTANCE = 0.6
 _DEFAULT_TYPE = "reference"
 
+# Retirement markers: a note saying something was switched off. Word-start boundary, open end (inflections).
+# Not "removed"/"disabled": too common for unrelated meanings. Lives here (pure) so the check-note hot path
+# needs no numpy/embedder import; sweep.py re-exports it.
+RETIREMENT = re.compile(
+    r"\b(?:decommission\w*|switched\s+off|shut\s+down|turned\s+off|torn\s+down|retired|sunset|deprecated"
+    r"|no\s+longer\s+(?:used|in\s+use|exists|available)"
+    r"|выключ\w*|отключ\w*|выведен\w*\s+из\s+эксплуатации|снят\w*\s+с\s+эксплуатации|списан\w*)",
+    re.IGNORECASE,
+)
+RETIRES_MIN = 4  # shorter identifiers match too much to be a precise signal
+RETIRES_HINT = ("list the retired system's concrete identifiers (hosts, IPs, file names, cluster or bucket names, "
+                "URLs) as `retires: [...]`, or write `retires: []` when nothing concrete was retired")
+
 
 class MemoryNoteError(Exception):
     """A note has invalid frontmatter. Fail-loud policy: corrupt curated data must surface with the
@@ -49,6 +62,7 @@ class Note:
     importance: float | None = None  # explicit frontmatter override
     updated: date | None = None      # explicit frontmatter date; index falls back to mtime
     invalidated_by: str | None = None  # set by a curator INVALIDATE; suppresses the note from recall
+    retires: list[str] | None = None   # identifiers of a retired system; None = no `retires` key
 
 
 def default_importance(note_type: str) -> float:
@@ -129,6 +143,24 @@ def frontmatter_error(text: str, path: Path) -> str | None:
         if key in meta and not isinstance(meta[key], str):
             return (f"{path.name}: '{key}' parses as {type(meta[key]).__name__} "
                     f"{meta[key]!r}, not text; {QUOTE_HINT}")
+    nested = meta.get("metadata") or {}
+    for where in (meta, nested):
+        if "retires" in where and (err := retires_error(where["retires"])):
+            return f"{path.name}: {err}"
+    if ("retires" not in meta and "retires" not in nested and meta.get("invalidated_by") is None
+            and (RETIREMENT.search(str(meta.get("description", ""))) or RETIREMENT.search(_split_frontmatter(text, path)[1]))):
+        return f"{path.name}: the note records a retirement but has no 'retires' field; {RETIRES_HINT}"
+    return None
+
+
+def retires_error(value) -> str | None:
+    """Why a `retires` value is invalid, or None: a list of strings, each at least RETIRES_MIN chars."""
+    if not isinstance(value, list) or not all(isinstance(s, str) for s in value):
+        return f"'retires' must be a list of strings, got {value!r:.60}; {RETIRES_HINT}"
+    short = [s for s in value if len(s.strip()) < RETIRES_MIN]
+    if short:
+        return (f"'retires' entries must be at least {RETIRES_MIN} characters (a specific identifier, never a "
+                f"generic word), got {short!r:.60}")
     return None
 
 
@@ -163,6 +195,15 @@ def parse_text(text: str, path: Path) -> Note:
     # str-coerce name/type/description: yaml turns `name: 2026-07-01`→date, `description: no`→False, which
     # otherwise crash json.dumps in the index or print as 'False' in context.
     invalidated_by = meta.get("invalidated_by")
+    # Top-level wins when present, even if empty; otherwise the metadata: copy (`is not None`, not `or`).
+    retires = meta.get("retires")
+    if retires is None:
+        retires = (meta.get("metadata") or {}).get("retires")
+    if retires is not None:
+        # ponytail: lenient here like name/description (check-note and curate refuse a bad value at write time);
+        # a non-list keeps the field present but empty, short entries never match.
+        retires = [s.strip() for s in retires if isinstance(s, str) and len(s.strip()) >= RETIRES_MIN] \
+            if isinstance(retires, list) else []
     return Note(
         path=path,
         name=str(meta.get("name", path.stem)),
@@ -172,4 +213,5 @@ def parse_text(text: str, path: Path) -> Note:
         importance=importance,
         updated=_coerce_date(meta.get("updated")),
         invalidated_by=str(invalidated_by) if invalidated_by is not None else None,
+        retires=retires,
     )

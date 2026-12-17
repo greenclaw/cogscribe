@@ -201,3 +201,34 @@ def test_hook_message_is_one_bounded_line(tmp_path, monkeypatch, capsys):
     main(["hook", "--dir", str(mem)])
     out = capsys.readouterr().out
     assert out.count("\n") == 1 and len(out) < 600
+
+
+# --- retires (SWEEP-2) ----------------------------------------------------------------------------
+
+RETIRING = GOOD.replace("postgres pool size is 20", "the old build host was decommissioned")
+
+
+@pytest.mark.parametrize("extra", ["retires: aws", "retires: [ab]", "retires: [build-01.example.internal, 42]",
+                                   "metadata:\n  retires: aws", "retires:"])
+def test_bad_retires_is_refused(tmp_path, monkeypatch, capsys, extra):
+    content = GOOD.replace("type: project", f"type: project\n{extra}")
+    rc, _, err = _check(monkeypatch, capsys, _write(_store_path(tmp_path), content))
+    assert rc == 2 and "retires" in err
+
+
+def test_retiring_note_without_retires_is_refused(tmp_path, monkeypatch, capsys):
+    rc, _, err = _check(monkeypatch, capsys, _write(_store_path(tmp_path), RETIRING))
+    assert rc == 2 and "retires: [" in err and "retires: []" in err and "hosts, IPs" in err
+
+
+@pytest.mark.parametrize("extra", ["retires: []", "retires: [build-01.example.internal]",
+                                   "metadata:\n  retires: [build-01.example.internal]",
+                                   "invalidated_by: other-note"])
+def test_retiring_note_with_retires_or_invalidated_passes(tmp_path, monkeypatch, capsys, extra):
+    content = RETIRING.replace("type: project", f"type: project\n{extra}")
+    assert _check(monkeypatch, capsys, _write(_store_path(tmp_path), content)) == (0, "", "")
+
+
+def test_marker_in_body_only_is_refused(tmp_path, monkeypatch, capsys):
+    content = GOOD.replace("body", "Сервер выключен 2026-12-01.")
+    assert _check(monkeypatch, capsys, _write(_store_path(tmp_path), content))[0] == 2

@@ -58,3 +58,24 @@ def test_irrelevant_prompt_stays_silent(tmp_path, monkeypatch, capsys):
     build_index(mem)
     rc, out = _run(monkeypatch, capsys, {"prompt": "what is the capital city of France called?"}, mem)
     assert rc == 0 and out == ""  # abstention floor keeps noise out of context
+
+
+
+@pytest.mark.skipif(not model_available(), reason="bge-m3 not in local HF cache")
+def test_hit_naming_a_retired_identifier_gets_a_suffix(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    (mem / "host-off.md").write_text(
+        "---\nname: host-off\ndescription: old build host decommissioned\ntype: project\n"
+        "retires: [build-01.example.internal, 10.20.30.40]\n---\nThe old build host is gone.\n")
+    (mem / "gateway.md").write_text(
+        "---\nname: gateway\ndescription: The office network gateway address\ntype: project\n---\n"
+        "The gateway answers at 10.20.30.40.\n")
+    (mem / "dns.md").write_text(
+        "---\nname: dns\ndescription: The office network DNS resolver address\ntype: project\n---\n"
+        "The resolver answers at 10.20.30.53.\n")
+    rc, out = _run(monkeypatch, capsys, {"prompt": "what is the office network gateway address?"}, mem, k=5)
+    assert rc == 0
+    gw = next(ln for ln in out.splitlines() if "] gateway" in ln)
+    assert gw.endswith(" — mentions retired: 10.20.30.40")
+    assert all("mentions retired" not in ln for ln in out.splitlines() if "] gateway" not in ln)

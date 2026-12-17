@@ -92,6 +92,12 @@ def _as_body(body) -> str:
     return body
 
 
+def _as_retires(ch: dict) -> list:
+    if err := core.retires_error(ch["retires"]):
+        raise CurateError(f"{ch.get('op')} {ch.get('name') or ch.get('target')}: {err}")
+    return [s.strip() for s in ch["retires"]]
+
+
 def _edit_for(mem_dir: Path, ch, today: date):
     """Return (path, new_text) for a change, or None for NOOP."""
     if not isinstance(ch, dict):
@@ -106,6 +112,8 @@ def _edit_for(mem_dir: Path, ch, today: date):
             raise CurateError(f"ADD {name}: note already exists (use UPDATE)")
         meta = {"name": name, "description": str(ch.get("description", "")),
                 "type": ch.get("type", "reference"), "updated": today}
+        if "retires" in ch:
+            meta["retires"] = _as_retires(ch)
         return path, _serialize(meta, _as_body(ch.get("body", "")))
     if op in ("UPDATE", "INVALIDATE"):
         path = _resolve_target(mem_dir, _require(ch, "target"), op)
@@ -118,6 +126,10 @@ def _edit_for(mem_dir: Path, ch, today: date):
                 meta["type"] = ch["type"]
             if "importance" in ch:
                 meta["importance"] = ch["importance"]
+            if "retires" in ch:  # replace it where it lives; top-level wins on read, so a nested copy is moot
+                nested = meta.get("metadata")
+                where = nested if "retires" not in meta and isinstance(nested, dict) and "retires" in nested else meta
+                where["retires"] = _as_retires(ch)
             if "body" in ch:
                 body = _as_body(ch["body"])
         else:  # INVALIDATE — mark superseded, keep note+body, do NOT refresh recency (Zep)

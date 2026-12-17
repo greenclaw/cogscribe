@@ -166,3 +166,102 @@ def test_retired_subject_pairs_and_acks(mem, capsys):
     p.write_text(p.read_text() + "Ask in the channel first.\n")
     back = _sweep(mem, capsys)
     assert ("staging-off", "staging-deploy") in {(c["name"], c["neighbour"]["name"]) for c in back}
+
+
+# --- retired-identifier (SWEEP-2) -----------------------------------------------------------------
+
+R_IDS = ["build-01.example.internal", "10.20.30.40", "old-cluster.kubeconfig"]
+
+
+@pytest.fixture
+def retired_store(tmp_path):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "build-host-off", "old build host decommissioned",
+           "The old build host was decommissioned on 2026-12-01.",
+           extra="retires: [build-01.example.internal, 10.20.30.40, old-cluster.kubeconfig]\n")
+    # line 6 = first body line (5 frontmatter lines + opening/closing ---)
+    _write(d, "ci-deploy", "How CI deploys", "Deploys run on build-01.example.internal via ssh.")
+    _write(d, "cluster-access", "Cluster access",
+           "Use the current kubeconfig.\n\nOld notes: KUBECONFIG=~/old-cluster.kubeconfig.")
+    _write(d, "build-host-general", "Where the build host lives", "The build host runs the nightly jobs.")
+    _write(d, "near-1", "near miss ip", "the scanner hit 10.20.30.401 again")
+    _write(d, "near-2", "near miss host", "backup at build-01.example.internal.old and rebuild-01.example.internal")
+    _write(d, "stale-copy", "stale", "ssh build-01.example.internal", extra="invalidated_by: build-host-off\n")
+    (d / "MEMORY.md").write_text("# index\n\n- [Infra](infra.md) — gateway is 10.20.30.40.\n", encoding="utf-8")
+    return d
+
+
+def test_retired_identifier_sweep_lists_exact_hits_and_acks(retired_store, capsys):
+    d = retired_store
+    cands = _sweep(d, capsys)
+    assert {c["kind"] for c in cands} == {"retired-identifier"}  # no retired-subject for a note with retires
+    got = {c["note"]["name"]: c for c in cands}
+    assert set(got) == {"ci-deploy", "cluster-access", "MEMORY.md"}
+    assert all(c["name"] == "build-host-off" and c["path"] == str(d / "build-host-off.md") for c in cands)
+    ci = got["ci-deploy"]
+    assert ci["note"]["path"] == str(d / "ci-deploy.md")
+    assert ci["identifiers"] == ["build-01.example.internal"]
+    assert ci["lines"] == [{"line": 6, "text": "Deploys run on build-01.example.internal via ssh.",
+                            "identifiers": ["build-01.example.internal"]}]
+    assert [ln["line"] for ln in got["cluster-access"]["lines"]] == [8]  # below a blank line: file line number
+    assert got["MEMORY.md"]["note"]["path"] == str(d / "MEMORY.md")
+    assert [(ln["line"], ln["identifiers"]) for ln in got["MEMORY.md"]["lines"]] == [(3, ["10.20.30.40"])]
+    assert not (d / ".engram" / "index.npy").exists()  # model-free
+    assert main(["curate", "sweep", "--dir", str(d), "--ack", *[c["key"] for c in cands]]) == 0
+    assert _sweep(d, capsys) == []
+    capsys.readouterr()
+    assert main(["curate", "sweep", "--dir", str(d)]) == 0 and capsys.readouterr().out == ""
+
+
+def test_retired_identifier_key_survives_extending_the_list(retired_store, capsys):
+    d = retired_store
+    keys = {c["key"] for c in _sweep(d, capsys)}
+    r = d / "build-host-off.md"
+    r.write_text(r.read_text().replace("old-cluster.kubeconfig]", "old-cluster.kubeconfig, never-used-host.internal]"))
+    assert {c["key"] for c in _sweep(d, capsys)} == keys
+    p = d / "ci-deploy.md"
+    p.write_text(p.read_text() + "Also: ping 10.20.30.40.\n")  # hit note edited → candidate comes back re-keyed
+    again = {c["note"]["name"]: c for c in _sweep(d, capsys)}
+    assert again["ci-deploy"]["key"] not in keys
+    assert again["ci-deploy"]["identifiers"] == ["10.20.30.40", "build-01.example.internal"]
+
+
+def test_plain_render_of_retired_identifier(retired_store, capsys):
+    capsys.readouterr()
+    assert main(["curate", "sweep", "--dir", str(retired_store)]) == 0
+    out = capsys.readouterr().out
+    assert "[retired-identifier] build-host-off" in out and "ci-deploy" in out and "6: Deploys run on" in out
+
+
+@pytest.mark.parametrize("line,hit", [
+    ("ssh build-01.example.internal.", True), ("at 10.20.30.40.\tthen", True), ("(10.20.30.40)", True),
+    ("BUILD-01.EXAMPLE.INTERNAL works", True), ("10.20.30.40:8080", True),
+    ("10.20.30.401", False), ("110.20.30.40", False), ("build-01.example.internal.old", False),
+    ("rebuild-01.example.internal", False), ("build-01.example.internal_x", False), ("x.10.20.30.40", False),
+])
+def test_identifier_boundaries(line, hit):
+    from engram.sweep import matched_ids
+
+    assert bool(matched_ids(line, ["build-01.example.internal", "10.20.30.40"])) == hit
+    assert matched_ids("10.20.30.40", ["10.20.30.4"]) == []
+
+
+def test_retires_parse_precedence_and_nested(tmp_path):
+    top = _write(tmp_path, "a", "d", extra="retires: []\nmetadata:\n  retires: [old-host.internal]\n")
+    nested = _write(tmp_path, "b", "d", extra="metadata:\n  retires: [old-host.internal]\n")
+    none = _write(tmp_path, "c", "d")
+    assert parse_note(top).retires == []
+    assert parse_note(nested).retires == ["old-host.internal"]
+    assert parse_note(none).retires is None
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "r", "host retired", "the host was retired", extra="metadata:\n  retires: [old-host.internal]\n")
+    _write(d, "u", "uses it", "connect to old-host.internal")
+    assert [c["note"]["name"] for c in sweep_mod(d)] == ["u"]
+
+
+def sweep_mod(d):
+    from engram.sweep import sweep
+
+    return sweep(d)

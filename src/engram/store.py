@@ -25,7 +25,7 @@ BODY_HEAD = 500  # chars of body embedded alongside the description
 # Index layout version + the rejection-marker regex digest, stamped on every meta.json row: an index from
 # older code or another regex is stale, so it rebuilds once (vector reuse embeds only the new rows).
 # ponytail: per-row, not a top-level key — meta.json stays a list the previous release can still read.
-INDEX_STAMP = f"3:{rejections.REGEX_SHA}"
+INDEX_STAMP = f"4:{rejections.REGEX_SHA}"  # 4: note rows carry `retires`
 
 # Abstention floor on RAW cosine: drop hits below it so an unrelated query returns nothing rather than
 # a confidently-wrong top hit. Conservative by design — bge-m3's relevant/irrelevant cosine bands
@@ -181,6 +181,7 @@ def _build(mem_dir: Path, reuse: bool = True) -> int:
             "vsha": _row_sha(row),
             "v": INDEX_STAMP,
             **({} if line is None else {"kind": "rejection", "text": text}),
+            **({"retires": n.retires} if line is None and n.retires else {}),  # the hook's retired-id suffix
         })
     _atomic_write(npy, lambda f: np.save(f, vecs))
     _atomic_write(metaf, lambda f: f.write(json.dumps(meta, ensure_ascii=False, indent=0).encode("utf-8")))

@@ -38,6 +38,23 @@ def _overdue(path: str) -> str:
         return ""
 
 
+def _retired(path: str, meta) -> str:
+    """' — mentions retired: …' when the note at path names an identifier a live note lists in `retires`
+    (sweep's matching rule); '' otherwise or on any failure."""
+    try:
+        from engram.sweep import matched_ids, scan_lines
+
+        ids = {i for m in meta if m.get("retires") and not m.get("invalidated") and m.get("path") != path
+               for i in m["retires"]}
+        if not ids:
+            return ""
+        lines = scan_lines(Path(path).read_text(encoding="utf-8"))
+        found = sorted({i for _, ln in lines for i in matched_ids(ln, ids)})
+        return f" — mentions retired: {', '.join(' '.join(i.split()) for i in found)}" if found else ""
+    except Exception:  # noqa: BLE001 — the hit line prints unchanged
+        return ""
+
+
 def check_note() -> int:
     """PreToolUse hook on Write/Edit: refuse a memory note engram can't read (exit 2, reason on stderr →
     Claude rewrites it). Never blocks on its own failure. Registered with an `if` path filter, so it
@@ -144,7 +161,8 @@ def main(argv=None) -> int:
                      help="auto-approve iff every change's confidence ≥ TAU and no body-UPDATE "
                           "(bench-calibrated, μ−Zσ); otherwise fall back to the interactive gate")
 
-    pcw = pcs.add_parser("sweep", help="read-only: list stale-memory candidates (dated lines, retired subjects)")
+    pcw = pcs.add_parser("sweep", help="read-only: list stale-memory candidates (dated lines, retired subjects, "
+                                         "retired identifiers)")
     pcw.add_argument("--dir", default=None, help="the memory/ dir to sweep (default: auto-memory store)")
     pcw_mode = pcw.add_mutually_exclusive_group()
     pcw_mode.add_argument("--json", action="store_true", help="emit candidates as one JSON array")
@@ -233,13 +251,13 @@ def main(argv=None) -> int:
                 print(f"engram: semantic recall is OFF for this project until this memory note is fixed — {why}. "
                       f"Fix its frontmatter ({QUOTE_HINT}).")
                 return 0
-            out = []
+            out, meta = [], getattr(found, "meta", ())  # recall's Hits; a plain list (stub) has no rows
             for h in found:
                 # collapse whitespace/newlines: a note's text is untrusted, and a raw newline would
                 # inject a fake extra hit line into the agent's context (prompt injection via memory).
                 name = " ".join(str(h.name).split())
                 desc = " ".join(str(h.description).split())
-                out.append(f"- [{h.type}] {name} — {desc} ({h.path}){_overdue(h.path)}")
+                out.append(f"- [{h.type}] {name} — {desc} ({h.path}){_overdue(h.path)}{_retired(h.path, meta)}")
             try:  # recorded rejections on the prompt's topic; a failure here leaves the hits as they are
                 from engram.rejections import surface
 
