@@ -288,7 +288,7 @@ def test_engram_path_that_is_a_file_still_commits_and_reports_on_stderr(mem, mon
     assert stop(monkeypatch, mem) == 0
     assert "engram: journal" in git(mem, "log", "-1", "--format=%s")  # committed without the lock
     err = capsys.readouterr().err
-    assert "StoreLockError" in err and "committed without the store lock: committed;" in err
+    assert "StoreLockError" in err and "ran without the store lock (result: committed):" in err
     assert "cannot record the failure" in err  # ERROR_FILE lives under the same .engram path
 
 
@@ -303,4 +303,4 @@ def test_unopenable_lock_file_still_commits_and_records_journal_error(mem, monke
         lock.chmod(0o600)
     assert "engram: journal abcdef12" in git(mem, "log", "-1", "--format=%s")
     recorded = (mem / journal.ERROR_FILE).read_text()
-    assert "StoreLockError" in recorded and "committed without the store lock: committed;" in recorded
+    assert "StoreLockError" in recorded and "ran without the store lock (result: committed):" in recorded

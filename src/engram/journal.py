@@ -129,10 +129,10 @@ def commit(mem_dir, session_id) -> str:
         with store_lock(d, JOURNAL_LOCK_WAIT_S) as held:
             return _commit_locked(d, session_id) if held else "busy"
     except StoreLockError as e:
-        # an unlockable .engram/ would fail engram's other writers the same way, so nothing to exclude: commit
-        # anyway, then raise so stop() records the lock error (ERROR_FILE when writable, else stderr)
+        # an unlockable .engram/ would fail engram's other writers the same way, so nothing to exclude: run the
+        # commit anyway, then raise so stop() records the lock error (ERROR_FILE when writable, else stderr)
         res = _commit_locked(d, session_id)
-        raise StoreLockError(f"committed without the store lock: {res}; {e}") from e  # outcome first: logs cut at 300
+        raise StoreLockError(f"ran without the store lock (result: {res}): {e}") from e  # outcome first: logs cut at 300
 
 
 def _commit_locked(d: Path, session_id) -> str:
