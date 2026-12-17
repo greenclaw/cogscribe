@@ -52,13 +52,26 @@ def test_invalidate_marks_and_keeps_note(tmp_path):
 
 def test_noop_and_dry_run_write_nothing(tmp_path):
     mem = tmp_path / "m"
-    mem.mkdir()
-    assert apply(mem, {"changes": [{"op": "NOOP"}]}) is False
     _note(mem, "x")
     before = (mem / "x.md").read_text()
     assert apply(mem, {"changes": [{"op": "UPDATE", "target": "x", "description": "changed"}]}, dry_run=True) is False
     assert (mem / "x.md").read_text() == before
     assert not (mem / ".git").exists()  # a dry run neither writes nor initializes a repo
+    assert apply(mem, {"changes": [{"op": "NOOP"}]}) is False
+    assert (mem / "x.md").read_text() == before
+
+
+def test_noop_apply_still_snapshots_for_the_index_edit(tmp_path, git_repo):
+    # the skill edits MEMORY.md after apply, also when the change-set is all NOOP: that edit needs a snapshot to undo
+    mem = tmp_path / "m"
+    _note(mem, "x")
+    (mem / "MEMORY.md").write_text("# idx\n- [x](x.md)\n")
+    assert apply(mem, {"changes": [{"op": "NOOP"}]}) is False
+    assert "MEMORY.md" in _git(mem, "ls-files") and _git(mem, "status", "--porcelain") == ""
+    outer = git_repo(tmp_path / "outer")
+    _note(outer / "memory", "y")
+    with pytest.raises(CurateError, match="inside repo"):  # nested: no undo for the index edit either
+        apply(outer / "memory", {"changes": [{"op": "NOOP"}]})
 
 
 def test_add_existing_and_update_missing_fail_loud(tmp_path):
@@ -273,10 +286,13 @@ def test_journal_committing_the_write_first_is_not_rolled_back(tmp_path, monkeyp
     assert _git(mem, "status", "--porcelain") == ""
 
 
-def test_stale_index_lock_is_removed_fresh_one_refuses(tmp_path):
+def test_stale_index_lock_is_removed_fresh_one_refuses(tmp_path, monkeypatch):
     import os
     import time
 
+    from engram import curate
+
+    monkeypatch.setattr(curate, "LOCK_WAIT_S", 0.2)
     mem = tmp_path / "m"
     _note(mem, "a")
     apply(mem, {"changes": [{"op": "ADD", "name": "seed", "description": "d", "body": "b"}]})
@@ -300,6 +316,65 @@ def test_symlinked_note_outside_store_is_refused_before_any_git(tmp_path):
     with pytest.raises(CurateError, match="outside the memory dir"):
         apply(mem, {"changes": [{"op": "UPDATE", "target": "ext", "description": "changed"}]})
     assert "old desc" in outside.read_text() and not (mem / ".git").exists()
+
+
+def test_failed_write_mid_batch_rolls_back_earlier_writes(tmp_path):
+    mem = tmp_path / "m"
+    _note(mem, "fact")
+    cs = {"changes": [{"op": "ADD", "name": "a", "description": "d", "body": "b"},
+                      {"op": "ADD", "name": "fact.md/x", "description": "d", "body": "b"}]}  # parent is a file
+    with pytest.raises(CurateError, match="rolled back"):
+        apply(mem, cs)
+    assert not (mem / "a.md").exists() and _git(mem, "status", "--porcelain") == ""
+
+
+def test_unrestorable_file_is_named(tmp_path, monkeypatch):
+    from engram import curate
+
+    mem = tmp_path / "m"
+    _note(mem, "a")
+
+    def boom(d, rel, cs):
+        mem.chmod(0o555)  # the new note can no longer be removed
+        raise subprocess.CalledProcessError(1, ["git", "commit"], stderr="disk full")
+
+    monkeypatch.setattr(curate, "_commit", boom)
+    try:
+        with pytest.raises(CurateError, match="n.md could not be restored"):
+            apply(mem, {"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"},
+                                    {"op": "UPDATE", "target": "a", "description": "changed"}]})
+        assert "old desc" in (mem / "a.md").read_text()  # the other file was still restored
+    finally:
+        mem.chmod(0o755)
+
+
+def test_rollback_waits_for_a_journal_holding_the_lock(tmp_path, monkeypatch):
+    # a Stop journal holds index.lock and commits our write a moment after our own commit failed
+    import threading
+
+    from engram import curate, journal
+
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    lock = mem / ".git" / "index.lock"
+
+    def journal_late(d, rel, cs):
+        lock.write_text("")
+
+        def land():
+            lock.unlink()
+            journal._git(d, "add", "-A", "--", *rel)
+            journal._git(d, "commit", "-q", "-m", "engram: journal race", "--", *rel)
+
+        t = threading.Timer(0.3, land)
+        t.start()
+        monkeypatch.setattr(curate, "_landing", t, raising=False)
+        raise subprocess.CalledProcessError(128, ["git", "add"], stderr="index.lock: File exists")
+
+    monkeypatch.setattr(curate, "_commit", journal_late)
+    assert apply(mem, {"changes": [{"op": "UPDATE", "target": "a", "description": "changed"}]}) is True
+    curate._landing.join()
+    assert "changed" in (mem / "a.md").read_text() and _git(mem, "status", "--porcelain") == ""
 
 
 def test_load_changeset(tmp_path):

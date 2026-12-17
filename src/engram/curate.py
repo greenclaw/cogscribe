@@ -204,10 +204,42 @@ def _in_head(d: Path, rel: list[str]) -> bool:
     return st.returncode == ls.returncode == 0 and not st.stdout.strip() and len(ls.stdout.splitlines()) == len(rel)
 
 
+LOCK_WAIT_S = 10.0  # how long a failed commit waits for another git's index.lock before deciding to roll back
+
+
+def _wait_unlocked(d: Path) -> None:
+    """Wait (bounded) for another git's index.lock to go, so HEAD is final before _in_head reads it."""
+    try:
+        lock = d / journal._git(d, "rev-parse", "--git-path", "index.lock").stdout.strip()
+    except (subprocess.SubprocessError, OSError):
+        return
+    end = time.monotonic() + LOCK_WAIT_S
+    while lock.exists() and time.monotonic() < end:
+        time.sleep(0.05)
+
+
+def _restore(written) -> list[str]:
+    """Put each written file back to its old text (None: remove it), each on its own; names the ones that failed."""
+    stuck = []
+    for path, old in written:
+        try:
+            current = path.read_text(encoding="utf-8") if path.exists() else None
+            if current == old:
+                continue
+            if old is None:
+                path.unlink()
+            else:
+                path.write_text(old, encoding="utf-8")
+        except OSError:
+            stuck.append(path.name)
+    return stuck
+
+
 def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = False, show=print) -> bool:
     """Validate a change-set, `show` its diff, then (unless dry_run) write it and commit it in the store's repo.
     Returns True iff changes were written and committed. Raises CurateError and writes nothing on any
-    validation, snapshot or commit failure."""
+    validation, snapshot, write or commit failure (a file it could not restore is named in the error).
+    Without dry_run the undo precondition runs even when nothing changes, so a following index edit has a snapshot."""
     mem_dir = Path(mem_dir)
     if not mem_dir.is_dir():
         raise CurateError(f"memory dir does not exist: {mem_dir}")
@@ -227,9 +259,8 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
         old = path.read_text(encoding="utf-8") if path.exists() else None
         if new != old:  # an identical re-apply is no change, not an empty commit
             edits.append((path, new, old))
-    if not edits:
-        return False
-    show(_diff(edits, mem_dir))
+    if edits:
+        show(_diff(edits, mem_dir))
     if dry_run:
         return False
     d = mem_dir.resolve()
@@ -237,27 +268,32 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
         if not path.resolve().is_relative_to(d):
             raise CurateError(f"{path.name} resolves outside the memory dir — nothing written")
     rel = [str(p.resolve().relative_to(d)) for p, _, _ in edits]
+    # also with no edits: the MEMORY.md index edits the skill makes after apply take this snapshot as their undo
     _ensure_undo(d)
+    if not edits:
+        return False
     for path, _new, old in edits:  # TOCTOU: an edit landing since the diff was computed must not be clobbered
         current = path.read_text(encoding="utf-8") if path.exists() else None
         if current != old:
             raise CurateError(f"{path.name} changed since the diff was shown — re-run curate")
-    for path, new, _ in edits:
-        path.parent.mkdir(parents=True, exist_ok=True)  # subdir notes (learnings/...)
-        path.write_text(new, encoding="utf-8")
+    written = []
     try:
+        for path, new, old in edits:
+            path.parent.mkdir(parents=True, exist_ok=True)  # subdir notes (learnings/...)
+            written.append((path, old))
+            path.write_text(new, encoding="utf-8")
         _commit(d, rel, changeset)
     except (subprocess.SubprocessError, OSError) as e:
-        if _in_head(d, rel):  # a concurrent Stop journal committed the write: restoring would put the tree behind HEAD
+        _wait_unlocked(d)  # a Stop journal holding the lock may be committing our write right now
+        if len(written) == len(edits) and _in_head(d, rel):  # it did: restoring would put the tree behind HEAD
             show(f"(the curate commit failed, but HEAD already holds the change: {_git_detail(e)})")
             return True
-        for path, _new, old in edits:  # no commit → no undo → take the write back
-            if old is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.write_text(old, encoding="utf-8")
+        stuck = _restore(written)  # no commit → no undo → take the write back
         journal._git(d, "reset", "-q", "--", *rel, check=False)
-        raise CurateError(f"provenance commit failed — changes rolled back, nothing written: {_git_detail(e)}") from e
+        if stuck:
+            raise CurateError(f"write/commit failed and {', '.join(stuck)} could not be restored — "
+                              f"see git -C {d} status: {_git_detail(e)}") from e
+        raise CurateError(f"write/commit failed — changes rolled back, nothing written: {_git_detail(e)}") from e
     head = journal._git(d, "rev-parse", "--short", "HEAD", check=False)  # informational: never triggers a rollback
     sha = head.stdout.strip() if head.returncode == 0 else "HEAD"
     show(f"committed {sha} in {d} (undo: git -C {d} revert {sha})")

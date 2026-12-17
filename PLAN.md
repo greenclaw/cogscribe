@@ -80,9 +80,11 @@ the note; 2026-12-17, GATE-1: the human gate that sat between diff and commit wa
 - Optional: **reflection/consolidation** pass (Generative Agents / sleep-time) — nightly job merges
   redundant notes, promotes 3+-recurrence learnings to MEMORY.md, evicts low-utility (the "swamping" fix).
 **Reuse:** Mem0 write-engine (top-k→LLM op), AgeMem op-set, Hermes staged-diff+approve, Zep invalidate,
-SSGM provenance/rollback via git, sleep-time offline cadence.
+SSGM provenance/rollback via git, sleep-time offline cadence. *(2026-12-17, GATE-1: Hermes' approve step is no
+longer reused — the staged diff is printed and committed, undo is git revert.)*
 **Done when:** curator op-precision on a **labelled candidate set** → op-accuracy + contradiction-catch,
-then calibrate the gate threshold like `calibrate_gate.py` (μ−Zσ over N verifier votes).
+then calibrate the gate threshold like `calibrate_gate.py` (μ−Zσ over N verifier votes; since 2026-12-17,
+GATE-1, the threshold is a bench measurement and gates nothing).
 ✅ **Instrument built + first numbers (2026-07-02):** `bench_curate.py` (12 labelled candidates, 4 op
 classes, headless `claude -p`) → **op_accuracy 100%, contradiction_catch 100%, false_invalidate 0 (3/3
 runs)**. *Caveats: clean-case set — an existence proof that skill rules + recall evidence adjudicate
