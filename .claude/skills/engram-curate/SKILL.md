@@ -49,6 +49,8 @@ There is no DELETE. Superseded ≠ removed: `INVALIDATE` keeps the note and mark
 
 `type` ∈ user|feedback|gotcha|decision|project|reference (gotcha and feedback score highest importance). UPDATE carries only the fields you change; untouched frontmatter survives.
 
+**Rejected options:** when the user turned an option down, write it in the body as its own line, `Rejected (<YYYY-MM-DD>): <option named in full> - <reason>` (in a Russian note: `Отклонено (<YYYY-MM-DD>): <вариант полностью> - <причина>`). `engram hook` extracts such lines and shows them when a later prompt is on that topic, so the option is not offered again.
+
 5. `uv run engram curate apply <cs.json> --dir <store>` — non-interactive it prints the diff and applies nothing.
 6. Show the user that diff verbatim and ask for approval. Approved → re-run with `--yes` (writes + provenance commit). Rejected or amended → revise the change-set and return to step 5.
 7. After an approved apply: propose the affected `MEMORY.md` index-line edits (one-liner per fact) — **show them and get the same explicit approval as step 6 before writing**, then commit `MEMORY.md` and run `uv run engram index --dir <store>`. The index is the one store file engram doesn't manage; it still gets a gate. These edits drop the line of every note invalidated in the batch and add the line of every new note.
