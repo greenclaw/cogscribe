@@ -35,14 +35,20 @@ def _near_miss_links(path: Path, text: str, store: Path, before: str | None = No
     unrelated edit of a note with an old near miss passes, fix-links clears those. Notes are read from disk,
     frontmatter only (the hot path); the note being written counts once, with its new text (compared resolved:
     a hook path with .. or a symlink must not add its old copy)."""
-    from engram.core import INDEX_FILE, link_index, link_near_misses, note_header
+    from engram.core import (
+        INDEX_FILE,
+        link_index,
+        link_near_misses,
+        note_header,
+        read_header,
+    )
 
     me = path.resolve()
-    notes = [(p, *note_header(p.read_text(encoding="utf-8"), p)) for p in store.rglob("*.md")
+    notes = [(p, *read_header(p)) for p in store.rglob("*.md")
              if p.name != INDEX_FILE and ".engram" not in p.relative_to(store).parts and p.resolve() != me]
-    exact, loose = link_index([*notes, (path, *note_header(text, path))])
-    found = link_near_misses(text, exact, loose)
-    old = {t for t, _ in link_near_misses(before.replace("\r\n", "\n"), exact, loose)} if before else set()
+    idx = link_index([*notes, (path, *note_header(text, path))])
+    found = link_near_misses(text, idx)
+    old = {t for t, _ in link_near_misses(before.replace("\r\n", "\n"), idx)} if before else set()
     return [(t, s) for t, s in found if t not in old]
 
 

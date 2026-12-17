@@ -344,11 +344,16 @@ def test_link_rule_is_fast_on_a_400_note_store(tmp_path, monkeypatch, capsys):
     assert time.perf_counter() - t < 0.5  # ponytail: loose CI bound; the smoke reports the real wall time
 
 
-def test_description_near_miss_passes_since_fix_links_cannot_fix_it(tmp_path, monkeypatch, capsys):
+def test_new_description_near_miss_is_refused_an_old_one_passes_an_unrelated_edit(tmp_path, monkeypatch, capsys):
     mem = tmp_path / "memory"
     payload = _write(mem / "x.md", GOOD.replace("postgres pool size is 20", "see [[foo-bar]]"))
     (mem / "foo_bar.md").write_text("---\nname: other-name\ndescription: d\ntype: project\n---\nb\n")
-    assert _check(monkeypatch, capsys, payload) == (0, "", "")
+    rc, _, err = _check(monkeypatch, capsys, payload)
+    assert rc == 2 and "[[foo_bar]]" in err
+    (mem / "x.md").write_text(payload["tool_input"]["content"])  # already on disk: an unrelated edit passes
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": str(mem / "x.md"), "old_string": "body",
+                                                "new_string": "body text"}}
+    assert _check(monkeypatch, capsys, edit) == (0, "", "")
 
 
 def test_old_near_miss_does_not_block_an_unrelated_edit_but_a_new_one_is_refused(tmp_path, monkeypatch, capsys):
@@ -374,3 +379,25 @@ def test_note_written_through_a_dotdot_path_counts_once(tmp_path, monkeypatch, c
     payload = {"tool_name": "Write", "tool_input": {"file_path": str(mem / "sub" / ".." / "x_y.md"), "content": content}}
     rc, _, err = _check(monkeypatch, capsys, payload)
     assert rc == 2 and "[[x_y]]" in err  # one loose match (itself), not an ambiguous pair
+
+
+def test_shared_stem_match_is_ambiguous(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "memory"
+    payload = _write(mem / "x.md", GOOD.replace("body", "see [[foo-bar]]"))
+    for sub, name in (("a", "t"), ("b", "Foo Bar")):
+        (mem / sub).mkdir()
+        (mem / sub / "topic.md").write_text(f"---\nname: {name}\ndescription: d\ntype: project\n---\nb\n")
+    assert _check(monkeypatch, capsys, payload) == (0, "", "")  # [[topic]] could resolve to a/topic.md
+
+
+def test_bad_files_elsewhere_do_not_turn_the_link_rule_off(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "memory"
+    payload = _write(mem / "x.md", GOOD.replace("body", "see [[foo-bar]] and [[bad-name]]"))
+    (mem / "foo_bar.md").write_text("---\nname: other-name\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "date.md").write_text("---\nname: date\ndescription: d\nupdated: 2026-02-30\n---\nb\n")
+    (mem / "bytes.md").write_bytes(b"---\nname: bytes\n---\n\xff\xfe\n")
+    (mem / "dir.md").mkdir()
+    (mem / "dangling.md").symlink_to(mem / "nowhere.md")
+    (mem / "bad_name_x.md").write_text("---\nname: bad-name\ndescription: a: b\n---\nb\n")  # name read by regex
+    rc, _, err = _check(monkeypatch, capsys, payload)
+    assert rc == 2 and "[[foo_bar]]" in err and "internal error" not in err and "bad" not in err

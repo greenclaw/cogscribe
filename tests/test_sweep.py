@@ -636,3 +636,13 @@ def test_same_name_same_line_in_two_files_get_distinct_keys(tmp_path, capsys):
         p.write_text("---\nname: twin\ndescription: d\ntype: project\n---\nssh old-host.example.internal\n")
     keys = [c["key"] for c in _sweep(d, capsys)]
     assert len(keys) == 2 and len(set(keys)) == 2
+
+
+def test_remote_is_not_a_deletion_statement(tmp_path, capsys):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "r", "host retirement", "Удалённый доступ: ssh old-host.example.internal\n"
+           "old-host.example.internal удалён\nудаленный old-host.example.internal",
+           extra="retires: [old-host.example.internal]\n")
+    got = [ln["text"] for c in _sweep(d, capsys) for ln in c["lines"]]
+    assert got == ["Удалённый доступ: ssh old-host.example.internal", "удаленный old-host.example.internal"]

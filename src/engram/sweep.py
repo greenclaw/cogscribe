@@ -91,7 +91,7 @@ def _front(path) -> dict:
 # words too common for check-note or the subject pass ("The bot user X is disabled", "host X STOPPED since <date>").
 OWN_STATEMENT = re.compile(
     RETIREMENT.pattern + r"|\b(?:disabled|stopped|removed|deleted|replaced|migrated|moved)\b|\bsince\s+20\d\d-\d\d-\d\d\b"
-    r"|\b(?:остановлен|удал|замен|перенес|перевед)\w*",
+    r"|\b(?:остановлен|замен|перенес|перевед)\w*|\bудал(?:[её]н|ена|ено|ены|ил|ила|или|ило)\b",  # not удалённый (remote)
     re.IGNORECASE,
 )
 

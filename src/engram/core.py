@@ -348,51 +348,75 @@ def _loose(s: str) -> str:
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)  # the C loader when built: check-note reads every note
 
 
+_NAME_LINE = re.compile(r"^name:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
+_INVALID_LINE = re.compile(r"^invalidated_by:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
+
+
 def note_header(text: str, path) -> tuple[str, bool]:
-    """(recall name, invalidated) from the frontmatter alone, as parse_note would read them; a note whose
-    frontmatter does not parse counts by its file stem, live."""
+    """(recall name, invalidated) from the frontmatter alone, as parse_note would read them. Frontmatter YAML
+    cannot load (a ': ' in a description, an impossible date) is read by line regex, so its name still resolves
+    links and its invalidated_by still counts; no frontmatter: the file stem, live."""
     m = _FRONTMATTER.match(text)
+    if not m:
+        return Path(path).stem, False
     try:
-        meta = yaml.load(m.group(1), Loader=_LOADER) if m else None
-    except yaml.YAMLError:
-        meta = None
+        meta = yaml.load(m.group(1), Loader=_LOADER)
+    except (yaml.YAMLError, ValueError):  # ValueError: a date YAML recognizes but cannot build (2026-02-30)
+        name, inv = _NAME_LINE.search(m.group(1)), _INVALID_LINE.search(m.group(1))
+        unq = (name.group(1).strip("'\"") if name else "") or Path(path).stem
+        return unq, bool(inv and inv.group(1) not in ("", "~", "null", "Null", "NULL"))
     if not isinstance(meta, dict):
         return Path(path).stem, False
     return str(meta.get("name", Path(path).stem)), meta.get("invalidated_by") is not None
 
 
-def link_index(notes) -> tuple[set[str], dict[str, dict[Path, str]]]:
+def read_header(path) -> tuple[str, bool]:
+    """note_header of the file at path; a file that cannot be read (non-UTF-8, a dangling symlink, a directory
+    named *.md) counts by its stem, live, so one bad file never turns the link rule off for the others."""
+    try:
+        return note_header(Path(path).read_text(encoding="utf-8"), path)
+    except (OSError, ValueError):
+        return Path(path).stem, False
+
+
+def link_index(notes) -> tuple[set[str], dict[str, dict[Path, str]], set[str]]:
     """notes: (path, name, invalidated) per note. Returns (every note's stem and name: what a link resolves to,
-    invalidated notes included; loose key -> {path: stem} of the LIVE notes whose stem or name has that key)."""
+    invalidated notes included; loose key -> {path: stem} of the LIVE notes whose stem or name has that key;
+    the stems 2+ notes share (subdirectories): a link by such a stem may resolve to the other note)."""
     exact: set[str] = set()
     loose: dict[str, dict[Path, str]] = {}
+    seen: set[str] = set()
+    shared: set[str] = set()
     for path, name, invalidated in notes:
         stem = Path(path).stem
+        if stem in seen:
+            shared.add(stem)
+        seen.add(stem)
         exact |= {stem, name}
         if not invalidated:  # a note counts once even when its stem and name share a key
             for k in {_loose(stem), _loose(name)}:
                 loose.setdefault(k, {})[Path(path)] = stem
-    return exact, loose
+    return exact, loose, shared
 
 
-def near_miss(target: str, exact: set[str], loose: dict) -> list[str] | None:
-    """None when the link target resolves; else the stems of the live notes it loosely matches (sorted): one is
-    the note it meant, none or 2+ leave it for the session."""
+def near_miss(target: str, idx) -> list[str] | None:
+    """None when the link target resolves (idx = link_index(...)); else the stems of the live notes it loosely
+    matches (sorted): one is the note it meant; none, 2+, or one whose stem another note shares (rewriting to it
+    could resolve elsewhere: returned twice) leave it for the session."""
+    exact, loose, shared = idx
     if target in exact:
         return None
-    return sorted(loose.get(_loose(target), {}).values())
+    stems = sorted(loose.get(_loose(target), {}).values())
+    return stems * 2 if len(stems) == 1 and stems[0] in shared else stems
 
 
-def link_near_misses(text: str, exact: set[str], loose: dict) -> list[tuple[str, str]]:
-    """(target, stem) for each distinct [[link]] in the body, outside code, that resolves to no note but loosely
-    matches exactly one live note. The body only: fix-links rewrites only there, so a description link it could
-    not fix is never refused."""
-    out, end = {}, _front_end(text)
-    for i, _ln, prose in _prose_lines(text):
-        if i <= end:
-            continue
+def link_near_misses(text: str, idx) -> list[tuple[str, str]]:
+    """(target, stem) for each distinct [[link]] outside code (sweep's parser: description and body) that
+    resolves to no note but loosely matches exactly one live note."""
+    out = {}
+    for _i, _ln, prose in _prose_lines(text):
         for m in LINK.finditer(prose):
             t = _link_target(m.group(1))
-            if t and (stems := near_miss(t, exact, loose)) and len(stems) == 1:
+            if t and (stems := near_miss(t, idx)) and len(stems) == 1:
                 out[t] = stems[0]
     return list(out.items())

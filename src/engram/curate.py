@@ -349,17 +349,18 @@ def fix_links(mem_dir, *, dry_run: bool = False, show=print) -> dict:
     mem_dir = Path(mem_dir)
     if not mem_dir.is_dir():
         raise CurateError(f"memory dir does not exist: {mem_dir}")
-    # A note parse_note refuses (bad YAML) still resolves links by its stem/name (core.note_header) but is not
-    # rewritten: one bad note must not stop the fixes of every other (AUTO-1 runs this unattended); it is named.
+    # A note parse_note refuses (bad YAML, an impossible date, non-UTF-8) still resolves links by its stem and
+    # line-read name (core.read_header) but is not rewritten: one bad note must not stop the fixes of every other
+    # (AUTO-1 runs this unattended); it is named.
     entries, skipped = [], []
     for p in _iter_notes(mem_dir):
         try:
             n = core.parse_note(p)
             entries.append((p, n.name, bool(n.invalidated_by), True))
-        except core.MemoryNoteError as e:
-            skipped.append(str(e))
-            entries.append((p, *core.note_header(p.read_text(encoding="utf-8"), p), False))
-    exact, loose = core.link_index((p, name, inv) for p, name, inv, _ in entries)
+        except (core.MemoryNoteError, ValueError, OSError) as e:  # ValueError: a bad date, UnicodeDecodeError
+            skipped.append(str(e) if isinstance(e, core.MemoryNoteError) else f"{p.name}: {type(e).__name__}: {e}")
+            entries.append((p, *core.read_header(p), False))
+    idx = core.link_index((p, name, inv) for p, name, inv, _ in entries)
     edits, counts = [], {"fixed": 0, "notes": 0, "ambiguous": 0, "unmatched": 0, "skipped": skipped}
     for path, _name, invalidated, ok in entries:
         if invalidated or not ok:
@@ -372,14 +373,14 @@ def fix_links(mem_dir, *, dry_run: bool = False, show=print) -> dict:
                 continue
             for m in reversed(list(core.LINK.finditer(prose))):  # right to left: earlier columns stay valid
                 t = core._link_target(m.group(1))
-                stems = core.near_miss(t, exact, loose) if t else None
+                stems = core.near_miss(t, idx) if t else None
                 if stems is None:
                     continue
                 if len(stems) != 1:
                     counts["unmatched" if not stems else "ambiguous"] += 1
                     continue
-                _, sep, section = m.group(1).partition("#")
                 ln = lines[i - 1]
+                _, sep, section = ln[m.start(1):m.end(1)].partition("#")  # the original text: prose blanks code
                 lines[i - 1] = ln[:m.start(1)] + stems[0] + sep + section + ln[m.end(1):]
                 counts["fixed"] += 1
         new = "\n".join(lines)
