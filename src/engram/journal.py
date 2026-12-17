@@ -46,13 +46,21 @@ def _git(d: Path, *args, check=True) -> subprocess.CompletedProcess:
                           timeout=10, check=check)
 
 
+class StoreLockError(OSError):
+    """The store lock file cannot be created or opened (read-only store, .engram/ a file or unwritable)."""
+
+
 @contextmanager
 def store_lock(d: Path, timeout: float):
     """Store-level mutual exclusion for engram's git writes: yields True once held (released on exit), False after
-    `timeout` seconds of waiting. Separate from git's index.lock, which a commit frees between add and commit."""
+    `timeout` seconds of waiting. Separate from git's index.lock, which a commit frees between add and commit.
+    Raises StoreLockError (on entry, before the body) when the lock file cannot be made or opened."""
     p = Path(d) / STORE_LOCK
-    p.parent.mkdir(exist_ok=True)
-    fd = os.open(p, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        p.parent.mkdir(exist_ok=True)
+        fd = os.open(p, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as e:
+        raise StoreLockError(f"cannot take the store lock {p}: {e}") from e
     try:
         end = time.monotonic() + timeout
         while True:
@@ -117,8 +125,14 @@ def commit(mem_dir, session_id) -> str:
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
     if not _has_notes(d):
         return "empty"
-    with store_lock(d, JOURNAL_LOCK_WAIT_S) as held:
-        return _commit_locked(d, session_id) if held else "busy"
+    try:
+        with store_lock(d, JOURNAL_LOCK_WAIT_S) as held:
+            return _commit_locked(d, session_id) if held else "busy"
+    except StoreLockError as e:
+        # an unlockable .engram/ would fail engram's other writers the same way, so nothing to exclude: commit
+        # anyway, then raise so stop() records the lock error (ERROR_FILE when writable, else stderr)
+        res = _commit_locked(d, session_id)
+        raise StoreLockError(f"committed without the store lock: {res}; {e}") from e  # outcome first: logs cut at 300
 
 
 def _commit_locked(d: Path, session_id) -> str:

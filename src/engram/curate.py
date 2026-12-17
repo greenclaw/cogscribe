@@ -151,6 +151,17 @@ def _diff(edits, mem_dir: Path) -> str:
     return "".join(out)
 
 
+def _refuse_nested(d: Path) -> None:
+    """Read-only: a store inside another repo can get no provenance commit of its own."""
+    try:
+        top = journal._toplevel(d)
+    except (subprocess.SubprocessError, OSError, RuntimeError) as e:
+        raise CurateError(f"cannot read the git state of {d} — nothing written: {_git_detail(e)}") from e
+    if journal._inside(top, d):
+        raise CurateError(f"{d} is inside repo {top}: no provenance commit possible — nothing written "
+                          "(make the store its own repo or move it out)")
+
+
 def _ensure_undo(d: Path) -> None:
     """Before any write: the store is its own repo (journal init path) and every note is committed (a journal
     snapshot), so the curate commit holds only the curator's change. Refuses (CurateError) otherwise."""
@@ -270,11 +281,15 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
         if not path.resolve().is_relative_to(d):
             raise CurateError(f"{path.name} resolves outside the memory dir — nothing written")
     rel = [str(p.resolve().relative_to(d)) for p, _, _ in edits]
-    with journal.store_lock(d, STORE_LOCK_WAIT_S) as held:  # no journal commit interleaves from here to the end
-        if not held:
-            raise CurateError(f"store busy: {journal.STORE_LOCK} held by another engram git write for "
-                              f"{STORE_LOCK_WAIT_S:g} s — nothing written, re-run curate")
-        return _apply_locked(d, edits, rel, changeset, show)
+    _refuse_nested(d)  # read-only refusals first: a refused store gets no .engram/git.lock either
+    try:
+        with journal.store_lock(d, STORE_LOCK_WAIT_S) as held:  # no journal commit interleaves from here to the end
+            if not held:
+                raise CurateError(f"store busy: {journal.STORE_LOCK} held by another engram git write for "
+                                  f"{STORE_LOCK_WAIT_S:g} s — nothing written, re-run curate")
+            return _apply_locked(d, edits, rel, changeset, show)
+    except journal.StoreLockError as e:  # raised on entry only: nothing ran
+        raise CurateError(f"{e} — nothing written") from e
 
 
 def _apply_locked(d: Path, edits, rel, changeset: dict, show) -> bool:

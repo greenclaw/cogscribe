@@ -240,6 +240,7 @@ def test_nested_store_is_refused_and_nothing_written(tmp_path, git_repo, capsys)
     assert main(["curate", "apply", str(cs), "--dir", str(mem)]) == 1
     assert "inside repo" in capsys.readouterr().err
     assert not (mem / "n.md").exists() and "old desc" in (mem / "a.md").read_text()
+    assert not (mem / ".engram").exists()  # refused before the store lock: nothing created
     assert subprocess.run(["git", "-C", str(outer), "rev-parse", "-q", "--verify", "HEAD"]).returncode != 0
 
 
@@ -520,6 +521,27 @@ def test_store_lock_held_too_long_refuses_apply_and_busies_the_journal(tmp_path,
             apply(mem, {"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"}]})
         assert journal.commit(mem, "x") == "busy"
     assert not (mem / "n.md").exists() and not (mem / ".git").exists()
+
+
+@pytest.mark.parametrize("how", ["readonly-store", "engram-is-a-file"])
+def test_unlockable_store_is_a_clean_error(tmp_path, capsys, how):
+    from engram.cli import main
+
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    if how == "engram-is-a-file":
+        (mem / ".engram").write_text("not a dir")
+    else:
+        mem.chmod(0o555)
+    cs = tmp_path / "cs.json"
+    cs.write_text(json.dumps({"changes": [{"op": "UPDATE", "target": "a", "description": "changed"}]}))
+    try:
+        assert main(["curate", "apply", str(cs), "--dir", str(mem)]) == 1
+    finally:
+        mem.chmod(0o755)
+    err = capsys.readouterr().err
+    assert "cannot take the store lock" in err and "nothing written" in err
+    assert "old desc" in (mem / "a.md").read_text() and not (mem / ".git").exists()
 
 
 def test_load_changeset(tmp_path):
