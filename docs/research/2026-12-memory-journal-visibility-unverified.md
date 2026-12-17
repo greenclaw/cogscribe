@@ -96,15 +96,22 @@ Measured on the real stores: 0 invalidated notes, so nothing is visible there to
   - Both notes were edited later (12-03 and 12-17; 11-30 and 12-01) and **neither marker was touched**, so writers do not settle markers on their own.
 - **Precision of free-text markers:** 2/10 on the real stores. Modelled, the 5 planted phrasings give 25/25 recall and 27/31 precision on the fixture.
 - **Precedent:** the fixed `UNVERIFIED:` session-log prefix (40 uses) is collected at session start with a check-first instruction.
-- **Context from the other project (lead's summary):** 20-30 markers, and one of them took one minute to settle live.
+- **Context from the other project (lead's summary, not measured here):**
+  - It had 20-30 markers, and they were made by an instruction. The coordinating session told 4 bulk-edit agents to "write 'not checked on <environment>' instead of guessing", so the markers do not come from facts that could not be checked.
+  - The one marker probed afterwards took 1 minute with a read-only check (deployed image tags compared with a values file in the repo).
+  - Many could have been settled at write time.
+  - Together with the 2 real horde markers (one moot, one with its check named in the line), this says most markers carry a cheap check that nobody ran.
 
 ### Recommended: a fixed inline token, surfaced on recall hits, aged by sweep, retired by the curator
-- **Record:** `[unverified YYYY-MM-DD]` at the end of the claim's own line. A fixed token gives the collector exact matches instead of 20% precision. The claim keeps its context, and settling it is one edit: replace the token with the result, or delete the line.
+- **Check first:** the writer (session, agent or curator) runs the cheap read-only check first (a CLI get, `gh api`, `git grep`), and records a marker only when no such check exists or the check cannot run here.
+- **Record:** `[unverified YYYY-MM-DD check: <read-only command or "none: <why>">]` at the end of the claim's own line. A fixed token gives the collector exact matches instead of 20% precision. The claim keeps its context, and settling it is one edit: replace the token with the result, or delete the line.
 - **Collect at recall:** a hit note with tokens gets ` - unverified since <oldest date> (<n>)`, the same mechanism as ` - overdue:`. The agent sees it exactly when the claim is relevant.
 - **Who checks:** the agent holding the hit, because checks need live context (the other project's 1-minute case).
 - **Collect offline:** sweep kind `unverified-aged` (older than 14 days) feeds the curator. If newer lines in the note settle the claim, the curator drops the token. After 30 days unchecked, it retires the line by deletion; the journal keeps it (Q4).
 - **No human step.** 14 and 30 days are knobs; the real n=2 is too small to fit them.
-- **check-note** validates only the token's date format.
+- **check-note** refuses (exit 2) a token with a bad date or with no `check:` part. Its message names the cheap-check-first rule, which is the write-time nudge. This is an automated check like the existing ones, not a human step. Free-text markers are not refused (8/10 false positives).
+- **Settling later:** sweep's `unverified-aged` lists each token with its check and its age. The curator, an agent, runs the listed checks that are read-only and rewrites the line with the result.
+- **engram never executes the `check:` text itself.** Notes are untrusted input (the gate's poisoning defence), so automatic execution by engram would be a command-injection path.
 - **The engram-curate skill** states the convention.
 
 ### Rejected
@@ -112,6 +119,7 @@ Measured on the real stores: 0 invalidated notes, so nothing is visible there to
 - **Separate list note (listnote ids + `due:`):** the claim leaves the note that gives it meaning, and settling it means editing two notes. The overdue flag shows only when the list note itself is a hit.
 - **Free text as today:** 20% precision (measured), and 2/2 markers survived later edits uncollected.
 - **Collect at session start:** it costs context every session whatever the task. Modelled: 25 lines of about 150 chars each, and only the relevant few matter. MEMORY.md is already the session-start channel.
+- **engram auto-running `check:` commands in sweep:** it executes text taken from notes, which are untrusted (poisoning). The curator agent runs them instead, after reading them.
 - **check-note refusing free-text markers:** 8 of the 10 real hits are legitimate rules about checking, so it would refuse them.
 - **Line-level index rows (the rejections pattern):** a whole extra index kind where a hit suffix covers the case. Add it when an unverified claim matters for prompts whose note is not a hit.
 
@@ -145,7 +153,9 @@ Measured on the real stores: 0 invalidated notes, so nothing is visible there to
 4. **VIS-2 - recall hit suffix ` - links invalidated:`** (S; bumps INDEX_STAMP; after 3, sharing its link parser).
 5. **VIS-3 - INVALIDATE moves the note to `archive/` and rewrites its MEMORY.md line** (S; needs 1 so the move is journaled).
 6. **UNV-1 - `[unverified YYYY-MM-DD]` token** (S; needs 1 and 2).
-   - Core parse, hook suffix, sweep `unverified-aged`, check-note date validation, and the skill convention with the 14/30-day curator rule.
+   - Core parse of `[unverified DATE check: …]`, hook suffix, and sweep `unverified-aged` listing each check and its age.
+   - check-note refuses a token without a valid date or without `check:`.
+   - The skill convention: cheap read-only check first; the curator runs the listed read-only checks; 14/30-day rule.
    - Moving the 2 real markers to the token is the curator's job, not code.
 
 ## Shared-file requests
