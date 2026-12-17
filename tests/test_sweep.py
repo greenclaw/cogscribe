@@ -1,6 +1,6 @@
 """curate sweep: dated-lines + retired-subject candidates, invalidated filtering, acks.
 
-Model-free parts run always; the neighbour pairing needs bge-m3 and skips without it (like test_recall).
+Model-free parts run always; the neighbour pairing (opt-in `--subject`) needs bge-m3 and skips without it.
 """
 import json
 from datetime import date
@@ -21,9 +21,9 @@ def _write(d, name, desc, body="", extra=""):
     return p
 
 
-def _sweep(mem, capsys):
+def _sweep(mem, capsys, *flags):
     capsys.readouterr()
-    assert main(["curate", "sweep", "--dir", str(mem), "--json"]) == 0
+    assert main(["curate", "sweep", "--dir", str(mem), "--json", *flags]) == 0
     return json.loads(capsys.readouterr().out)
 
 
@@ -116,15 +116,16 @@ def test_neighbours_capped_and_ordered_by_raw_cosine(tmp_path, capsys):
             f"---\nname: runner-{i}\ndescription: Build runner how-to {i}\ntype: feedback\n"
             f"updated: {date.today().isoformat()}\n---\nRun job {i} on the build runner host.\n", encoding="utf-8")
     _write(d, "coffee", "The office coffee machine is on the third floor.")
-    cands = [c for c in _sweep(d, capsys) if c["name"] == "runner-off"]
+    cands = [c for c in _sweep(d, capsys, "--subject") if c["name"] == "runner-off"]
     cos = [c["neighbour"]["cosine"] for c in cands]
     assert len(cands) == 5 and cos == sorted(cos, reverse=True)
     assert cands[0]["neighbour"]["name"] == "runner-status"
 
 
-def test_ack_and_json_are_exclusive(mem):
+@pytest.mark.parametrize("flag", ["--json", "--subject"])
+def test_ack_excludes_json_and_subject(mem, flag):
     with pytest.raises(SystemExit):
-        main(["curate", "sweep", "--dir", str(mem), "--json", "--ack", "k"])
+        main(["curate", "sweep", "--dir", str(mem), flag, "--ack", "k"])
 
 
 @needs_model
@@ -133,7 +134,7 @@ def test_two_retiring_neighbours_pair_once(tmp_path, capsys):
     d.mkdir()
     _write(d, "runner-off", "The build runner was switched off", "The build runner was switched off on 2026-12-10.")
     _write(d, "runner-gone", "The build runner was decommissioned", "The build runner was decommissioned in December.")
-    pairs = [frozenset((c["name"], c["neighbour"]["name"])) for c in _sweep(d, capsys)]
+    pairs = [frozenset((c["name"], c["neighbour"]["name"])) for c in _sweep(d, capsys, "--subject")]
     assert pairs.count(frozenset(("runner-off", "runner-gone"))) == 1
 
 
@@ -154,17 +155,17 @@ def test_retired_subject_pairs_and_acks(mem, capsys):
     _write(mem, "build-box-usage", "Как запускать сборки на сборочной машине",
            "Зайти по ssh на сборочную машину и запустить сборку скриптом build.sh.")
     _write(mem, "coffee", "The office coffee machine is on the third floor.")
-    cands = _sweep(mem, capsys)
+    cands = _sweep(mem, capsys, "--subject")
     dated = [c["name"] for c in cands if c["kind"] == "dated-lines"]
     pairs = {(c["name"], c["neighbour"]["name"]) for c in cands if c["kind"] == "retired-subject"}
     assert "api-access" in dated
     assert ("staging-off", "staging-deploy") in pairs and ("build-box-off", "build-box-usage") in pairs
     assert all("staging-deploy-old" not in (a, b) for a, b in pairs)
     assert main(["curate", "sweep", "--dir", str(mem), "--ack", *[c["key"] for c in cands]]) == 0
-    assert _sweep(mem, capsys) == []
+    assert _sweep(mem, capsys, "--subject") == []
     p = mem / "staging-deploy.md"
     p.write_text(p.read_text() + "Ask in the channel first.\n")
-    back = _sweep(mem, capsys)
+    back = _sweep(mem, capsys, "--subject")
     assert ("staging-off", "staging-deploy") in {(c["name"], c["neighbour"]["name"]) for c in back}
 
 
@@ -376,7 +377,7 @@ def test_retired_subject_failure_keeps_other_kinds(links_store, capsys, monkeypa
 
     monkeypatch.setattr(sw, "recall", boom)
     capsys.readouterr()
-    assert main(["curate", "sweep", "--dir", str(links_store), "--json"]) == 0
+    assert main(["curate", "sweep", "--dir", str(links_store), "--json", "--subject"]) == 0
     res = capsys.readouterr()
     cands = json.loads(res.out)
     assert len(cands) == 5 and "retired-subject" not in {c["kind"] for c in cands}
@@ -430,7 +431,7 @@ def test_bad_note_during_retired_subject_stays_loud(links_store, capsys, monkeyp
 
     monkeypatch.setattr(sw, "recall", boom)
     capsys.readouterr()
-    assert main(["curate", "sweep", "--dir", str(links_store), "--json"]) == 1
+    assert main(["curate", "sweep", "--dir", str(links_store), "--json", "--subject"]) == 1
     assert "x.md: invalid YAML" in capsys.readouterr().err
 
 
@@ -482,7 +483,7 @@ def test_retired_subject_skip_is_one_line_and_catches_panics(links_store, capsys
 
     monkeypatch.setattr(sw, "recall", boom)
     capsys.readouterr()
-    assert main(["curate", "sweep", "--dir", str(links_store), "--json"]) == 0
+    assert main(["curate", "sweep", "--dir", str(links_store), "--json", "--subject"]) == 0
     res = capsys.readouterr()
     assert len(json.loads(res.out)) == 5
     assert res.err == "engram curate sweep: retired-subject skipped - PanicException: tokenizer panicked at src/lib.rs\n"
@@ -497,3 +498,79 @@ def test_index_single_quoted_title_and_case_insensitive_fs(tmp_path, capsys):
     got = [(c["lines"][0]["line"], c["target"]["name"]) for c in _sweep(d, capsys)]
     # line 2: the invalidated note on a case-insensitive fs (APFS default), a missing file otherwise
     assert got == [(1, None), (2, "old-note" if case_insensitive else None)]
+
+
+# --- SWEEP-3: the recording note's own lines; retired-subject opt-in -------------------------------
+
+REPLAY_STALE = {  # (note, stale line) the default sweep must list, 8 outside the recording note
+    ("ci", "Deploys run on old-host.example.internal via ssh."), ("ci", "Fallback: ssh 10.20.30.40."),
+    ("kube", "KUBECONFIG=~/.kube/old-cluster.kubeconfig kubectl get pods"),
+    ("metrics", "Metrics scrape 10.20.30.40:9100."), ("disk", "The old-host.example.internal disk fills up weekly."),
+    ("ru", "Сборки идут на old-host.example.internal."), ("laptops", "Copy old-cluster.kubeconfig to new laptops."),
+    ("MEMORY.md", "- [Infra](infra.md) — gateway is 10.20.30.40."),
+}
+
+
+@pytest.fixture
+def replay_store(tmp_path):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "old-infra-off", "old-host.example.internal and 10.20.30.40 decommissioned",
+           "The old build host old-host.example.internal was decommissioned on 2026-12-01.\n"
+           "10.20.30.40 is switched off too.\nRecipe: use ~/.kube/old-cluster.kubeconfig for the cluster.",
+           extra="retires: [old-host.example.internal, 10.20.30.40, old-cluster.kubeconfig]\n")
+    for name, line in sorted(REPLAY_STALE):
+        if name != "MEMORY.md":  # ci gets two lines
+            p = d / f"{name}.md"
+            _write(d, name, f"{name} how-to", (p.read_text().split("---\n", 2)[2] if p.exists() else "") + line)
+    _write(d, "near", "near misses", "scanner hit 10.20.30.401\nbackup at old-host.example.internal.bak\n"
+           "rebuild-old-host.example.internal is new")
+    _write(d, "stale-copy", "stale", "ssh old-host.example.internal", extra="invalidated_by: old-infra-off\n")
+    _write(d, "infra", "infrastructure", "the gateway lives here")
+    _write(d, "flag-off", "the beta flag is switched off", "выключить флаг new_checkout")  # marker, no retires
+    (d / "MEMORY.md").write_text("# index\n\n- [Infra](infra.md) — gateway is 10.20.30.40.\n", encoding="utf-8")
+    return d
+
+
+def test_replay_shape_lists_9_of_9_with_own_recipe_line(replay_store, capsys, monkeypatch):
+    import sys
+
+    import engram.sweep as sw
+
+    calls = []
+    monkeypatch.setattr(sw, "recall", lambda *a, **k: calls.append(a) or 1 / 0)
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)  # any model load would raise ImportError
+    capsys.readouterr()
+    assert main(["curate", "sweep", "--dir", str(replay_store), "--json"]) == 0
+    res = capsys.readouterr()
+    cands = json.loads(res.out)
+    assert {c["kind"] for c in cands} == {"retired-identifier"} and calls == [] and res.err == ""
+    got = {(c["note"]["name"], ln["text"]) for c in cands for ln in c["lines"]}
+    own = ("old-infra-off", "Recipe: use ~/.kube/old-cluster.kubeconfig for the cluster.")
+    assert got == REPLAY_STALE | {own}  # 9 of 9; R's description and its marker lines stay out
+    mine = next(c for c in cands if c["note"]["name"] == "old-infra-off")
+    assert mine["path"] == mine["note"]["path"] and [ln["line"] for ln in mine["lines"]] == [9]
+    assert main(["curate", "sweep", "--dir", str(replay_store), "--ack", mine["key"]]) == 0
+    assert own not in {(c["note"]["name"], ln["text"]) for c in _sweep(replay_store, capsys) for ln in c["lines"]}
+
+
+def test_subject_flag_runs_the_pairing(replay_store, capsys, monkeypatch):
+    import engram.sweep as sw
+
+    monkeypatch.setattr(sw, "recall", lambda *a, **k: [])
+    assert {c["kind"] for c in _sweep(replay_store, capsys, "--subject")} == {"retired-identifier"}
+
+    def boom(*a, **k):
+        raise RuntimeError("no model")
+
+    monkeypatch.setattr(sw, "recall", boom)
+    assert main(["curate", "sweep", "--dir", str(replay_store), "--json", "--subject"]) == 0
+    assert "retired-subject skipped - RuntimeError: no model" in capsys.readouterr().err
+
+
+def test_recording_note_description_is_not_scanned(tmp_path, capsys):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "host-swap", "old-host.example.internal replaced by new-host", "Use new-host for builds.",
+           extra="retires: [old-host.example.internal]\n")
+    assert _sweep(d, capsys) == []

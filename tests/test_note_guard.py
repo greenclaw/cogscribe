@@ -205,7 +205,7 @@ def test_hook_message_is_one_bounded_line(tmp_path, monkeypatch, capsys):
 
 # --- retires (SWEEP-2) ----------------------------------------------------------------------------
 
-RETIRING = GOOD.replace("postgres pool size is 20", "the old build host was decommissioned")
+RETIRING = GOOD.replace("postgres pool size is 20", "the build host build-01.example.internal was decommissioned")
 
 
 @pytest.mark.parametrize("extra", ["retires: aws", "retires: [ab]", "retires: [build-01.example.internal, 42]",
@@ -230,7 +230,7 @@ def test_retiring_note_with_retires_or_invalidated_passes(tmp_path, monkeypatch,
 
 
 def test_marker_in_body_only_is_refused(tmp_path, monkeypatch, capsys):
-    content = GOOD.replace("body", "Сервер выключен 2026-12-01.")
+    content = GOOD.replace("body", "Сервер 10.0.0.5 выключен 2026-12-01.")
     assert _check(monkeypatch, capsys, _write(_store_path(tmp_path), content))[0] == 2
 
 
@@ -270,3 +270,40 @@ def test_index_with_a_secret_is_refused_and_a_plain_index_passes(tmp_path, monke
     rc, out, err = _check(monkeypatch, capsys, _write(idx, "# index\n- [k](k.md) — " + SECRETS["github token"] + "\n"))
     assert rc == 2 and "MEMORY.md" in err and SECRETS["github token"] not in err
     assert _check(monkeypatch, capsys, _write(idx, "# index\n- [k](k.md) — key: no: [{x}]\n")) == (0, "", "")
+
+
+# --- SWEEP-3: retires required only when a retirement line names something identifier-shaped -----
+
+TIME_MACHINE = ("The owner keeps Time Machine switched off on purpose (said 2026-12-17). Local-only data, such as the "
+                "engram git journals in ~/.claude/projects/*/memory, has no backup off this disk.")
+ACCEPT = [  # feature toggles and deprecations: nothing concrete retired
+    "выключить флаг X", "отключение слоя кеша", "the v1 API is deprecated", "Time Machine is switched off",
+    TIME_MACHINE, "Node.js 18 is deprecated, e.g. in CI", "Фича-флаг new_checkout выключен по умолчанию",
+    "Отключить телеметрию в настройках IDE", "The dark-mode toggle is turned off for beta users",
+    "Флаг экспериментального поиска списан, код удалён", "Старый онбординг выведен из эксплуатации в декабре",
+    "Python 3.8 support was retired in v2.0", "The legacy sync feature was sunset last quarter",
+    "Notifications are no longer used in the CLI", "Автообновление отключено, обновлять вручную",
+    "The --fast flag is deprecated (i.e. a no-op)", "settings.json key autoSync is deprecated",
+    "Server: 10.20.30.40\nIt was switched off.",  # identifier and marker on different lines
+]
+REFUSE = [  # a host, IP, URL or file retired
+    "the build host build-01.example.internal was decommissioned", "10.20.30.40 is switched off",
+    "Сервер 192.168.1.10 выключен", "https://old.example.com/api was shut down",
+    "Конфиг /etc/nginx/old-site.conf отключён", "deploy.kubeconfig retired with the old cluster",
+    "The backups.example.org host was torn down", "~/.ssh/old_deploy.pem is no longer used",
+    "**/opt/jobs/backup.sh** is no longer used", "Конфиг «values.yaml» отключён", "/etc/cron.d/job.sh:12 retired",
+    "**old-stack.yaml** decommissioned", "“old-stack.yml” was switched off…", "_old.kubeconfig_ retired",
+]
+
+
+@pytest.mark.parametrize("where", ["description", "body"])
+@pytest.mark.parametrize("text,refused", [(t, False) for t in ACCEPT] + [(t, True) for t in REFUSE])
+def test_retires_required_only_for_identifier_shaped_retirements(tmp_path, monkeypatch, capsys, text, refused, where):
+    if where == "description" and "\n" in text:
+        pytest.skip("multi-line text is a body case")
+    desc = json.dumps(text, ensure_ascii=False) if where == "description" else "a note"
+    content = f"---\nname: n\ndescription: {desc}\ntype: project\n---\n" + (text if where == "body" else "b") + "\n"
+    rc, _, err = _check(monkeypatch, capsys, _write(_store_path(tmp_path), content))
+    assert (rc == 2) == refused, err
+    if refused:
+        assert "records a retirement but has no 'retires' field" in err
