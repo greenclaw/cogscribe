@@ -158,7 +158,7 @@ def sweep(mem_dir) -> list[dict]:
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
     notes = [n for n in map(parse_note, _iter_notes(mem_dir)) if not n.invalidated_by]
     for n in notes:  # parse is lenient on retires (recall stays on); the sweep must not pass a bad list as clean
-        if n.retires is not None and (err := meta_retires_error(_front(n.path))):
+        if err := meta_retires_error(_front(n.path)):  # also a present-but-null key (parse reads it as absent)
             raise MemoryNoteError(f"{Path(n.path).name}: {err}")
     by_path = {str(n.path): n for n in notes}
     out, seen = [], set()  # one candidate per unordered pair: two retiring notes near each other pair once

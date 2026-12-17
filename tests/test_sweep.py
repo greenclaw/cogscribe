@@ -282,7 +282,8 @@ def test_scan_lines_line_numbers_and_frontmatter_keys(tmp_path):
 
 
 @pytest.mark.parametrize("extra", ["retires: old-host.internal\n", "retires: [old-host.internal, 123456789012]\n",
-                                   "metadata:\n  retires: [ab]\n"])
+                                   "metadata:\n  retires: [ab]\n", "retires:\n",
+                                   "retires: # build-01.example.internal\n", "metadata:\n  retires: ~\n"])
 def test_bad_retires_fails_the_sweep_loud(tmp_path, capsys, extra):
     d = tmp_path / "memory"
     d.mkdir()
