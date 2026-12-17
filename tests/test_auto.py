@@ -1,0 +1,373 @@
+"""engram curate auto: the Stop hook starts a detached headless curator over a store's idle queued sessions."""
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from engram import auto, journal, pending
+from engram.cli import main
+
+NOTE = "---\nname: n\ndescription: d\ntype: project\n---\nbody\n"
+
+# A stand-in for `claude` on PATH: records argv, cwd and ENGRAM_CURATOR, then acts by FAKE_CLAUDE_MODE.
+FAKE = """#!{python}
+import json, os, re, shlex, sys, time
+prompt = sys.stdin.read()
+with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
+    f.write(json.dumps({{"argv": sys.argv[1:], "prompt": prompt, "cwd": os.getcwd(),
+                        "curator": os.environ.get("ENGRAM_CURATOR")}}) + "\\n")
+mode = os.environ.get("FAKE_CLAUDE_MODE", "ok")
+if mode == "sleep":
+    time.sleep(60)
+if mode == "exit":
+    print("boom", file=sys.stderr)
+    sys.exit(3)
+if mode == "ok":  # the run's own clear command: the last one in the prompt (the skill text names a generic one)
+    from engram.cli import main
+    main(shlex.split(re.findall(r"`(engram pending clear [^`]*)`", prompt)[-1])[1:])
+print("a warning line before the JSON")
+print(json.dumps({{"type": "result", "subtype": "error_max_turns" if mode == "is_error" else "success",
+                  "is_error": mode == "is_error", "num_turns": 4, "result": "curator says done"}}))
+"""
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    mem = tmp_path / "mem"
+    mem.mkdir()
+    (mem / "a.md").write_text(NOTE)
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "claude").write_text(FAKE.format(python=sys.executable))
+    (bin_ / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # the machine-wide lock lives under ~/.cache
+    monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "calls.jsonl"))
+    for k in [*auto.KNOBS, "ENGRAM_AUTO", "ENGRAM_CURATOR", "ENGRAM_DISABLE", "FAKE_CLAUDE_MODE"]:
+        monkeypatch.delenv(k, raising=False)
+    calls = lambda: [json.loads(ln) for ln in (tmp_path / "calls.jsonl").read_text().splitlines()] \
+        if (tmp_path / "calls.jsonl").exists() else []
+    return SimpleNamespace(mem=mem, tmp=tmp_path, calls=calls)
+
+
+def queue(env, sid, idle_s=7200, size=10, queued_s=60, attempts=None):
+    t = env.tmp / f"{sid}.jsonl"
+    t.write_text("x" * size)
+    os.utime(t, (time.time() - idle_s,) * 2)
+    pending.add(env.mem, sid, str(t))
+    q = pending.load(env.mem)
+    q[sid]["ts"] = time.time() - queued_s
+    if attempts:
+        q[sid]["attempts"] = attempts
+    pending._save(env.mem, q)
+    return t
+
+
+def err(env):
+    f = env.mem / auto.ERROR_FILE
+    return f.read_text() if f.exists() else None
+
+
+def hook_out(monkeypatch, capsys, mem):
+    capsys.readouterr()
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": "hi"})))  # a skipped prompt still shows it
+    assert main(["hook", "--dir", str(mem)]) == 0
+    return capsys.readouterr().out
+
+
+# --- the run -------------------------------------------------------------------------------------------------------
+
+def test_no_idle_session_makes_no_claude_call(env):
+    queue(env, "fresh", idle_s=5)
+    assert auto.run(env.mem) == 0
+    assert env.calls() == [] and err(env) is None and "fresh" in pending.load(env.mem)
+
+
+def test_idle_sessions_one_call_oldest_first_within_the_batch_cap(env, monkeypatch, capsys):
+    monkeypatch.setenv("ENGRAM_AUTO_BATCH", "2")
+    queue(env, "s-new", idle_s=4000)
+    queue(env, "s-old", idle_s=9000)
+    queue(env, "s-mid", idle_s=6000)
+    queue(env, "s-live", idle_s=10)
+    assert auto.run(env.mem) == 0
+    [call] = env.calls()
+    prompt = call["prompt"]
+    assert prompt.startswith(auto.skill_text()) and prompt.startswith("---")  # on stdin: never parsed as an option
+    assert call["argv"][0] == "-p" and not any(a.startswith("---") for a in call["argv"])
+    assert f"--dir {env.mem}" in prompt
+    ids = re.findall(r"`engram pending clear [^`]*`", prompt)[-1]
+    assert ids.split()[-2:] == ["s-old", "s-mid`"]
+    assert call["curator"] == "1"
+    cwd = Path(call["cwd"]).resolve()
+    assert not cwd.is_relative_to(env.mem.resolve()) and not cwd.exists()  # a temp dir, removed afterwards
+    for flag in ("--output-format", "--model", "--max-turns", "--tools", "--allowedTools", "--permission-mode"):
+        assert flag in call["argv"]
+    assert set(pending.load(env.mem)) == {"s-new", "s-live"}
+    assert err(env) is None and (env.mem / auto.LAST_FILE).exists()
+    log = (env.mem / auto.LOG_FILE).read_text()
+    assert "selected 2: s-old s-mid" in log and "a warning line before the JSON" in log
+    assert "curated 2 session(s)" in capsys.readouterr().out
+
+
+def test_byte_cap_stops_the_batch_but_a_bigger_one_goes_alone(env, monkeypatch):
+    monkeypatch.setenv("ENGRAM_AUTO_MAX_BYTES", "150")
+    queue(env, "big", idle_s=9000, size=500)
+    queue(env, "small", idle_s=8000, size=100)
+    assert auto.run(env.mem) == 0
+    assert set(pending.load(env.mem)) == {"small"}
+    assert auto.run(env.mem) == 0
+    assert pending.load(env.mem) == {} and len(env.calls()) == 2
+
+
+@pytest.mark.parametrize("which", ["store", "machine"])
+def test_a_held_lock_is_busy_exit_zero_and_no_error(env, which, capsys):
+    queue(env, "s1")
+    machine = Path(auto.MACHINE_LOCK).expanduser()
+    machine.parent.mkdir(parents=True, exist_ok=True)
+    lock = auto.STORE_LOCK if which == "store" else machine
+    with journal.store_lock(env.mem, 0, lock) as held:
+        assert held
+        assert auto.run(env.mem) == 0
+    assert capsys.readouterr().out == "busy\n"
+    assert env.calls() == [] and err(env) is None and not (env.mem / auto.LAST_FILE).exists()
+
+
+@pytest.mark.parametrize("mode,reason", [
+    ("exit", "exit 3: not cleared: s1; boom"), ("is_error", "error_max_turns: "), ("noclear", "uncleared: not cleared: s1"),
+    ("sleep", "timeout: not cleared: s1; claude killed after 1 s"),
+])
+def test_a_failed_curator_run_is_recorded_and_shown_until_a_success(env, monkeypatch, capsys, mode, reason):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
+    monkeypatch.setenv("ENGRAM_AUTO_TIMEOUT_S", "1")
+    queue(env, "s1")
+    t0 = time.monotonic()
+    assert auto.run(env.mem) == 1
+    assert time.monotonic() - t0 < 30  # the timeout kills the child instead of waiting out its sleep
+    e = err(env)
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ " + re.escape(reason) + r".*\n", e), e
+    out = hook_out(monkeypatch, capsys, env.mem)
+    assert out == f"engram: auto-curation is OFF - {' '.join(e.split())}\n"
+    assert pending.load(env.mem)["s1"]["attempts"] == 1
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "ok")
+    assert auto.run(env.mem) == 0
+    assert err(env) is None and hook_out(monkeypatch, capsys, env.mem) == ""
+
+
+def test_fix_links_failure_is_recorded_and_stops_before_claude(env, monkeypatch):
+    from engram import curate
+
+    def boom(*a, **k):
+        raise curate.CurateError("store busy")
+
+    monkeypatch.setattr(curate, "fix_links", boom)
+    queue(env, "s1")
+    assert auto.run(env.mem) == 1
+    assert " CurateError: store busy" in err(env) and env.calls() == []
+
+
+def test_fix_links_runs_before_claude(env):
+    (env.mem / "b.md").write_text(NOTE.replace("name: n", "name: other").replace("body", "see [[A]]"))
+    queue(env, "s1")
+    assert auto.run(env.mem) == 0
+    assert "[[a]]" in (env.mem / "b.md").read_text()
+    assert "fix-links: fixed 1 link(s) in 1 note(s)" in (env.mem / auto.LOG_FILE).read_text()
+
+
+def test_claude_missing_from_path_is_recorded(env, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")  # git stays reachable, claude does not
+    queue(env, "s1")
+    assert auto.run(env.mem) == 1
+    assert " FileNotFoundError: " in err(env) and "claude" in err(env)
+    assert hook_out(monkeypatch, capsys, env.mem).startswith("engram: auto-curation is OFF - ")
+
+
+def test_bad_knob_is_recorded(env, monkeypatch):
+    monkeypatch.setenv("ENGRAM_AUTO_BATCH", "many")
+    queue(env, "s1")
+    assert auto.run(env.mem) == 1
+    assert "ValueError: ENGRAM_AUTO_BATCH='many' is not a valid int" in err(env)
+
+
+def test_an_interrupt_is_recorded_and_re_raised(env, monkeypatch):
+    def interrupt(*a):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(auto, "_claude", interrupt)
+    queue(env, "s1")
+    with pytest.raises(KeyboardInterrupt):
+        auto.run(env.mem)
+    assert " KeyboardInterrupt: " in err(env)
+
+
+def test_an_id_uncleared_twice_is_dropped_and_named(env, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "noclear")
+    queue(env, "s1")
+    assert auto.run(env.mem) == 1 and "gave up" not in err(env)
+    assert auto.run(env.mem) == 1
+    assert "uncleared: gave up on s1; not cleared: s1" in err(env)
+    assert pending.load(env.mem) == {}
+
+
+def test_a_new_stop_resets_attempts(env):
+    queue(env, "s1", attempts=1)
+    pending.add(env.mem, "s1", str(env.tmp / "s1.jsonl"))
+    assert "attempts" not in pending.load(env.mem)["s1"]
+
+
+def test_missing_transcript_and_over_age_entries_are_dropped(env):
+    queue(env, "gone").unlink()
+    queue(env, "stale", queued_s=3 * 86400)
+    queue(env, "fresh", idle_s=5)
+    assert auto.run(env.mem) == 0
+    assert set(pending.load(env.mem)) == {"fresh"} and env.calls() == []
+    log = (env.mem / auto.LOG_FILE).read_text()
+    assert "dropped 1 queued session(s): a missing transcript" in log
+    assert "dropped 1 queued session(s): queued over ENGRAM_AUTO_MAX_AGE_S ago" in log
+
+
+def test_log_is_trimmed(env, monkeypatch):
+    monkeypatch.setattr(auto, "LOG_MAX", 300)
+    for _ in range(5):
+        auto.run(env.mem)
+    log = (env.mem / auto.LOG_FILE).read_text()
+    assert len(log) <= 300 and log.startswith("== ")
+
+
+# --- the CLI ---------------------------------------------------------------------------------------------------------
+
+def test_cli_without_a_store_is_rc_2(env, monkeypatch):
+    assert main(["curate", "auto", "--dir", str(env.tmp / "nope")]) == 2
+    monkeypatch.setattr("engram.cli.default_memory_dir", lambda: None)
+    assert main(["curate", "auto"]) == 2
+
+
+def test_cli_help_lists_every_knob(capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["curate", "auto", "--help"])
+    out = capsys.readouterr().out
+    assert e.value.code == 0 and all(f"{k}={d}" in out for k, (d, _) in auto.KNOBS.items())
+
+
+# --- the Stop-hook trigger -------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def spawns(monkeypatch):
+    got, real = [], subprocess.Popen
+
+    def popen(argv, **kw):  # git (the journal) runs for real; the curator spawn is recorded
+        return got.append((argv, kw)) if argv[0] == sys.executable else real(argv, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    return got
+
+
+def stop(monkeypatch, mem, sid="current"):
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"session_id": sid, "transcript_path": "/nonexistent/t"})))
+    return main(["pending", "add", "--dir", str(mem)])
+
+
+def test_stop_spawns_one_detached_run_when_all_conditions_hold(env, monkeypatch, spawns):
+    queue(env, "s1")
+    assert stop(monkeypatch, env.mem) == 0
+    [(argv, kw)] = spawns
+    assert argv == [sys.executable, "-m", "engram.cli", "curate", "auto", "--dir", str(env.mem)]
+    assert kw["start_new_session"] and kw["stdin"] == kw["stdout"] == kw["stderr"] == subprocess.DEVNULL
+
+
+def test_python_dash_m_runs_the_cli():
+    r = subprocess.run([sys.executable, "-m", "engram.cli", "curate", "auto", "--help"], capture_output=True, text=True)
+    assert r.returncode == 0 and "ENGRAM_AUTO_IDLE_S" in r.stdout
+
+
+def test_stop_does_not_spawn_for_its_own_session_or_a_busy_session(env, monkeypatch, spawns):
+    queue(env, "current")
+    queue(env, "live", idle_s=10)
+    assert stop(monkeypatch, env.mem, "current") == 0
+    assert spawns == []
+
+
+def test_stop_does_not_spawn_for_dropped_or_given_up_entries(env, monkeypatch, spawns):
+    queue(env, "stale", queued_s=3 * 86400)
+    queue(env, "tried", attempts=2)
+    assert stop(monkeypatch, env.mem) == 0
+    assert spawns == []
+
+
+def test_stop_respects_the_interval(env, monkeypatch, spawns):
+    queue(env, "s1")
+    last = env.mem / auto.LAST_FILE
+    last.parent.mkdir(exist_ok=True)
+    last.write_text("x")
+    stop(monkeypatch, env.mem)
+    assert spawns == []
+    os.utime(last, (time.time() - 3700,) * 2)
+    stop(monkeypatch, env.mem)
+    assert len(spawns) == 1
+
+
+def test_stop_does_not_spawn_while_a_run_holds_a_lock(env, monkeypatch, spawns):
+    queue(env, "s1")
+    with journal.store_lock(env.mem, 0, auto.STORE_LOCK):
+        stop(monkeypatch, env.mem)
+    assert spawns == []
+    stop(monkeypatch, env.mem)
+    assert len(spawns) == 1  # the try-lock released both
+
+
+def test_curator_session_neither_enqueues_nor_spawns(env, monkeypatch, spawns):
+    queue(env, "s1")
+    monkeypatch.setenv("ENGRAM_CURATOR", "1")
+    stop(monkeypatch, env.mem, "curator-session")
+    assert spawns == [] and "curator-session" not in pending.load(env.mem)
+
+
+def test_engram_auto_0_enqueues_but_never_spawns(env, monkeypatch, spawns):
+    queue(env, "s1")
+    monkeypatch.setenv("ENGRAM_AUTO", "0")
+    stop(monkeypatch, env.mem)
+    assert spawns == [] and "current" in pending.load(env.mem)
+
+
+def test_engram_disable_never_spawns(env, monkeypatch, spawns):
+    queue(env, "s1")
+    monkeypatch.setenv("ENGRAM_DISABLE", "1")
+    stop(monkeypatch, env.mem)
+    assert spawns == []
+
+
+def test_spawn_failure_writes_auto_error(env, monkeypatch, capsys):
+    real = subprocess.Popen
+
+    def boom(argv, **kw):
+        if argv[0] == sys.executable:
+            raise OSError("no fork today")
+        return real(argv, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", boom)
+    queue(env, "s1")
+    assert stop(monkeypatch, env.mem) == 0
+    assert re.fullmatch(r"\S+ spawn: OSError: no fork today\n", err(env))
+    assert "engram auto: " in capsys.readouterr().err
+    assert hook_out(monkeypatch, capsys, env.mem).startswith("engram: auto-curation is OFF - ")
+
+
+# --- the packaged skill --------------------------------------------------------------------------------------------
+
+def test_repo_skill_is_the_packaged_one():
+    repo = Path(__file__).parent.parent / ".claude" / "skills" / "engram-curate" / "SKILL.md"
+    assert repo.is_symlink() and repo.read_text() == auto.skill_text()
+
+
+def test_every_command_the_skill_gives_starts_with_engram():
+    spans = re.findall(r"`([^`\n]+)`", auto.skill_text())
+    commands = [s for s in spans if re.match(r"(uv|uvx|python3?|grep|rg|git|find|sed|cat|ls|engram)\b", s)]
+    assert len(commands) > 10
+    undo = [c for c in commands if not c.startswith("engram ")]
+    assert undo == ["git -C <store> revert <sha>"]  # the person's undo text, never a step

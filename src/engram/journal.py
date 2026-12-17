@@ -51,11 +51,12 @@ class StoreLockError(OSError):
 
 
 @contextmanager
-def store_lock(d: Path, timeout: float):
+def store_lock(d: Path, timeout: float, lock=STORE_LOCK):
     """Store-level mutual exclusion for engram's git writes: yields True once held (released on exit), False after
-    `timeout` seconds of waiting. Separate from git's index.lock, which a commit frees between add and commit.
-    Raises StoreLockError (on entry, before the body) when the lock file cannot be made or opened."""
-    p = Path(d) / STORE_LOCK
+    `timeout` seconds of waiting (0: one try). Separate from git's index.lock, which a commit frees between add and
+    commit. `lock` names another lock file, relative to d or absolute (auto.py's run locks). Raises StoreLockError
+    (on entry, before the body) when the lock file cannot be made or opened."""
+    p = Path(d) / lock
     try:
         p.parent.mkdir(exist_ok=True)
         fd = os.open(p, os.O_RDWR | os.O_CREAT, 0o600)
@@ -167,6 +168,29 @@ def _commit_locked(d: Path, session_id) -> str:
     return "committed"
 
 
+def utc_now() -> str:
+    return f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}"
+
+
+def record_error(err: Path, text: str, who: str) -> None:
+    """Write a failure line to an error file the recall hook shows as an OFF line (journal-error, auto-error); the
+    line also goes to stderr. Never raises: when the file is unwritable, stderr is all that is left."""
+    print(f"engram {who}: {text}", file=sys.stderr)
+    try:
+        err.parent.mkdir(exist_ok=True)
+        err.write_text(text + "\n", encoding="utf-8")
+    except Exception as e:  # noqa: BLE001
+        print(f"engram {who}: cannot record the failure: {e}", file=sys.stderr)
+
+
+def read_error(err: Path) -> str | None:
+    """An error file's text as one bounded line, or None (absent, the usual case, or unreadable). Never raises."""
+    try:
+        return " ".join(err.read_text(encoding="utf-8").split())[:400] or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def stop(mem_dir, session_id) -> str:
     """The Stop-hook entry: commit, keep ERROR_FILE in step (written on failure, removed by a commit or a clean
     store, or a store that is empty or nested — nothing left to fail). Never raises: a hook must not block, and a failure shows through the recall hook instead."""
@@ -175,12 +199,7 @@ def stop(mem_dir, session_id) -> str:
         res = commit(mem_dir, session_id)
     except Exception as e:  # noqa: BLE001
         line = f"{type(e).__name__}: {' '.join(str(e).split())}"[:300]
-        print(f"engram journal: {line}", file=sys.stderr)
-        try:
-            err.parent.mkdir(exist_ok=True)
-            err.write_text(f"{line} ({datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ})\n", encoding="utf-8")
-        except Exception as e2:  # noqa: BLE001 — stderr is all that is left
-            print(f"engram journal: cannot record the failure: {e2}", file=sys.stderr)
+        record_error(err, f"{line} ({utc_now()})", "journal")
         return "error"
     if res != "busy":  # busy: another git holds the lock, the failure (if any) is still unresolved
         try:
@@ -198,6 +217,6 @@ def off_reason(mem_dir) -> str | None:
         top = nested(d)
         if top is not None:
             return f"{d} is inside repo {top}"
-        return " ".join((d / ERROR_FILE).read_text(encoding="utf-8").split())[:400] or None
-    except Exception:  # noqa: BLE001 — absent file (the usual case) or unreadable: no line
+        return read_error(d / ERROR_FILE)
+    except Exception:  # noqa: BLE001 — never the hook's failure
         return None

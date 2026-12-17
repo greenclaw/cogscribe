@@ -8,6 +8,11 @@ from engram import pending
 from engram.cli import main
 
 
+@pytest.fixture(autouse=True)
+def _no_auto_spawn(monkeypatch):  # the Stop-hook trigger is tested in test_auto.py
+    monkeypatch.setenv("ENGRAM_AUTO", "0")
+
+
 @pytest.fixture
 def mem(tmp_path):
     d = tmp_path / "mem"
