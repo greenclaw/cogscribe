@@ -291,6 +291,8 @@ REFUSE = [  # a host, IP, URL or file retired
     "Сервер 192.168.1.10 выключен", "https://old.example.com/api was shut down",
     "Конфиг /etc/nginx/old-site.conf отключён", "deploy.kubeconfig retired with the old cluster",
     "The backups.example.org host was torn down", "~/.ssh/old_deploy.pem is no longer used",
+    "**/opt/jobs/backup.sh** is no longer used", "Конфиг «values.yaml» отключён", "/etc/cron.d/job.sh:12 retired",
+    "**old-stack.yaml** decommissioned", "“old-stack.yml” was switched off…", "_old.kubeconfig_ retired",
 ]
 
 

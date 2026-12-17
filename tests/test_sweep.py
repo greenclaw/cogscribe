@@ -566,3 +566,11 @@ def test_subject_flag_runs_the_pairing(replay_store, capsys, monkeypatch):
     monkeypatch.setattr(sw, "recall", boom)
     assert main(["curate", "sweep", "--dir", str(replay_store), "--json", "--subject"]) == 0
     assert "retired-subject skipped - RuntimeError: no model" in capsys.readouterr().err
+
+
+def test_recording_note_description_is_not_scanned(tmp_path, capsys):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "host-swap", "old-host.example.internal replaced by new-host", "Use new-host for builds.",
+           extra="retires: [old-host.example.internal]\n")
+    assert _sweep(d, capsys) == []

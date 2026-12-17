@@ -51,6 +51,7 @@ _URL = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://\S")
 _HOST = re.compile(r"(?<![\w.-])(?:[A-Za-z0-9-]+\.)+([A-Za-z]{2,})(?![\w-]|\.\w)")
 _FILE_EXT = frozenset("json yaml yml md py js ts txt toml sh log csv".split())
 _PATH_EXT = re.compile(r"[^./]\.[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*$")
+_WRAP = "`'\"()[]<>{},;:.!?*_«»“”„‘’…"  # punctuation and markdown/quote wrappers around a token
 _CONF_EXT = (".yaml", ".yml", ".conf", ".kubeconfig", ".pem")
 
 
@@ -62,7 +63,7 @@ def names_identifier(line: str) -> bool:
            for m in _HOST.finditer(line)):
         return True
     for tok in line.split():
-        tok = tok.strip("`'\"()[]<>{},;:.!?")
+        tok = re.sub(r":\d+$", "", tok.strip(_WRAP)).strip(_WRAP)  # a :NN line suffix, as in path.sh:12
         low = tok.lower()
         if any(low.endswith(e) and len(low) > len(e) for e in _CONF_EXT):
             return True
