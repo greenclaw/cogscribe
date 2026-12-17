@@ -22,7 +22,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from importlib.resources import files
 from pathlib import Path
 
 from engram import journal, pending
@@ -179,7 +178,7 @@ def _one_line(e: BaseException) -> str:
 
 
 def skill_text() -> str:
-    return files("engram").joinpath("skills/engram-curate/SKILL.md").read_text(encoding="utf-8")
+    return (Path(__file__).parent / "skills" / "engram-curate" / "SKILL.md").read_text(encoding="utf-8")
 
 
 def prompt(store: Path, q: dict, ids: list[str], before: float) -> str:
