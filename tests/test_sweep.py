@@ -706,3 +706,14 @@ def test_recording_notes_index_statement_line_is_skipped(tmp_path, capsys):
         "- [X](retiring.md#a), [X](./retiring.md) — old-host.example.internal moved\n", encoding="utf-8")  # skipped
     mem = [c for c in _sweep(d, capsys) if c["name"] == "MEMORY.md" and c["kind"] == "retired-identifier"]
     assert [ln["line"] for ln in mem[0]["lines"]] == [3, 4, 5, 6, 7]
+
+
+def test_statement_word_in_the_link_target_is_not_a_statement(tmp_path, capsys):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "old-host-decommissioned", "host retirement", "gone", extra="retires: [old-host.example.internal]\n")
+    (d / "MEMORY.md").write_text(
+        "# index\n- [Old host](old-host-decommissioned.md) — ssh old-host.example.internal for logs\n"  # recipe: hit
+        "- [Old host](old-host-decommissioned.md) — old-host.example.internal stopped\n", encoding="utf-8")  # skipped
+    mem = [c for c in _sweep(d, capsys) if c["name"] == "MEMORY.md"]
+    assert [ln["line"] for ln in mem[0]["lines"]] == [2]

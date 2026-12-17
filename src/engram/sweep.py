@@ -107,7 +107,8 @@ def retired_identifier(r, hit_name: str, hit_path: Path, rel: str | None = None)
     index = hit_path.name == INDEX_FILE
     hits = [(i, ln.strip(), ids) for i, ln in scan_lines(text)
             if not (own_end is not None and (i <= own_end or OWN_STATEMENT.search(ln)))
-            and not (index and OWN_STATEMENT.search(ln) and _links_to(hit_path.parent, ln, r.path))
+            # link targets cut first: a slug like old-host-decommissioned.md is no statement
+            and not (index and OWN_STATEMENT.search(INDEX_LINK.sub("]", ln)) and _links_to(hit_path.parent, ln, r.path))
             and (ids := matched_ids(ln, r.retires))]
     if not hits:
         return None
