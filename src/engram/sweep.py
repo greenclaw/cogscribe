@@ -3,7 +3,9 @@
 Three kinds: `dated-lines` (a note holding several distinct ISO dates on different lines — a later line may
 supersede an earlier one), `retired-subject` (a note saying something was switched off, paired by raw
 cosine with notes that may still describe it) and `retired-identifier` (a live note or MEMORY.md line naming
-an identifier a note lists in `retires:`; model-free, and it replaces retired-subject for that note). The sweep only lists; the engram-curate skill decides and
+an identifier a note lists in `retires:`; model-free, and it replaces retired-subject for that note). Integrity kinds (model-free):
+`dangling-link` ([[target]] matching no note), `link-invalid` (a live note linking an invalidated one) and
+`index-invalid` (a MEMORY.md line pointing to a missing or invalidated note). The sweep only lists; the engram-curate skill decides and
 emits change-set ops. Acked candidate keys live in `.engram/sweep-acks.json` (derived state like the index).
 """
 from __future__ import annotations
@@ -113,6 +115,72 @@ def retired_identifier(r, hit_name: str, hit_path: Path) -> dict | None:
             "note": {"name": hit_name, "path": str(hit_path)}, "identifiers": found, "lines": lines}
 
 
+# [[target]] / [[target|alias]]; the target resolves to a note whose file stem or frontmatter name equals it.
+LINK = re.compile(r"\[\[([^\[\]|\n]+?)(?:\|[^\[\]\n]*)?\]\]")
+# A MEMORY.md line's markdown link target file: [Title](file.md) (an #anchor after it is ignored).
+INDEX_LINK = re.compile(r"\]\(([^()\s#]+\.md)(?:#[^()\s]*)?\)")
+
+
+def _loose(s: str) -> str:
+    return re.sub(r"[-_ ]+", "-", s.strip().lower())
+
+
+def _ref(n) -> dict:
+    return {"name": n.name, "path": str(n.path), "invalidated_by": n.invalidated_by}
+
+
+def _h(kind: str, *parts: str) -> str:
+    h = hashlib.sha256(kind.encode())
+    for p in parts:
+        h.update(b"\0" + p.encode())
+    return h.hexdigest()
+
+
+def integrity(mem_dir: Path, all_notes, live) -> list[dict]:
+    """dangling-link / link-invalid (from live notes) and index-invalid (from MEMORY.md). Targets resolve
+    against all_notes, invalidated ones included."""
+    by_ref, loose = {}, {}
+    for n in all_notes:  # first note per stem/name wins (sorted discovery order)
+        for k in (Path(n.path).stem, n.name):
+            by_ref.setdefault(k, n)
+            loose.setdefault(_loose(k), (k, n))
+    out = []
+    for n in live:
+        text = Path(n.path).read_text(encoding="utf-8")
+        hits: dict[str, list[dict]] = {}
+        for i, ln in scan_lines(text):
+            for t in dict.fromkeys(m.group(1).strip() for m in LINK.finditer(ln)):
+                hits.setdefault(t, []).append({"line": i, "text": ln.strip()[:LINE_CAP]})
+        for t, lines in hits.items():
+            tgt = by_ref.get(t)
+            if tgt is None:
+                link, hint = loose.get(_loose(t), (None, None))
+                out.append({"kind": "dangling-link", "key": _h("dangling-link", n.name, text, t),
+                            "name": n.name, "path": str(n.path), "target": t, "lines": lines,
+                            "hint": hint and {"link": link, "name": hint.name, "path": str(hint.path)}})
+            elif tgt.invalidated_by:
+                out.append({"kind": "link-invalid", "key": _key("link-invalid", [n, tgt]),
+                            "name": n.name, "path": str(n.path), "target": _ref(tgt), "lines": lines})
+    index = mem_dir / INDEX_FILE
+    if not index.is_file():
+        return out
+    by_path = {Path(n.path).resolve(): n for n in all_notes}
+    for i, ln in enumerate(index.read_text(encoding="utf-8").split("\n"), start=1):
+        for f in dict.fromkeys(INDEX_LINK.findall(ln)):
+            if "://" in f:
+                continue
+            p = (mem_dir / f).resolve()
+            tgt = by_path.get(p)
+            if p.is_file() and (tgt is None or not tgt.invalidated_by):
+                continue  # live note (or a non-note file that exists)
+            ref = _ref(tgt) if tgt else {"name": None, "path": None, "invalidated_by": None}
+            # Key over the index line + the target note, not all of MEMORY.md: every new note adds an index line.
+            key = _h("index-invalid", ln, f, tgt.name if tgt else "", Path(tgt.path).read_text(encoding="utf-8") if tgt else "")
+            out.append({"kind": "index-invalid", "key": key, "name": INDEX_FILE, "path": str(index),
+                        "target": {"file": f, **ref}, "lines": [{"line": i, "text": ln.strip()[:LINE_CAP]}]})
+    return out
+
+
 def _key(kind: str, notes) -> str:
     h = hashlib.sha256(kind.encode())
     for n in notes:
@@ -156,12 +224,13 @@ def sweep(mem_dir) -> list[dict]:
     mem_dir = Path(mem_dir)
     if not mem_dir.is_dir():
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
-    notes = [n for n in map(parse_note, _iter_notes(mem_dir)) if not n.invalidated_by]
+    all_notes = [parse_note(p) for p in _iter_notes(mem_dir)]
+    notes = [n for n in all_notes if not n.invalidated_by]
     for n in notes:  # parse is lenient on retires (recall stays on); the sweep must not pass a bad list as clean
         if err := meta_retires_error(_front(n.path)):  # also a present-but-null key (parse reads it as absent)
             raise MemoryNoteError(f"{Path(n.path).name}: {err}")
     by_path = {str(n.path): n for n in notes}
-    out, seen = [], set()  # one candidate per unordered pair: two retiring notes near each other pair once
+    out = []
     for n in notes:
         if d := dated_lines(n):
             out.append({"kind": "dated-lines", "key": _key("dated-lines", [n]),
@@ -174,6 +243,17 @@ def sweep(mem_dir) -> list[dict]:
         for name, path in targets:
             if path != Path(r.path) and (c := retired_identifier(r, name, path)):
                 out.append(c)
+    out += integrity(mem_dir, all_notes, notes)
+    try:
+        out += _retired_subjects(mem_dir, notes, by_path)
+    except Exception as e:  # recall-based (model, index): its failure drops only this kind
+        print(f"engram curate sweep: retired-subject skipped - {type(e).__name__}: {e}", file=sys.stderr)
+    acked = load_acks(mem_dir)
+    return [c for c in out if c["key"] not in acked]
+
+
+def _retired_subjects(mem_dir, notes, by_path) -> list[dict]:
+    out, seen = [], set()  # one candidate per unordered pair: two retiring notes near each other pair once
     for n in notes:
         if n.retires:  # its identifiers are the precise signal; no marker+neighbour pairing
             continue
@@ -193,8 +273,7 @@ def sweep(mem_dir) -> list[dict]:
             out.append({"kind": "retired-subject", "key": _key("retired-subject", [n, nb]),
                         "name": n.name, "path": str(n.path), **r,
                         "neighbour": {"name": nb.name, "path": h.path, "cosine": round(h.relevance, 4)}})
-    acked = load_acks(mem_dir)
-    return [c for c in out if c["key"] not in acked]
+    return out
 
 
 def render(cands: list[dict]) -> str:
@@ -202,6 +281,17 @@ def render(cands: list[dict]) -> str:
     blocks = []
     for c in cands:
         head = f"[{c['kind']}] {c['name']} ({c['path']})\n  key: {c['key']}"
+        if c["kind"] in ("dangling-link", "link-invalid", "index-invalid"):
+            t = c["target"]
+            if c["kind"] == "dangling-link":
+                what = f"  target: [[{t}]]" + (f"; hint: [[{c['hint']['link']}]] ({c['hint']['path']})" if c["hint"] else "")
+            elif c["kind"] == "link-invalid":
+                what = f"  target: {t['name']} (invalidated by {t['invalidated_by']}) ({t['path']})"
+            else:
+                what = f"  target: {t['file']} " + (f"({t['name']} invalidated by {t['invalidated_by']})"
+                                                     if t["name"] else "(missing)")
+            blocks.append("\n".join([head, what, *(f"  | {ln['line']}: {ln['text']}" for ln in c["lines"])]))
+            continue
         if c["kind"] == "dated-lines":
             body = f"  dates: {', '.join(c['dates'])}"
         elif c["kind"] == "retired-identifier":

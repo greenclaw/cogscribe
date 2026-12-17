@@ -188,6 +188,7 @@ def retired_store(tmp_path):
     _write(d, "near-1", "near miss ip", "the scanner hit 10.20.30.401 again")
     _write(d, "near-2", "near miss host", "backup at build-01.example.internal.old and rebuild-01.example.internal")
     _write(d, "stale-copy", "stale", "ssh build-01.example.internal", extra="invalidated_by: build-host-off\n")
+    _write(d, "infra", "infrastructure", "the gateway lives here")  # MEMORY.md's target (else index-invalid)
     (d / "MEMORY.md").write_text("# index\n\n- [Infra](infra.md) — gateway is 10.20.30.40.\n", encoding="utf-8")
     return d
 
@@ -301,3 +302,81 @@ def test_leading_rule_block_is_body_not_frontmatter(retired_store, capsys):
     (retired_store / "MEMORY.md").write_text("---\n- gateway 10.20.30.40\n---\n", encoding="utf-8")
     mem = [c for c in _sweep(retired_store, capsys) if c["note"]["name"] == "MEMORY.md"]
     assert [ln["line"] for ln in mem[0]["lines"]] == [2]
+
+
+@pytest.fixture
+def links_store(tmp_path):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "a-note", "links of every kind",
+           "see [[infra-hosting]] for hosts\n"        # line 6: dangling, hint infra_hosting (separator drift)
+           "and [[ghost-note]] too\n"                 # line 7: dangling, no hint
+           "alias [[b-note|the b one]] resolves\n"    # line 8: alias to a live note
+           "old [[old-note]] and [[custom-name]]\n"   # line 9: link-invalid + resolves by frontmatter name
+           "again [[ghost-note]]")                     # line 10: same target, one candidate
+    _write(d, "b-note", "the replacement")
+    _write(d, "infra_hosting", "hosting")
+    (d / "c-note.md").write_text("---\nname: custom-name\ndescription: named\ntype: project\n---\nbody\n")
+    _write(d, "old-note", "the old fact", "points at [[nowhere]]", extra="invalidated_by: b-note\n")
+    (d / "MEMORY.md").write_text("# index\n- [A](a-note.md) - ok\n- [Gone](gone.md) - missing\n"
+                                 "- [Old](old-note.md) - invalidated\n")
+    return d
+
+
+def test_integrity_kinds_exact_hits_and_ack(links_store, capsys):
+    cands = _sweep(links_store, capsys)
+    got = sorted((c["kind"], c["name"], json.dumps(c.get("target")), json.dumps(c["lines"]), json.dumps(c.get("hint")))
+                 for c in cands)
+    a, idx = str(links_store / "a-note.md"), str(links_store / "MEMORY.md")
+    old = {"name": "old-note", "path": str(links_store / "old-note.md"), "invalidated_by": "b-note"}
+    want = sorted([
+        ("dangling-link", "a-note", '"infra-hosting"', json.dumps([{"line": 6, "text": "see [[infra-hosting]] for hosts"}]),
+         json.dumps({"link": "infra_hosting", "name": "infra_hosting", "path": str(links_store / "infra_hosting.md")})),
+        ("dangling-link", "a-note", '"ghost-note"', json.dumps([{"line": 7, "text": "and [[ghost-note]] too"},
+                                                                {"line": 10, "text": "again [[ghost-note]]"}]), "null"),
+        ("link-invalid", "a-note", json.dumps(old), json.dumps([{"line": 9, "text": "old [[old-note]] and [[custom-name]]"}]),
+         "null"),
+        ("index-invalid", "MEMORY.md", json.dumps({"file": "gone.md", "name": None, "path": None, "invalidated_by": None}),
+         json.dumps([{"line": 3, "text": "- [Gone](gone.md) - missing"}]), "null"),
+        ("index-invalid", "MEMORY.md", json.dumps({"file": "old-note.md", **old}),
+         json.dumps([{"line": 4, "text": "- [Old](old-note.md) - invalidated"}]), "null"),
+    ])
+    assert got == want
+    assert {c["path"] for c in cands} == {a, idx}
+    assert main(["curate", "sweep", "--dir", str(links_store), "--ack", *[c["key"] for c in cands]]) == 0
+    assert _sweep(links_store, capsys) == []
+    capsys.readouterr()
+    assert main(["curate", "sweep", "--dir", str(links_store)]) == 0 and capsys.readouterr().out == ""
+    # an unrelated index line keeps index acks; editing the linking note brings its candidates back
+    idx_p = links_store / "MEMORY.md"
+    idx_p.write_text(idx_p.read_text() + "- [B](b-note.md) - new\n")
+    assert _sweep(links_store, capsys) == []
+    p = links_store / "a-note.md"
+    p.write_text(p.read_text() + "more\n")
+    assert sorted(c["kind"] for c in _sweep(links_store, capsys)) == ["dangling-link", "dangling-link", "link-invalid"]
+
+
+def test_plain_render_of_integrity_kinds(links_store, capsys):
+    capsys.readouterr()
+    assert main(["curate", "sweep", "--dir", str(links_store)]) == 0
+    out = capsys.readouterr().out
+    assert "[dangling-link] a-note" in out and "hint: [[infra_hosting]]" in out and "| 7: and [[ghost-note]] too" in out
+    assert "[link-invalid] a-note" in out and "old-note (invalidated by b-note)" in out
+    assert "[index-invalid] MEMORY.md" in out and "gone.md (missing)" in out
+
+
+def test_retired_subject_failure_keeps_other_kinds(links_store, capsys, monkeypatch):
+    import engram.sweep as sw
+
+    _write(links_store, "runner", "the build runner was switched off")
+
+    def boom(*a, **k):
+        raise RuntimeError("no model")
+
+    monkeypatch.setattr(sw, "recall", boom)
+    capsys.readouterr()
+    assert main(["curate", "sweep", "--dir", str(links_store), "--json"]) == 0
+    res = capsys.readouterr()
+    cands = json.loads(res.out)
+    assert len(cands) == 5 and "retired-subject" not in {c["kind"] for c in cands}
+    assert res.err.strip() == "engram curate sweep: retired-subject skipped - RuntimeError: no model"
