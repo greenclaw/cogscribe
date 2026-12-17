@@ -331,7 +331,8 @@ def test_integrity_kinds_exact_hits_and_ack(links_store, capsys):
     old = {"name": "old-note", "path": str(links_store / "old-note.md"), "invalidated_by": "b-note"}
     want = sorted([
         ("dangling-link", "a-note", '"infra-hosting"', json.dumps([{"line": 6, "text": "see [[infra-hosting]] for hosts"}]),
-         json.dumps({"link": "infra_hosting", "name": "infra_hosting", "path": str(links_store / "infra_hosting.md")})),
+         json.dumps({"link": "infra_hosting", "name": "infra_hosting", "path": str(links_store / "infra_hosting.md"),
+                    "invalidated_by": None})),
         ("dangling-link", "a-note", '"ghost-note"', json.dumps([{"line": 7, "text": "and [[ghost-note]] too"},
                                                                 {"line": 10, "text": "again [[ghost-note]]"}]), "null"),
         ("link-invalid", "a-note", json.dumps(old), json.dumps([{"line": 9, "text": "old [[old-note]] and [[custom-name]]"}]),
@@ -431,3 +432,61 @@ def test_bad_note_during_retired_subject_stays_loud(links_store, capsys, monkeyp
     capsys.readouterr()
     assert main(["curate", "sweep", "--dir", str(links_store), "--json"]) == 1
     assert "x.md: invalid YAML" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("body,dangling", [
+    ("```systemctl restart x``` fixes it\nthen [[ghost]]", ["ghost"]),      # one-line span opens no fence
+    ("```\n~~~\n[[in-code]]\n```\nafter [[ghost]]", ["ghost"]),      # ~~~ inside ``` does not close it
+    ("````\n```\n[[in-code]]\n````\n[[ghost]]", ["ghost"]),      # a shorter run does not close
+    ("see [[#How to apply]] and [[ghost]]", ["ghost"]),                  # same-note heading link
+])
+def test_fences_and_heading_links(tmp_path, capsys, body, dangling):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "a", "a", body)
+    assert [c["target"] for c in _sweep(d, capsys)] == dangling
+
+
+def test_dangling_ack_returns_when_a_hint_appears_and_hint_flags_invalidated(tmp_path, capsys):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "a", "a", "later: [[infra-hosting]]")
+    [c] = _sweep(d, capsys)
+    assert c["hint"] is None
+    assert main(["curate", "sweep", "--dir", str(d), "--ack", c["key"]]) == 0
+    assert _sweep(d, capsys) == []
+    _write(d, "infra_hosting", "hosting", extra="invalidated_by: hosting-v2\n")
+    [c] = _sweep(d, capsys)
+    assert c["hint"]["link"] == "infra_hosting" and c["hint"]["invalidated_by"] == "hosting-v2"
+    _write(d, "infra hosting", "live one")  # a live near match wins over the invalidated one
+    assert _sweep(d, capsys)[0]["hint"]["invalidated_by"] is None
+
+
+def test_retired_subject_skip_is_one_line_and_catches_panics(links_store, capsys, monkeypatch):
+    import engram.sweep as sw
+
+    _write(links_store, "runner", "the build runner was switched off")
+
+    class PanicException(BaseException):
+        pass
+
+    def boom(*a, **k):
+        raise PanicException("tokenizer\n  panicked at\n  src/lib.rs")
+
+    monkeypatch.setattr(sw, "recall", boom)
+    capsys.readouterr()
+    assert main(["curate", "sweep", "--dir", str(links_store), "--json"]) == 0
+    res = capsys.readouterr()
+    assert len(json.loads(res.out)) == 5
+    assert res.err == "engram curate sweep: retired-subject skipped - PanicException: tokenizer panicked at src/lib.rs\n"
+
+
+def test_index_single_quoted_title_and_case_insensitive_fs(tmp_path, capsys):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "old-note", "old", extra="invalidated_by: b\n")
+    (d / "MEMORY.md").write_text("- [G](gone.md 'title')\n- [O](Old-Note.md)\n")
+    case_insensitive = (d / "OLD-NOTE.md").exists()
+    got = [(c["lines"][0]["line"], c["target"]["name"]) for c in _sweep(d, capsys)]
+    # line 2: the invalidated note on a case-insensitive fs (APFS default), a missing file otherwise
+    assert got == [(1, None), (2, "old-note" if case_insensitive else None)]

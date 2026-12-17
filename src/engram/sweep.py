@@ -118,10 +118,10 @@ def retired_identifier(r, hit_name: str, hit_path: Path) -> dict | None:
 
 # [[target]] / [[target|alias]]; the target resolves to a note whose file stem or frontmatter name equals it.
 LINK = re.compile(r"\[\[([^\[\]|\n]+?)(?:\|[^\[\]\n]*)?\]\]")
-# A MEMORY.md line's markdown link target file: [Title](file.md), (<my file.md>), (file.md "title"); an #anchor is ignored.
-INDEX_LINK = re.compile(r"\]\(\s*(?:<([^<>\n]+?\.md)(?:#[^<>\n]*)?>|([^()\s#<>]+\.md)(?:#[^()\s]*)?)(?:\s+\"[^\"\n]*\")?\s*\)")
+# A MEMORY.md line's markdown link target file: [Title](file.md), (<my file.md>), (file.md "title" or 'title'); an #anchor is ignored.
+INDEX_LINK = re.compile(r"\]\(\s*(?:<([^<>\n]+?\.md)(?:#[^<>\n]*)?>|([^()\s#<>]+\.md)(?:#[^()\s]*)?)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")
 CODE_SPAN = re.compile(r"`+[^`\n]*`+")
-FENCE = re.compile(r"^\s*(```|~~~)")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
 
 def _link_target(raw: str) -> str:
@@ -132,13 +132,17 @@ def _link_target(raw: str) -> str:
 
 def _prose_lines(text: str):
     """scan_lines minus fenced code blocks, with inline code spans blanked: [[x]] in code documents syntax."""
-    fenced = False
+    fence = None  # the opening marker run; only the same char, at least as long, with nothing after, closes it
     for i, ln in scan_lines(text):
-        if FENCE.match(ln):
-            fenced = not fenced
+        m = FENCE.match(ln)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+                fence = None
             continue
-        if not fenced:
-            yield i, ln, CODE_SPAN.sub("", ln)
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):  # ```x``` on one line is an inline span
+            fence = m.group(1)
+            continue
+        yield i, ln, CODE_SPAN.sub("", ln)
 
 
 def _loose(s: str) -> str:
@@ -173,27 +177,34 @@ def integrity(mem_dir: Path, all_notes, live) -> list[dict]:
         hits: dict[str, list[dict]] = {}
         for i, ln, prose in _prose_lines(text):
             for t in dict.fromkeys(_link_target(m.group(1)) for m in LINK.finditer(prose)):
+                if not t:  # [[#heading]]: a same-note heading link
+                    continue
                 hits.setdefault(t, []).append({"line": i, "text": ln.strip()[:LINE_CAP]})
         for t, lines in hits.items():
             tgt = by_stem.get(t) or by_name.get(t)
             if tgt is None:
                 link, hint = loose.get(_loose(t), (None, None))
-                out.append({"kind": "dangling-link", "key": _h("dangling-link", n.name, text, t),
+                # The hint note is involved too: an acked "write later" link comes back once a near match exists.
+                key = _h("dangling-link", n.name, text, t, *((hint.name, Path(hint.path).read_text(encoding="utf-8"))
+                                                           if hint else ()))
+                out.append({"kind": "dangling-link", "key": key,
                             "name": n.name, "path": str(n.path), "target": t, "lines": lines,
-                            "hint": hint and {"link": link, "name": hint.name, "path": str(hint.path)}})
+                            "hint": hint and {"link": link, "name": hint.name, "path": str(hint.path),
+                                              "invalidated_by": hint.invalidated_by}})
             elif tgt.invalidated_by:
                 out.append({"kind": "link-invalid", "key": _key("link-invalid", [n, tgt]),
                             "name": n.name, "path": str(n.path), "target": _ref(tgt), "lines": lines})
     index = mem_dir / INDEX_FILE
     if not index.is_file():
         return out
-    by_path = {Path(n.path).resolve(): n for n in all_notes}
+    # By inode, not path: on a case-insensitive filesystem (Old-Note.md) the typed case survives resolve().
+    by_file = {(st.st_dev, st.st_ino): n for n in all_notes if (st := Path(n.path).stat())}
     for i, ln in enumerate(index.read_text(encoding="utf-8").split("\n"), start=1):
         for f in dict.fromkeys(unquote(a or b) for a, b in INDEX_LINK.findall(ln)):
             if "://" in f:
                 continue
-            p = (mem_dir / f).resolve()
-            tgt = by_path.get(p)
+            p = mem_dir / f
+            tgt = by_file.get((st.st_dev, st.st_ino)) if p.is_file() and (st := p.stat()) else None
             if p.is_file() and (tgt is None or not tgt.invalidated_by):
                 continue  # live note (or a non-note file that exists)
             ref = _ref(tgt) if tgt else {"name": None, "path": None, "invalidated_by": None}
@@ -269,10 +280,11 @@ def sweep(mem_dir) -> list[dict]:
     out += integrity(mem_dir, all_notes, notes)
     try:
         out += _retired_subjects(mem_dir, notes, by_path)
-    except MemoryNoteError:  # a bad note stays fail-loud (exit 1), as before the isolation
+    except (KeyboardInterrupt, SystemExit, MemoryNoteError):  # a bad note stays fail-loud (exit 1)
         raise
-    except Exception as e:  # recall-based (model, index): its failure drops only this kind
-        print(f"engram curate sweep: retired-subject skipped - {type(e).__name__}: {e}", file=sys.stderr)
+    except BaseException as e:  # model/tokenizer/index, a Rust panic (PanicException): drops only this kind
+        print(f"engram curate sweep: retired-subject skipped - {type(e).__name__}: {' '.join(str(e).split())[:300]}",
+              file=sys.stderr)
     acked = load_acks(mem_dir)
     return [c for c in out if c["key"] not in acked]
 
@@ -309,7 +321,9 @@ def render(cands: list[dict]) -> str:
         if c["kind"] in ("dangling-link", "link-invalid", "index-invalid"):
             t = c["target"]
             if c["kind"] == "dangling-link":
-                what = f"  target: [[{t}]]" + (f"; hint: [[{c['hint']['link']}]] ({c['hint']['path']})" if c["hint"] else "")
+                hint = c["hint"]
+                what = f"  target: [[{t}]]" + (f"; hint: [[{hint['link']}]] ({hint['path']})" if hint else "") + (
+                    f" (invalidated by {hint['invalidated_by']})" if hint and hint["invalidated_by"] else "")
             elif c["kind"] == "link-invalid":
                 what = f"  target: {t['name']} (invalidated by {t['invalidated_by']}) ({t['path']})"
             else:
