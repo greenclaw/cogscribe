@@ -42,6 +42,35 @@ RETIREMENT = re.compile(
     r"|выключ\w*|отключ\w*|выведен\w*\s+из\s+эксплуатации|снят\w*\s+с\s+эксплуатации|списан\w*)",
     re.IGNORECASE,
 )
+# check-note asks for `retires` only when a line matching RETIREMENT also names something identifier-shaped
+# (feature toggles and API deprecations write freely): an IPv4 address, a URL, a hostname (1+ dots, a TLD of 2+
+# letters that is not a file extension, 4+ letters in all, so e.g./i.e. and Node.js stay out), a path with "/"
+# whose last component has an extension, or a token ending in a config/key extension.
+_IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)")
+_URL = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://\S")
+_HOST = re.compile(r"(?<![\w.-])(?:[A-Za-z0-9-]+\.)+([A-Za-z]{2,})(?![\w-]|\.\w)")
+_FILE_EXT = frozenset("json yaml yml md py js ts txt toml sh log csv".split())
+_PATH_EXT = re.compile(r"[^./]\.[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*$")
+_CONF_EXT = (".yaml", ".yml", ".conf", ".kubeconfig", ".pem")
+
+
+def names_identifier(line: str) -> bool:
+    """True when the line holds an identifier-shaped token (see above)."""
+    if _IPV4.search(line) or _URL.search(line):
+        return True
+    if any(m.group(1).lower() not in _FILE_EXT and sum(c.isalpha() for c in m.group(0)) > 3
+           for m in _HOST.finditer(line)):
+        return True
+    for tok in line.split():
+        tok = tok.strip("`'\"()[]<>{},;:.!?")
+        low = tok.lower()
+        if any(low.endswith(e) and len(low) > len(e) for e in _CONF_EXT):
+            return True
+        if "/" in tok and _PATH_EXT.search(tok.rsplit("/", 1)[1]):
+            return True
+    return False
+
+
 RETIRES_MIN = 4  # shorter identifiers match too much to be a precise signal
 RETIRES_HINT = ("list the retired system's concrete identifiers (hosts, IPs, file names, cluster or bucket names, "
                 "URLs) as `retires: [...]`, or write `retires: []` when nothing concrete was retired")
@@ -170,8 +199,9 @@ def frontmatter_error(text: str, path: Path) -> str | None:
     if err := meta_retires_error(meta):
         return f"{path.name}: {err}"
     nested = meta.get("metadata") or {}
+    lines = [*str(meta.get("description", "")).splitlines(), *_split_frontmatter(text, path)[1].splitlines()]
     if ("retires" not in meta and "retires" not in nested and meta.get("invalidated_by") is None
-            and (RETIREMENT.search(str(meta.get("description", ""))) or RETIREMENT.search(_split_frontmatter(text, path)[1]))):
+            and any(RETIREMENT.search(ln) and names_identifier(ln) for ln in lines)):
         return f"{path.name}: the note records a retirement but has no 'retires' field; {RETIRES_HINT}"
     return None
 

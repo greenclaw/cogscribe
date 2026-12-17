@@ -186,9 +186,11 @@ def main(argv=None) -> int:
                      help="auto-approve iff every change's confidence ≥ TAU and no body-UPDATE "
                           "(bench-calibrated, μ−Zσ); otherwise fall back to the interactive gate")
 
-    pcw = pcs.add_parser("sweep", help="read-only: list stale-memory candidates (dated lines, retired subjects, "
-                                         "retired identifiers)")
+    pcw = pcs.add_parser("sweep", help="read-only: list stale-memory candidates (dated lines, retired identifiers, "
+                                         "link integrity; retired subjects with --subject)")
     pcw.add_argument("--dir", default=None, help="the memory/ dir to sweep (default: auto-memory store)")
+    pcw.add_argument("--subject", action="store_true",
+                     help="also pair notes matching a retirement marker with their nearest neighbours (loads the model)")
     pcw_mode = pcw.add_mutually_exclusive_group()
     pcw_mode.add_argument("--json", action="store_true", help="emit candidates as one JSON array")
     pcw_mode.add_argument("--ack", nargs="+", metavar="KEY", help="hide these candidate keys from later sweeps")
@@ -333,7 +335,7 @@ def main(argv=None) -> int:
             print(f"acked {len(set(args.ack))} key(s); {sweep.ack(args.dir, args.ack)} stored")
             return 0
         try:
-            cands = sweep.sweep(args.dir)
+            cands = sweep.sweep(args.dir, subject=args.subject)
         except (FileNotFoundError, ValueError, MemoryNoteError) as e:  # as `engram recall`: clean error, exit 1
             print(f"engram curate sweep: {e}", file=sys.stderr)
             return 1

@@ -1,9 +1,10 @@
 """Read-only curation sweep: candidates for stale memory the curator should look at.
 
 Three kinds: `dated-lines` (a note holding several distinct ISO dates on different lines — a later line may
-supersede an earlier one), `retired-subject` (a note saying something was switched off, paired by raw
-cosine with notes that may still describe it) and `retired-identifier` (a live note or MEMORY.md line naming
-an identifier a note lists in `retires:`; model-free, and it replaces retired-subject for that note). Integrity kinds (model-free):
+supersede an earlier one), `retired-subject` (opt-in, `--subject`: a note saying something was switched off, paired
+by raw cosine with notes that may still describe it) and `retired-identifier` (a live note or MEMORY.md line naming
+an identifier a note lists in `retires:`, the recording note's own leftover lines included; model-free, and it
+replaces retired-subject for that note). Integrity kinds (model-free):
 `dangling-link` ([[target]] matching no note), `link-invalid` (a live note linking an invalidated one) and
 `index-invalid` (a MEMORY.md line pointing to a missing or invalidated note). The sweep only lists; the engram-curate skill decides and
 emits change-set ops. Acked candidate keys live in `.engram/sweep-acks.json` (derived state like the index).
@@ -76,15 +77,9 @@ def matched_ids(line: str, ids) -> list[str]:
 def scan_lines(text: str) -> list[tuple[int, str]]:
     """(1-based file line number, line) for the description and body lines of a note's raw text; other
     frontmatter keys (retires itself, names, dates) are skipped. Text without frontmatter: every line."""
-    lines = text.split("\n")
-    m = _FRONTMATTER.match(text)
-    try:  # as core._split_frontmatter: a block that is not a YAML mapping (a --- rule) is body
-        front = m and isinstance(yaml.safe_load(m.group(1)), dict)
-    except yaml.YAMLError:
-        front = False
-    end = m.group(1).count("\n") + 3 if front else 0  # opening ---, frontmatter lines, closing ---
+    end = _front_end(text)
     out, desc = [], False
-    for i, ln in enumerate(lines, start=1):
+    for i, ln in enumerate(text.split("\n"), start=1):
         if i <= end:
             if 1 < i < end and ln and not ln[0].isspace() and not ln.startswith("-"):
                 desc = ln.startswith("description:")  # a new top-level key; continuations keep the state
@@ -94,6 +89,16 @@ def scan_lines(text: str) -> list[tuple[int, str]]:
     return out
 
 
+def _front_end(text: str) -> int:
+    """The file line number of the closing frontmatter ---, or 0 when the text has no frontmatter."""
+    m = _FRONTMATTER.match(text)
+    try:  # as core._split_frontmatter: a block that is not a YAML mapping (a --- rule) is body
+        front = m and isinstance(yaml.safe_load(m.group(1)), dict)
+    except yaml.YAMLError:
+        front = False
+    return m.group(1).count("\n") + 3 if front else 0  # opening ---, frontmatter lines, closing ---
+
+
 def _front(path) -> dict:
     m = _FRONTMATTER.match(Path(path).read_text(encoding="utf-8"))
     meta = yaml.safe_load(m.group(1)) if m else {}  # parse_note already proved it parses
@@ -101,10 +106,15 @@ def _front(path) -> dict:
 
 
 def retired_identifier(r, hit_name: str, hit_path: Path) -> dict | None:
-    """The candidate for note `r` (with non-empty retires) against the file at hit_path, or None."""
+    """The candidate for note `r` (with non-empty retires) against the file at hit_path, or None. In r itself,
+    its description and the lines matching RETIREMENT state the retirement and are skipped; the rest (a leftover
+    recipe naming the old file) is stale like any other line."""
     text = hit_path.read_text(encoding="utf-8")
+    own_end = _front_end(text) if hit_path == Path(r.path) else None
     lines = [{"line": i, "text": ln.strip()[:LINE_CAP], "identifiers": ids}
-             for i, ln in scan_lines(text) if (ids := matched_ids(ln, r.retires))]
+             for i, ln in scan_lines(text)
+             if not (own_end is not None and (i <= own_end or RETIREMENT.search(ln)))
+             and (ids := matched_ids(ln, r.retires))]
     if not lines:
         return None
     found = sorted({i for ln in lines for i in ln["identifiers"]})
@@ -260,8 +270,8 @@ def ack(mem_dir, keys) -> int:
     return len(acks)
 
 
-def sweep(mem_dir) -> list[dict]:
-    """All un-acked candidates. Raises FileNotFoundError (no store) / MemoryNoteError (bad note)."""
+def sweep(mem_dir, subject: bool = False) -> list[dict]:
+    """All un-acked candidates; retired-subject (recall, the model) only with subject=True. Raises FileNotFoundError (no store) / MemoryNoteError (bad note)."""
     mem_dir = Path(mem_dir)
     if not mem_dir.is_dir():
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
@@ -282,11 +292,12 @@ def sweep(mem_dir) -> list[dict]:
         if not r.retires:
             continue
         for name, path in targets:
-            if path != Path(r.path) and (c := retired_identifier(r, name, path)):
+            if c := retired_identifier(r, name, path):
                 out.append(c)
     out += integrity(mem_dir, all_notes, notes)
     try:
-        out += _retired_subjects(mem_dir, notes, by_path)
+        # ponytail: opt-in; marker-word pairing was mostly feature-toggle noise on real stores (2026-12-17 replay)
+        out += _retired_subjects(mem_dir, notes, by_path) if subject else []
     except (KeyboardInterrupt, SystemExit, MemoryNoteError):  # a bad note stays fail-loud (exit 1)
         raise
     except BaseException as e:  # model/tokenizer/index, a Rust panic (PanicException): drops only this kind
