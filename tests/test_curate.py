@@ -697,7 +697,8 @@ def test_fix_links_survives_bad_dates_bytes_and_keeps_unparsed_names_and_invalid
     (mem / "date.md").write_text("---\nname: date\ndescription: d\nupdated: 2026-02-30\n---\nb\n")
     (mem / "bytes.md").write_bytes(b"---\nname: zap-zop\n---\n\xff\xfe\n")  # non-UTF-8, name != stem
     (mem / "zap_zop.md").write_text("---\nname: zap_zop\ndescription: d\ntype: project\n---\nb\n")
-    (mem / "dead.md").write_bytes(b"---\nname: dead_one\ninvalidated_by: n\n---\n\xff\n")  # invalidated, non-UTF-8
+    # invalidated, non-UTF-8, stem loosely matching [[dead-one]]: counted live, the link would be rewritten to it
+    (mem / "dead_one.md").write_bytes(b"---\nname: rip-note\ninvalidated_by: n\n---\n\xff\n")
     # an unparsable note named like the link: [[baz-qux]] resolves to it, never rewritten to baz_qux
     (mem / "other.md").write_text("---\nname: baz-qux\ndescription: a: b\n---\nb\n")
     (mem / "baz_qux.md").write_text("---\nname: baz_qux\ndescription: d\ntype: project\n---\nb\n")
