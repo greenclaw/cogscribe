@@ -307,3 +307,97 @@ def test_retires_required_only_for_identifier_shaped_retirements(tmp_path, monke
     assert (rc == 2) == refused, err
     if refused:
         assert "records a retirement but has no 'retires' field" in err
+
+
+# --- SWEEP-4: near-miss [[links]] ----------------------------------------------------------------
+
+def test_near_miss_link_is_refused_naming_the_stem(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "memory"
+    payload = _write(mem / "x.md", GOOD.replace("body", "see [[foo-bar]] and [[pg-pool]]"))
+    (mem / "foo_bar.md").write_text("---\nname: other-name\ndescription: d\ntype: project\n---\nb\n")
+    rc, _, err = _check(monkeypatch, capsys, payload)
+    assert rc == 2 and "[[foo-bar]]" in err and "[[foo_bar]]" in err and "pg-pool" not in err  # self-link resolves
+
+
+@pytest.mark.parametrize("body", ["see [[never-written-note]]", "see [[foo_bar]]", "see [[other-name|alias]]",
+                                  "code `[[foo-bar]]` only", "see [[x-y]]", "see [[old-one]]"])
+def test_resolving_unmatched_ambiguous_code_and_invalidated_links_pass(tmp_path, monkeypatch, capsys, body):
+    mem = tmp_path / "memory"
+    payload = _write(mem / "x.md", GOOD.replace("body", body))
+    (mem / "foo_bar.md").write_text("---\nname: other-name\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "x_y.md").write_text("---\nname: x_y\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "x-y-2.md").write_text("---\nname: X Y\ndescription: d\ntype: project\n---\nb\n")  # 2 loose: ambiguous
+    (mem / "old_one.md").write_text("---\nname: old_one\ndescription: d\ntype: project\ninvalidated_by: new\n---\nb\n")
+    assert _check(monkeypatch, capsys, payload) == (0, "", "")
+
+
+def test_link_rule_is_fast_on_a_400_note_store(tmp_path, monkeypatch, capsys):
+    import time
+
+    mem = tmp_path / "memory"
+    payload = _write(mem / "x.md", GOOD.replace("body", "see [[note-7]]"))
+    for i in range(400):
+        (mem / f"note_{i}.md").write_text(f"---\nname: note_{i}\ndescription: 'd: {i}'\ntype: project\n---\nbody {i}\n")
+    t = time.perf_counter()
+    rc, _, err = _check(monkeypatch, capsys, payload)
+    assert rc == 2 and "[[note_7]]" in err
+    assert time.perf_counter() - t < 0.5  # ponytail: loose CI bound; the smoke reports the real wall time
+
+
+def test_new_description_near_miss_is_refused_an_old_one_passes_an_unrelated_edit(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "memory"
+    payload = _write(mem / "x.md", GOOD.replace("postgres pool size is 20", "see [[foo-bar]]"))
+    (mem / "foo_bar.md").write_text("---\nname: other-name\ndescription: d\ntype: project\n---\nb\n")
+    rc, _, err = _check(monkeypatch, capsys, payload)
+    assert rc == 2 and "[[foo_bar]]" in err
+    (mem / "x.md").write_text(payload["tool_input"]["content"])  # already on disk: an unrelated edit passes
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": str(mem / "x.md"), "old_string": "body",
+                                                "new_string": "body text"}}
+    assert _check(monkeypatch, capsys, edit) == (0, "", "")
+
+
+def test_old_near_miss_does_not_block_an_unrelated_edit_but_a_new_one_is_refused(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "memory"
+    _write(mem / "x.md", "")
+    (mem / "foo_bar.md").write_text("---\nname: other-name\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "pg_pool2.md").write_text("---\nname: pg_pool2\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "x.md").write_text(GOOD.replace("body", "old [[foo-bar]] link\nmore"))
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": str(mem / "x.md"), "old_string": "more",
+                                                "new_string": "more text"}}
+    assert _check(monkeypatch, capsys, edit) == (0, "", "")
+    edit["tool_input"]["new_string"] = "more [[pg-pool2]]"
+    rc, _, err = _check(monkeypatch, capsys, edit)
+    assert rc == 2 and "[[pg_pool2]]" in err and "foo" not in err
+
+
+def test_note_written_through_a_dotdot_path_counts_once(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "memory"
+    (mem / "sub").mkdir(parents=True)
+    (mem / "MEMORY.md").write_text("# index\n")
+    (mem / "x_y.md").write_text("---\nname: x_y\ndescription: d\ntype: project\n---\nb\n")
+    content = "---\nname: x_y\ndescription: d\ntype: project\n---\nsee [[x-y]]\n"
+    payload = {"tool_name": "Write", "tool_input": {"file_path": str(mem / "sub" / ".." / "x_y.md"), "content": content}}
+    rc, _, err = _check(monkeypatch, capsys, payload)
+    assert rc == 2 and "[[x_y]]" in err  # one loose match (itself), not an ambiguous pair
+
+
+def test_shared_stem_match_is_ambiguous(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "memory"
+    payload = _write(mem / "x.md", GOOD.replace("body", "see [[foo-bar]]"))
+    for sub, name in (("a", "t"), ("b", "Foo Bar")):
+        (mem / sub).mkdir()
+        (mem / sub / "topic.md").write_text(f"---\nname: {name}\ndescription: d\ntype: project\n---\nb\n")
+    assert _check(monkeypatch, capsys, payload) == (0, "", "")  # [[topic]] could resolve to a/topic.md
+
+
+def test_bad_files_elsewhere_do_not_turn_the_link_rule_off(tmp_path, monkeypatch, capsys):
+    mem = tmp_path / "memory"
+    payload = _write(mem / "x.md", GOOD.replace("body", "see [[foo-bar]] and [[bad-name]]"))
+    (mem / "foo_bar.md").write_text("---\nname: other-name\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "date.md").write_text("---\nname: date\ndescription: d\nupdated: 2026-02-30\n---\nb\n")
+    (mem / "bytes.md").write_bytes(b"---\nname: bytes\n---\n\xff\xfe\n")
+    (mem / "dir.md").mkdir()
+    (mem / "dangling.md").symlink_to(mem / "nowhere.md")
+    (mem / "bad_name_x.md").write_text("---\nname: bad-name\ndescription: a: b\n---\nb\n")  # name read by regex
+    rc, _, err = _check(monkeypatch, capsys, payload)
+    assert rc == 2 and "[[foo_bar]]" in err and "internal error" not in err and "bad" not in err

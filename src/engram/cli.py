@@ -19,13 +19,37 @@ def default_memory_dir(cwd=None) -> Path | None:
 _STRAIGHT = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
 
 
-def _in_store(path: Path) -> bool:
-    """A note of an engram store: under a `memory` dir that holds a MEMORY.md index, or under a Claude
-    auto-memory store (~/.claude/projects/<slug>/memory) — guarded before its index exists."""
+def _store_of(path: Path) -> Path | None:
+    """The engram store a note belongs to: a `memory` dir that holds a MEMORY.md index, or a Claude auto-memory
+    store (~/.claude/projects/<slug>/memory) — guarded before its index exists. None otherwise."""
     for d in path.parents:
         if d.name == "memory":
-            return (d / "MEMORY.md").exists() or d.parent.parent == Path.home() / ".claude" / "projects"
-    return False
+            ok = (d / "MEMORY.md").exists() or d.parent.parent == Path.home() / ".claude" / "projects"
+            return d if ok else None
+    return None
+
+
+def _near_miss_links(path: Path, text: str, store: Path, before: str | None = None) -> list[tuple[str, str]]:
+    """check-note's link rule: (target, stem) per [[link]] of the resulting note that resolves to no note but
+    loosely matches exactly one live note, minus those the note already held (`before`, the text on disk): an
+    unrelated edit of a note with an old near miss passes, fix-links clears those. Notes are read from disk,
+    frontmatter only (the hot path); the note being written counts once, with its new text (compared resolved:
+    a hook path with .. or a symlink must not add its old copy)."""
+    from engram.core import (
+        INDEX_FILE,
+        link_index,
+        link_near_misses,
+        note_header,
+        read_header,
+    )
+
+    me = path.resolve()
+    notes = [(p, *read_header(p)) for p in store.rglob("*.md")
+             if p.name != INDEX_FILE and ".engram" not in p.relative_to(store).parts and p.resolve() != me]
+    idx = link_index([*notes, (path, *note_header(text, path))])
+    found = link_near_misses(text, idx)
+    old = {t for t, _ in link_near_misses(before.replace("\r\n", "\n"), idx)} if before else set()
+    return [(t, s) for t, s in found if t not in old]
 
 
 def _overdue(path: str) -> str:
@@ -89,7 +113,8 @@ def check_note() -> int:
         data = json.load(sys.stdin)
         inp = data.get("tool_input") or {}
         path = Path(inp.get("file_path") or "")
-        if path.suffix != ".md" or not _in_store(path):
+        store = _store_of(path) if path.suffix == ".md" else None
+        if store is None:
             return 0
         new = inp.get("new_string") or ""
         before = None  # the note on disk, for the list-flag rule
@@ -125,6 +150,7 @@ def check_note() -> int:
             return 2 if secret else 0
         err = frontmatter_error(text, path)
         problems = [] if err else listnote.violations(text, before)
+        links = [] if err or problems else _near_miss_links(path, text, store, before)
     except Exception as e:  # noqa: BLE001 — a guard bug must never block a write, but must show
         why = " ".join(f"{type(e).__name__}: {e}".split())
         print(f"engram check-note: internal error, not checked: {why}", file=sys.stderr)
@@ -136,6 +162,11 @@ def check_note() -> int:
         print(f"engram: {path.name} is a list note (list: true) and breaks its rules:", file=sys.stderr)
         for p in problems:
             print(f"  {p}", file=sys.stderr)
+        return 2
+    if links:
+        for t, stem in links:
+            print(f"engram: {path.name}: [[{t}]] matches no note's file stem or name, but note {stem}.md is a near "
+                  f"match; link it by its file stem: [[{stem}]] (an alias stays: [[{stem}|...]])", file=sys.stderr)
         return 2
     return 0
 
@@ -191,6 +222,11 @@ def main(argv=None) -> int:
     pcw_mode = pcw.add_mutually_exclusive_group()
     pcw_mode.add_argument("--json", action="store_true", help="emit candidates as one JSON array")
     pcw_mode.add_argument("--ack", nargs="+", metavar="KEY", help="hide these candidate keys from later sweeps")
+
+    pcf = pcs.add_parser("fix-links", help="rewrite [[links]] that match no note but loosely match exactly one, to "
+                                           "that note's file stem; one commit (undo: git revert)")
+    pcf.add_argument("--dir", default=None, help="the memory/ dir to fix (default: auto-memory store)")
+    pcf.add_argument("--dry-run", action="store_true", help="print the diff; write nothing, commit nothing")
 
     args = p.parse_args(argv)
 
@@ -342,6 +378,20 @@ def main(argv=None) -> int:
             print(json.dumps(cands, ensure_ascii=False, indent=2))
         elif cands:
             print(sweep.render(cands))
+    elif args.cmd == "curate" and args.curate_cmd == "fix-links":
+        import sys
+
+        from engram.curate import CurateError, fix_links
+
+        try:
+            c = fix_links(args.dir, dry_run=args.dry_run, show=print)
+        except CurateError as e:
+            print(f"engram curate fix-links: {e}", file=sys.stderr)
+            return 1
+        print(f"fixed {c['fixed']} link(s) in {c['notes']} note(s); left {c['ambiguous']} ambiguous, "
+              f"{c['unmatched']} unmatched" + ("; dry run: nothing written" if args.dry_run and c["fixed"] else ""))
+        for why in c["skipped"]:
+            print(f"engram curate fix-links: skipped, not parsed: {why}", file=sys.stderr)
     elif args.cmd == "curate":
         import sys
 

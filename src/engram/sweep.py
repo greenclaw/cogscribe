@@ -3,8 +3,9 @@
 Three kinds: `dated-lines` (a note holding several distinct ISO dates on different lines — a later line may
 supersede an earlier one), `retired-subject` (opt-in, `--subject`: a note saying something was switched off, paired
 by raw cosine with notes that may still describe it) and `retired-identifier` (a live note or MEMORY.md line naming
-an identifier a note lists in `retires:`, the recording note's own leftover lines included; model-free, and it
-replaces retired-subject for that note). Integrity kinds (model-free):
+an identifier a note lists in `retires:`, the recording note's own leftover lines included; reported under the
+file holding the lines, with the recording note under `retired_by`; model-free, and it replaces retired-subject
+for that note). Integrity kinds (model-free):
 `dangling-link` ([[target]] matching no note), `link-invalid` (a live note linking an invalidated one) and
 `index-invalid` (a MEMORY.md line pointing to a missing or invalidated note). The sweep only lists; the engram-curate skill decides and
 emits change-set ops. Acked candidate keys live in `.engram/sweep-acks.json` (derived state like the index).
@@ -21,17 +22,23 @@ from urllib.parse import unquote
 
 import yaml
 
-from engram.core import (
+from engram.core import (  # the [[link]] parser lives in core (check-note hot path); re-exported here
     _FRONTMATTER,
     INDEX_FILE,
+    LINK,
     RETIREMENT,
     MemoryNoteError,
+    _front_end,
+    _link_target,
+    _loose,
+    _prose_lines,
     meta_retires_error,
     parse_note,
+    scan_lines,
 )
 from engram.store import INDEX_DIR, _atomic_write, _iter_notes, _lock, recall
 
-__all__ = ["RETIREMENT"]  # re-exported: the marker list lives in core (check-note hot path)
+__all__ = ["LINK", "RETIREMENT", "scan_lines"]  # re-exported: they live in core (check-note hot path)
 
 DATE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
 NEIGHBOURS = 5
@@ -74,96 +81,45 @@ def matched_ids(line: str, ids) -> list[str]:
     return sorted({i for i in ids if _id_re(i).search(line)})
 
 
-def scan_lines(text: str) -> list[tuple[int, str]]:
-    """(1-based file line number, line) for the description and body lines of a note's raw text; other
-    frontmatter keys (retires itself, names, dates) are skipped. Text without frontmatter: every line."""
-    end = _front_end(text)
-    out, desc = [], False
-    for i, ln in enumerate(text.split("\n"), start=1):
-        if i <= end:
-            if 1 < i < end and ln and not ln[0].isspace() and not ln.startswith("-"):
-                desc = ln.startswith("description:")  # a new top-level key; continuations keep the state
-            if not (desc and 1 < i < end):
-                continue
-        out.append((i, ln))
-    return out
-
-
-def _front_end(text: str) -> int:
-    """The file line number of the closing frontmatter ---, or 0 when the text has no frontmatter."""
-    m = _FRONTMATTER.match(text)
-    try:  # as core._split_frontmatter: a block that is not a YAML mapping (a --- rule) is body
-        front = m and isinstance(yaml.safe_load(m.group(1)), dict)
-    except yaml.YAMLError:
-        front = False
-    return m.group(1).count("\n") + 3 if front else 0  # opening ---, frontmatter lines, closing ---
-
-
 def _front(path) -> dict:
     m = _FRONTMATTER.match(Path(path).read_text(encoding="utf-8"))
     meta = yaml.safe_load(m.group(1)) if m else {}  # parse_note already proved it parses
     return meta if isinstance(meta, dict) else {}
 
 
-def retired_identifier(r, hit_name: str, hit_path: Path) -> dict | None:
+# In the recording note only, a line stating the change (not a recipe still using the old thing): RETIREMENT plus
+# words too common for check-note or the subject pass ("The bot user X is disabled", "host X STOPPED since <date>").
+OWN_STATEMENT = re.compile(
+    RETIREMENT.pattern + r"|\b(?:disabled|stopped|removed|deleted|replaced|migrated|moved)\b|\bsince\s+20\d\d-\d\d-\d\d\b"
+    r"|\b(?:остановлен|замен|перенес|перевед)\w*|\bудал(?:[её]н|ена|ено|ены|ил|ила|или|ило)\b",  # not удалённый (remote)
+    re.IGNORECASE,
+)
+
+
+def retired_identifier(r, hit_name: str, hit_path: Path, rel: str | None = None) -> dict | None:
     """The candidate for note `r` (with non-empty retires) against the file at hit_path, or None. In r itself,
-    its description and the lines matching RETIREMENT state the retirement and are skipped; the rest (a leftover
-    recipe naming the old file) is stale like any other line."""
+    its description and the lines matching OWN_STATEMENT state the retirement and are skipped; the rest (a leftover
+    recipe naming the old file) is stale like any other line. `rel`: the hit file's store-relative path (key part;
+    default its file name)."""
     text = hit_path.read_text(encoding="utf-8")
     own_end = _front_end(text) if hit_path == Path(r.path) else None
-    lines = [{"line": i, "text": ln.strip()[:LINE_CAP], "identifiers": ids}
-             for i, ln in scan_lines(text)
-             if not (own_end is not None and (i <= own_end or RETIREMENT.search(ln)))
-             and (ids := matched_ids(ln, r.retires))]
-    if not lines:
+    hits = [(i, ln.strip(), ids) for i, ln in scan_lines(text)
+            if not (own_end is not None and (i <= own_end or OWN_STATEMENT.search(ln)))
+            and (ids := matched_ids(ln, r.retires))]
+    if not hits:
         return None
-    found = sorted({i for ln in lines for i in ln["identifiers"]})
-    # Key over the matched ids (not r's whole list, so extending it keeps judged hits acked) + the hit file.
-    h = hashlib.sha256(b"retired-identifier\0" + r.name.encode())
-    for part in [*found, hit_name, text]:
-        h.update(b"\0" + part.encode())
-    return {"kind": "retired-identifier", "key": h.hexdigest(), "name": r.name, "path": str(r.path),
-            "note": {"name": hit_name, "path": str(hit_path)}, "identifiers": found, "lines": lines}
+    found = sorted({i for _, _, ids in hits for i in ids})
+    # Key over the matched ids (not r's whole list, so extending it keeps judged hits acked) + the hit file's name
+    # and matched lines (not the whole file: every curation adds MEMORY.md lines; not line numbers either).
+    # The relative path too: two notes sharing a frontmatter name and a matched line must not share one ack.
+    key = _h("retired-identifier", r.name, *found, hit_name, rel or hit_path.name, *(s for _, s, _ in hits))
+    return {"kind": "retired-identifier", "key": key, "name": hit_name, "path": str(hit_path),
+            "retired_by": {"name": r.name, "path": str(r.path)}, "identifiers": found,
+            "lines": [{"line": i, "text": s[:LINE_CAP], "identifiers": ids} for i, s, ids in hits]}
 
 
-# [[target]] / [[target|alias]]; the target resolves to a note whose file stem or frontmatter name equals it.
-LINK = re.compile(r"\[\[([^\[\]|\n]+?)(?:\|[^\[\]\n]*)?\]\]")
 # A MEMORY.md line's markdown link target file: [Title](file.md), (<my file.md>), (file.md "title" or 'title'); an #anchor is ignored.
 INDEX_LINK = re.compile(r"\]\(\s*(?:<([^<>\n]+?\.md)(?:#[^<>\n]*)?>|([^()\s#<>]+\.md)(?:#[^()\s]*)?)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")
-CODE_SPAN = re.compile(r"`+[^`\n]*`+")
-FENCE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(`{3,}|~{3,})(.*)$")  # also a fence opened on a list item
-
-
-def _link_target(raw: str) -> str:
-    """[[note#section]] and [[note.md]] resolve to note."""
-    t = raw.split("#", 1)[0].strip()
-    return t[:-3] if t.lower().endswith(".md") else t
-
-
-def _prose_lines(text: str):
-    """scan_lines minus fenced code blocks, with inline code spans blanked: [[x]] in code documents syntax."""
-    # fence: the opening run; closed only by a line holding just that char, at least as long (no list marker:
-    # a "- ```" inside a block is code). Opened on a list item, it also ends at the first non-blank line indented
-    # less than the item's content (CommonMark ends the item there), so an unclosed one hides only its item.
-    fence, item_indent = None, 0
-    for i, ln in scan_lines(text):
-        if fence:
-            s = ln.strip()
-            if s and set(s) == {fence[0]} and len(s) >= len(fence):
-                fence = None
-                continue
-            if not (item_indent and s and len(ln) - len(ln.lstrip()) < item_indent):
-                continue
-            fence = None  # the list item ended; this line is prose again
-        m = FENCE.match(ln)
-        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):  # ```x``` on one line is an inline span
-            fence, item_indent = m.group(1), (m.start(1) if ln.lstrip()[0] not in "`~" else 0)
-            continue
-        yield i, ln, CODE_SPAN.sub("", ln)
-
-
-def _loose(s: str) -> str:
-    return re.sub(r"[-_ ]+", "-", s.strip().lower())
 
 
 def _ref(n) -> dict:
@@ -292,7 +248,7 @@ def sweep(mem_dir, subject: bool = False) -> list[dict]:
         if not r.retires:
             continue
         for name, path in targets:
-            if c := retired_identifier(r, name, path):
+            if c := retired_identifier(r, name, path, str(path.relative_to(mem_dir))):
                 out.append(c)
     out += integrity(mem_dir, all_notes, notes)
     try:
@@ -352,9 +308,9 @@ def render(cands: list[dict]) -> str:
         if c["kind"] == "dated-lines":
             body = f"  dates: {', '.join(c['dates'])}"
         elif c["kind"] == "retired-identifier":
-            nb = c["note"]
-            blocks.append("\n".join([head, f"  identifiers: {', '.join(c['identifiers'])}",
-                                      f"  in: {nb['name']} ({nb['path']})",
+            rb = c["retired_by"]
+            blocks.append("\n".join([head, f"  retired by: {rb['name']} ({rb['path']})",
+                                      f"  identifiers: {', '.join(c['identifiers'])}",
                                       *(f"  | {ln['line']}: {ln['text']}" for ln in c["lines"])]))
             continue
         else:

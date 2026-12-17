@@ -278,3 +278,146 @@ def parse_text(text: str, path: Path) -> Note:
         invalidated_by=str(invalidated_by) if invalidated_by is not None else None,
         retires=retires,
     )
+
+
+# --- [[link]] parsing (here, not in sweep.py: check-note's link rule must not import numpy) ---------------------
+
+def scan_lines(text: str) -> list[tuple[int, str]]:
+    """(1-based file line number, line) for the description and body lines of a note's raw text; other
+    frontmatter keys (retires itself, names, dates) are skipped. Text without frontmatter: every line."""
+    end = _front_end(text)
+    out, desc = [], False
+    for i, ln in enumerate(text.split("\n"), start=1):
+        if i <= end:
+            if 1 < i < end and ln and not ln[0].isspace() and not ln.startswith("-"):
+                desc = ln.startswith("description:")  # a new top-level key; continuations keep the state
+            if not (desc and 1 < i < end):
+                continue
+        out.append((i, ln))
+    return out
+
+
+def _front_end(text: str) -> int:
+    """The file line number of the closing frontmatter ---, or 0 when the text has no frontmatter."""
+    m = _FRONTMATTER.match(text)
+    try:  # as core._split_frontmatter: a block that is not a YAML mapping (a --- rule) is body
+        front = m and isinstance(yaml.safe_load(m.group(1)), dict)
+    except yaml.YAMLError:
+        front = False
+    return m.group(1).count("\n") + 3 if front else 0  # opening ---, frontmatter lines, closing ---
+
+
+# [[target]] / [[target|alias]]; the target resolves to a note whose file stem or frontmatter name equals it.
+LINK = re.compile(r"\[\[([^\[\]|\n]+?)(?:\|[^\[\]\n]*)?\]\]")
+CODE_SPAN = re.compile(r"`+[^`\n]*`+")
+FENCE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(`{3,}|~{3,})(.*)$")  # also a fence opened on a list item
+
+
+def _link_target(raw: str) -> str:
+    """[[note#section]] and [[note.md]] resolve to note."""
+    t = raw.split("#", 1)[0].strip()
+    return t[:-3] if t.lower().endswith(".md") else t
+
+
+def _prose_lines(text: str):
+    """scan_lines minus fenced code blocks, with inline code spans blanked (same length): [[x]] in code documents syntax."""
+    # fence: the opening run; closed only by a line holding just that char, at least as long (no list marker:
+    # a "- ```" inside a block is code). Opened on a list item, it also ends at the first non-blank line indented
+    # less than the item's content (CommonMark ends the item there), so an unclosed one hides only its item.
+    fence, item_indent = None, 0
+    for i, ln in scan_lines(text):
+        if fence:
+            s = ln.strip()
+            if s and set(s) == {fence[0]} and len(s) >= len(fence):
+                fence = None
+                continue
+            if not (item_indent and s and len(ln) - len(ln.lstrip()) < item_indent):
+                continue
+            fence = None  # the list item ended; this line is prose again
+        m = FENCE.match(ln)
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):  # ```x``` on one line is an inline span
+            fence, item_indent = m.group(1), (m.start(1) if ln.lstrip()[0] not in "`~" else 0)
+            continue
+        yield i, ln, CODE_SPAN.sub(lambda m: " " * len(m.group(0)), ln)  # blanked in place: columns stay valid
+
+
+def _loose(s: str) -> str:
+    return re.sub(r"[-_ ]+", "-", s.strip().lower())
+
+
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)  # the C loader when built: check-note reads every note
+
+
+_NAME_LINE = re.compile(r"^name:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
+_INVALID_LINE = re.compile(r"^invalidated_by:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
+
+
+def note_header(text: str, path) -> tuple[str, bool]:
+    """(recall name, invalidated) from the frontmatter alone, as parse_note would read them. Frontmatter YAML
+    cannot load (a ': ' in a description, an impossible date) is read by line regex, so its name still resolves
+    links and its invalidated_by still counts; no frontmatter: the file stem, live."""
+    m = _FRONTMATTER.match(text)
+    if not m:
+        return Path(path).stem, False
+    try:
+        meta = yaml.load(m.group(1), Loader=_LOADER)
+    except (yaml.YAMLError, ValueError):  # ValueError: a date YAML recognizes but cannot build (2026-02-30)
+        name, inv = _NAME_LINE.search(m.group(1)), _INVALID_LINE.search(m.group(1))
+        unq = (name.group(1).strip("'\"") if name else "") or Path(path).stem
+        return unq, bool(inv and inv.group(1) not in ("", "~", "null", "Null", "NULL"))
+    if not isinstance(meta, dict):
+        return Path(path).stem, False
+    return str(meta.get("name", Path(path).stem)), meta.get("invalidated_by") is not None
+
+
+def read_header(path) -> tuple[str, bool]:
+    """note_header of the file at path; a stray non-UTF-8 byte is replaced (its name and invalidated_by still
+    read); a file that cannot be read (a dangling symlink, a directory named *.md) counts by its stem, live, so
+    one bad file never turns the link rule off for the others."""
+    try:
+        return note_header(Path(path).read_text(encoding="utf-8", errors="replace"), path)
+    except (OSError, ValueError):
+        return Path(path).stem, False
+
+
+def link_index(notes) -> tuple[set[str], dict[str, dict[Path, str]], set[str]]:
+    """notes: (path, name, invalidated) per note. Returns (every note's stem and name: what a link resolves to,
+    invalidated notes included; loose key -> {path: stem} of the LIVE notes whose stem or name has that key;
+    the stems 2+ notes share (subdirectories): a link by such a stem may resolve to the other note)."""
+    exact: set[str] = set()
+    loose: dict[str, dict[Path, str]] = {}
+    seen: set[str] = set()
+    shared: set[str] = set()
+    for path, name, invalidated in notes:
+        stem = Path(path).stem
+        if stem in seen:
+            shared.add(stem)
+        seen.add(stem)
+        exact |= {stem, name}
+        if not invalidated:  # a note counts once even when its stem and name share a key
+            for k in {_loose(stem), _loose(name)}:
+                loose.setdefault(k, {})[Path(path)] = stem
+    return exact, loose, shared
+
+
+def near_miss(target: str, idx) -> list[str] | None:
+    """None when the link target resolves (idx = link_index(...)); else the stems of the live notes it loosely
+    matches (sorted): one is the note it meant; none, 2+, or one whose stem another note shares (rewriting to it
+    could resolve elsewhere: returned twice) leave it for the session."""
+    exact, loose, shared = idx
+    if target in exact:
+        return None
+    stems = sorted(loose.get(_loose(target), {}).values())
+    return stems * 2 if len(stems) == 1 and stems[0] in shared else stems
+
+
+def link_near_misses(text: str, idx) -> list[tuple[str, str]]:
+    """(target, stem) for each distinct [[link]] outside code (sweep's parser: description and body) that
+    resolves to no note but loosely matches exactly one live note."""
+    out = {}
+    for _i, _ln, prose in _prose_lines(text):
+        for m in LINK.finditer(prose):
+            t = _link_target(m.group(1))
+            if t and (stems := near_miss(t, idx)) and len(stems) == 1:
+                out[t] = stems[0]
+    return list(out.items())

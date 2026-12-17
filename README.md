@@ -108,6 +108,11 @@ the next Stop that is not blocked by a busy lock; in both cases the recall hook 
 The write guard (`engram check-note`) also refuses a note or `MEMORY.md` holding a well-known credential
 format (private key, AWS, GitHub, Slack, OpenAI/Anthropic, Google keys); `curate apply` refuses such a
 change-set. Store the secret's name in your keyring instead.
+It also refuses a `[[link]]` that matches no note's file stem or name but matches exactly one live note
+once case and `-`/`_`/spaces are ignored, naming the file stem to link instead; a link to a note not written
+yet passes. `engram curate fix-links [--dry-run]` rewrites the existing near misses of that kind in one commit
+(byte-level, body only; ambiguous and unmatched links are left for `curate sweep`). The guard refuses only near misses
+the note did not already hold.
 
 To pause everything instantly, set `ENGRAM_DISABLE=1`. Both hooks go silent without editing
 settings or restarting sessions; explicit CLI commands keep working.

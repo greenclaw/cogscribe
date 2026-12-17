@@ -200,11 +200,9 @@ def _git_detail(e: Exception) -> str:
     return " ".join((err or str(e)).split())[:300]
 
 
-def _commit(d: Path, rel: list[str], changeset: dict) -> None:
-    ops = ", ".join(sorted({c.get("op") for c in changeset["changes"]
-                            if isinstance(c, dict) and c.get("op") != "NOOP"}))
+def _commit(d: Path, rel: list[str], message: str) -> None:
     journal._git(d, "add", "-A", "--", *rel)  # the journal's identity: no owner hooks, address or signing
-    journal._git(d, "commit", "-q", "--no-verify", "-m", f"engram: curate ({ops})", "--", *rel)  # pathspec-only
+    journal._git(d, "commit", "-q", "--no-verify", "-m", message, "--", *rel)  # pathspec-only
 
 
 def _in_head(d: Path, rel: list[str]) -> bool:
@@ -276,7 +274,17 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
         show(_diff(edits, mem_dir))
     if dry_run:
         return False
-    d = mem_dir.resolve()
+    ops = ", ".join(sorted({c.get("op") for c in changeset["changes"] if isinstance(c, dict) and c.get("op") != "NOOP"}))
+    return _land(mem_dir.resolve(), edits, f"engram: curate ({ops})", show)
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _land(d: Path, edits, message: str, show, read=_read) -> bool:
+    """Write edits [(path, new, old)] and make one provenance commit, under the store lock after the undo
+    precondition; `read` re-reads a note for the TOCTOU check the way `old` was read."""
     for path, _new, _old in edits:  # a symlinked note must not carry the write (or the commit) out of the store
         if not path.resolve().is_relative_to(d):
             raise CurateError(f"{path.name} resolves outside the memory dir — nothing written")
@@ -287,18 +295,18 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
             if not held:
                 raise CurateError(f"store busy: {journal.STORE_LOCK} held by another engram git write for "
                                   f"{STORE_LOCK_WAIT_S:g} s — nothing written, re-run curate")
-            return _apply_locked(d, edits, rel, changeset, show)
+            return _apply_locked(d, edits, rel, message, show, read)
     except journal.StoreLockError as e:  # raised on entry only: nothing ran
         raise CurateError(f"{e} — nothing written") from e
 
 
-def _apply_locked(d: Path, edits, rel, changeset: dict, show) -> bool:
+def _apply_locked(d: Path, edits, rel, message: str, show, read) -> bool:
     # also with no edits: the MEMORY.md index edits the skill makes after apply take this snapshot as their undo
     _ensure_undo(d)
     if not edits:
         return False
     for path, _new, old in edits:  # TOCTOU: an edit landing since the diff was computed must not be clobbered
-        current = path.read_text(encoding="utf-8") if path.exists() else None
+        current = read(path) if path.exists() else None
         if current != old:
             raise CurateError(f"{path.name} changed since the diff was shown — re-run curate")
     written = []
@@ -311,7 +319,7 @@ def _apply_locked(d: Path, edits, rel, changeset: dict, show) -> bool:
             written.append((path, path.read_bytes() if path.exists() else None))
             path.write_text(new, encoding="utf-8")
         all_written = True
-        _commit(d, rel, changeset)
+        _commit(d, rel, message)
     except (subprocess.SubprocessError, OSError) as e:
         _wait_unlocked(d)  # a Stop journal holding the lock may be committing our write right now
         if all_written and _in_head(d, rel):  # only a _commit failure: restoring would put the tree behind HEAD
@@ -327,3 +335,68 @@ def _apply_locked(d: Path, edits, rel, changeset: dict, show) -> bool:
     sha = head.stdout.strip() if head.returncode == 0 else "HEAD"
     show(f"committed {sha} in {d} (undo: git -C {d} revert {sha})")
     return True
+
+
+def fix_links(mem_dir, *, dry_run: bool = False, show=print) -> dict:
+    """Rewrite each [[target]] / [[target|alias]] outside code in a live note's body that resolves to no note but
+    loosely matches exactly one live note to that note's file stem (alias and #section kept). A byte-level
+    substitution of the link text: frontmatter, other bytes and MEMORY.md stay as they are, no recency bump.
+    Ambiguous (2+ loose matches) and unmatched links are counted and left alone; a note that does not parse is
+    skipped and named. One provenance commit, like apply. Returns {fixed, notes, ambiguous, unmatched, skipped};
+    raises CurateError (nothing written) like apply."""
+    from engram.store import _iter_notes
+
+    mem_dir = Path(mem_dir)
+    if not mem_dir.is_dir():
+        raise CurateError(f"memory dir does not exist: {mem_dir}")
+    # A note parse_note refuses (bad YAML, an impossible date, non-UTF-8) still resolves links by its stem and
+    # line-read name (core.read_header) but is not rewritten: one bad note must not stop the fixes of every other
+    # (AUTO-1 runs this unattended); it is named.
+    entries, skipped = [], []
+    for p in _iter_notes(mem_dir):
+        try:
+            n = core.parse_note(p)
+            entries.append((p, n.name, bool(n.invalidated_by), True))
+        except (core.MemoryNoteError, ValueError, OSError) as e:  # ValueError: a bad date, UnicodeDecodeError
+            skipped.append(str(e) if isinstance(e, core.MemoryNoteError) else f"{p.name}: {type(e).__name__}: {e}")
+            entries.append((p, *core.read_header(p), False))
+    idx = core.link_index((p, name, inv) for p, name, inv, _ in entries)
+    edits, counts = [], {"fixed": 0, "notes": 0, "ambiguous": 0, "unmatched": 0, "skipped": skipped}
+    for path, _name, invalidated, ok in entries:
+        if invalidated or not ok:
+            continue
+        old = _raw(path)
+        folded = old.replace("\r\n", "\n")  # same line count; the parser needs \n frontmatter delimiters
+        end, lines = core._front_end(folded), old.split("\n")
+        for i, _ln, prose in core._prose_lines(folded):
+            if i <= end:  # the body only: a description's links stay as written
+                continue
+            for m in reversed(list(core.LINK.finditer(prose))):  # right to left: earlier columns stay valid
+                t = core._link_target(m.group(1))
+                stems = core.near_miss(t, idx) if t else None
+                if stems is None:
+                    continue
+                if len(stems) != 1:
+                    counts["unmatched" if not stems else "ambiguous"] += 1
+                    continue
+                ln = lines[i - 1]
+                _, sep, section = ln[m.start(1):m.end(1)].partition("#")  # the original text: prose blanks code
+                lines[i - 1] = ln[:m.start(1)] + stems[0] + sep + section + ln[m.end(1):]
+                counts["fixed"] += 1
+        new = "\n".join(lines)
+        if new != old:
+            if err := core.secret_error(new, path):  # as apply: a note holding a credential is never rewritten
+                raise CurateError(f"fix-links {path.name}: {err}")
+            edits.append((path, new, old))
+    counts["notes"] = len(edits)
+    if edits:
+        show(_diff(edits, mem_dir))
+    if edits and not dry_run:
+        _land(mem_dir.resolve(), edits, f"engram: fix-links ({counts['fixed']} links in {len(edits)} notes)", show,
+              read=_raw)
+    return counts
+
+
+def _raw(path: Path) -> str:
+    """The note's exact text (read_text folds CRLF): fix-links writes back every byte it does not substitute."""
+    return path.read_bytes().decode("utf-8")

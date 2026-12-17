@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from engram.cli import main
 from engram.core import _split_frontmatter
 from engram.curate import CurateError, apply, load_changeset
 
@@ -620,3 +621,92 @@ def test_changeset_carrying_a_key_fails_whole(tmp_path, op):
     with pytest.raises(CurateError, match="aws access key id") as e:
         apply(mem, cs)
     assert key not in str(e.value) and not (mem / "ok.md").exists()
+
+
+# --- SWEEP-4: fix-links -------------------------------------------------------------------------
+
+def _links_store(tmp_path):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    (mem / "foo_bar.md").write_text("---\nname: other-name\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "x_y.md").write_text("---\nname: x_y\ndescription: d\ntype: project\n---\nb\n")
+    (mem / "x-y-2.md").write_text("---\nname: X Y\ndescription: d\ntype: project\n---\nb\n")
+    front = "---\nname: hub\ndescription: 'links [[foo-bar]] in the description stay'\ntype: project\n---\n"
+    body = "a [[foo-bar|the foo]] b [[x-y]] c [[nowhere]] d `[[foo-bar]]`\r\nagain [[Foo Bar#sec]]\n"
+    (mem / "hub.md").write_bytes((front + body).encode())
+    return mem, front
+
+
+def test_fix_links_rewrites_only_unambiguous_near_misses(tmp_path, capsys):
+    mem, front = _links_store(tmp_path)
+    _git(mem, "init", "-q")
+    assert main(["curate", "fix-links", "--dir", str(mem)]) == 0
+    out = capsys.readouterr().out
+    assert "fixed 2 link(s) in 1 note(s); left 1 ambiguous, 1 unmatched" in out
+    raw = (mem / "hub.md").read_bytes().decode()
+    assert raw == front + ("a [[foo_bar|the foo]] b [[x-y]] c [[nowhere]] d `[[foo-bar]]`\r\n"
+                           "again [[foo_bar#sec]]\n")  # alias + section kept, CRLF and frontmatter bytes intact
+    log = _git(mem, "log", "--format=%s", "-2").splitlines()
+    assert log[0] == "engram: fix-links (2 links in 1 notes)" and log[1].startswith("engram: journal before curate")
+    assert _git(mem, "show", "--name-only", "--format=", "HEAD").split() == ["hub.md"]
+    assert main(["curate", "fix-links", "--dir", str(mem)]) == 0  # idempotent: nothing left to fix
+    assert "fixed 0 link(s)" in capsys.readouterr().out
+
+
+def test_fix_links_dry_run_writes_nothing(tmp_path, capsys):
+    mem, _ = _links_store(tmp_path)
+    before = (mem / "hub.md").read_bytes()
+    assert main(["curate", "fix-links", "--dir", str(mem), "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "+a [[foo_bar|the foo]]" in out and "dry run: nothing written" in out
+    assert (mem / "hub.md").read_bytes() == before and not (mem / ".git").exists()
+
+
+def test_fix_links_skips_invalidated_notes_and_targets(tmp_path):
+    from engram.curate import fix_links
+
+    mem = tmp_path / "m"
+    mem.mkdir()
+    (mem / "old_one.md").write_text("---\nname: old_one\ndescription: d\ntype: project\ninvalidated_by: n\n---\nb\n")
+    (mem / "gone.md").write_text("---\nname: gone\ndescription: d\ntype: project\ninvalidated_by: n\n---\n[[old-one]]\n")
+    (mem / "live.md").write_text("---\nname: live\ndescription: d\ntype: project\n---\n[[old-one]]\n")
+    assert fix_links(mem, dry_run=True, show=lambda s: None) == {"fixed": 0, "notes": 0, "ambiguous": 0,
+                                                                  "unmatched": 1, "skipped": []}
+
+
+def test_fix_links_skips_and_names_an_unparsable_note_and_fixes_the_rest(tmp_path, capsys):
+    mem, _ = _links_store(tmp_path)
+    (mem / "bad.md").write_text("---\nname: bad\ndescription: lists are [{uuid: data}] x\n---\n[[foo-bar]]\n")
+    assert main(["curate", "fix-links", "--dir", str(mem), "--dry-run"]) == 0
+    res = capsys.readouterr()
+    assert "fixed 2 link(s) in 1 note(s)" in res.out and "skipped, not parsed: bad.md" in res.err
+
+
+def test_fix_links_keeps_code_text_in_a_section(tmp_path):
+    from engram.curate import fix_links
+
+    mem, _ = _links_store(tmp_path)
+    (mem / "sec.md").write_text("---\nname: sec\ndescription: d\ntype: project\n---\n[[foo-bar#The `curate` command]]\n")
+    _git(mem, "init", "-q")
+    fix_links(mem, show=lambda s: None)
+    assert (mem / "sec.md").read_text().endswith("[[foo_bar#The `curate` command]]\n")
+
+
+def test_fix_links_survives_bad_dates_bytes_and_keeps_unparsed_names_and_invalidation(tmp_path, capsys):
+    mem, _ = _links_store(tmp_path)
+    (mem / "date.md").write_text("---\nname: date\ndescription: d\nupdated: 2026-02-30\n---\nb\n")
+    (mem / "bytes.md").write_bytes(b"---\nname: zap-zop\n---\n\xff\xfe\n")  # non-UTF-8, name != stem
+    (mem / "zap_zop.md").write_text("---\nname: zap_zop\ndescription: d\ntype: project\n---\nb\n")
+    # invalidated, non-UTF-8, stem loosely matching [[dead-one]]: counted live, the link would be rewritten to it
+    (mem / "dead_one.md").write_bytes(b"---\nname: rip-note\ninvalidated_by: n\n---\n\xff\n")
+    # an unparsable note named like the link: [[baz-qux]] resolves to it, never rewritten to baz_qux
+    (mem / "other.md").write_text("---\nname: baz-qux\ndescription: a: b\n---\nb\n")
+    (mem / "baz_qux.md").write_text("---\nname: baz_qux\ndescription: d\ntype: project\n---\nb\n")
+    # an unparsable invalidated note is no rewrite target
+    (mem / "gone_note.md").write_text("---\nname: gone_note\ndescription: a: b\ninvalidated_by: n\n---\nb\n")
+    (mem / "links.md").write_text("---\nname: links\ndescription: d\ntype: project\n---\n[[baz-qux]] [[gone-note]] [[zap-zop]] [[dead-one]]\n")
+    assert main(["curate", "fix-links", "--dir", str(mem), "--dry-run"]) == 0
+    res = capsys.readouterr()
+    assert "fixed 2 link(s) in 1 note(s); left 1 ambiguous, 3 unmatched" in res.out  # hub's own links only
+    assert all(f"skipped, not parsed: {f}" in res.err for f in ("date.md", "bytes.md", "other.md", "gone_note.md"))
+    assert "+[[baz" not in res.out and "zap_zop]]" not in res.out and "dead_one" not in res.out
