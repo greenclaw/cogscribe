@@ -55,6 +55,32 @@ def test_clear_all_and_by_id(mem):
     assert pending.load(mem) == {}
 
 
+# --- concurrency: the Stop hook's add races the curator's clear and bump -------------------------------------
+
+def test_concurrent_add_and_clear_from_two_processes_lose_nothing(mem):
+    import subprocess
+    import sys
+
+    pending._save(mem, {f"old-{i}": {"transcript_path": "/t", "ts": 1.0} for i in range(150)})
+    adder = "import sys\nfrom engram import pending\nfor i in range(150): pending.add(sys.argv[1], f'new-{i}', '/t')"
+    clearer = "import sys\nfrom engram import pending\nfor i in range(150): pending.clear(sys.argv[1], [f'old-{i}'])"
+    procs = [subprocess.Popen([sys.executable, "-c", code, str(mem)]) for code in (adder, clearer)]
+    assert [p.wait(timeout=120) for p in procs] == [0, 0]
+    assert set(pending.load(mem)) == {f"new-{i}" for i in range(150)}  # no add lost, no cleared id put back
+
+
+def test_a_held_queue_lock_is_waited_for(mem, monkeypatch):
+    from engram import journal
+
+    with journal.store_lock(mem, 0, pending.LOCK) as held:
+        assert held
+        monkeypatch.setattr(pending, "LOCK_WAIT_S", 0.2)
+        with pytest.raises(TimeoutError):
+            pending.add(mem, "s1", "/a")
+    pending.add(mem, "s1", "/a")
+    assert "s1" in pending.load(mem)
+
+
 # --- CLI (hook semantics: never block) ---------------------------------------
 
 def _stdin(monkeypatch, text):

@@ -11,6 +11,7 @@ sessions carry ENGRAM_CURATOR=1, which makes their Stop hook skip the enqueue an
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shlex
@@ -44,6 +45,11 @@ LOG_TAIL = 20_000  # bytes of Claude's output kept per run
 LOG_MAX = 200_000  # the log is trimmed to its last this many bytes
 STORE_LOCK = ".engram/auto.lock"
 MACHINE_LOCK = "~/.cache/engram/auto.lock"
+DRAIN_S = 10  # after a kill, read the curator's pipes this long at most (an orphan in its own session keeps them open)
+# the owner's session identity must not reach the curator: agent-deck's hook-handler would report the curator's
+# SessionStart/Stop as the owner's session, and Claude Code's session/messaging variables belong to that session too
+SCRUB_PREFIXES = ("AGENTDECK_", "CLAUDE_CODE_")
+SCRUB = {"CLAUDECODE", "TMUX", "TMUX_PANE"}
 TOOLS = "Read,Grep,Glob,Edit,Write,Bash"
 ALLOWED = ["Read", "Grep", "Glob", "Edit", "Write", "Bash(engram:*)"]
 
@@ -91,6 +97,27 @@ def triage(q: dict, now: float, exclude=()) -> tuple[list[str], list[str], list[
     return missing, old, sel
 
 
+def child_env() -> dict:
+    """The curator's environment: this one minus the owner's session identity, plus ENGRAM_CURATOR=1."""
+    env = {k: v for k, v in os.environ.items() if k not in SCRUB and not k.startswith(SCRUB_PREFIXES)}
+    return {**env, "ENGRAM_CURATOR": "1"}
+
+
+class Terminated(SystemExit):
+    """SIGTERM/SIGHUP to a run, raised where it runs so the failure is recorded and the curator killed."""
+
+    def __init__(self, signum: int):
+        super().__init__(128 + signum)
+        self.name = signal.Signals(signum).name
+
+    def __str__(self):
+        return self.name
+
+
+def _terminate(signum, frame):
+    raise Terminated(signum)
+
+
 def _machine_lock() -> Path:
     p = Path(MACHINE_LOCK).expanduser()
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -111,6 +138,7 @@ def maybe_spawn(mem_dir, session_id) -> str:
         return "off"
     d = Path(mem_dir)
     try:
+        d = d.resolve()  # the run's cwd is this one, but keep the command self-contained
         try:
             if time.time() - (d / LAST_FILE).stat().st_mtime < knob("ENGRAM_AUTO_INTERVAL_S"):
                 return "recent"
@@ -160,21 +188,35 @@ def _claude(store: Path, q: dict, ids: list[str]) -> tuple[int | None, str, str,
     # a cwd outside any repository: inside the store (its own repo) the owner's session hooks could write notes
     cwd = tempfile.mkdtemp(prefix="engram-curate-")
     try:
-        proc = subprocess.Popen(cmd, cwd=cwd, env={**os.environ, "ENGRAM_CURATOR": "1"}, stdin=subprocess.PIPE,
+        proc = subprocess.Popen(cmd, cwd=cwd, env=child_env(), stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         try:
             out, err = proc.communicate(prompt(store, q, ids), timeout=knob("ENGRAM_AUTO_TIMEOUT_S"))
             rc = proc.returncode
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)  # the whole group: claude's tool subprocesses too
-            out, err = proc.communicate()
+            out, err = _kill(proc)
             rc = None
-        except BaseException:  # interrupted: the curator in its own session would outlive the run
-            os.killpg(proc.pid, signal.SIGKILL)
+        except BaseException:  # interrupted (Ctrl-C, SIGTERM): the curator in its own session would outlive the run
+            _kill(proc)
             raise
     finally:
         shutil.rmtree(cwd, ignore_errors=True)
     return rc, out or "", err or "", _result(out or "")
+
+
+def _kill(proc) -> tuple[str, str]:
+    """Kill the curator's process group (claude's tool subprocesses too) and read what is left of its pipes, for
+    DRAIN_S at most: a tool child that started its own session survives the kill and holds them open."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    try:
+        return proc.communicate(timeout=DRAIN_S)
+    except subprocess.TimeoutExpired:
+        for f in (proc.stdout, proc.stderr):
+            with contextlib.suppress(OSError):
+                f.close()
+        proc.wait()
+        return "", f"(output not read: a curator subprocess held its pipes past the kill for {DRAIN_S} s)"
 
 
 def _result(out: str) -> dict | None:
@@ -197,9 +239,10 @@ class RunFailed(Exception):
 def run(mem_dir) -> int:
     """`engram curate auto`: one locked run (busy: exit 0). Every failure, of any kind, is recorded in ERROR_FILE;
     returns 1 then."""
-    d = Path(mem_dir)
+    d = Path(mem_dir).resolve()  # the curator runs in a temp dir: its --dir must be absolute
     log: list[str] = []
     started = journal.utc_now()
+    old = {s: signal.signal(s, _terminate) for s in (signal.SIGTERM, signal.SIGHUP)}
     try:
         with journal.store_lock(d, 0, STORE_LOCK) as mine, journal.store_lock(d, 0, _machine_lock()) as machine:
             if not (mine and machine):
@@ -217,6 +260,9 @@ def run(mem_dir) -> int:
         if isinstance(e, (KeyboardInterrupt, SystemExit)):
             raise
         return 1
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
     if ok:
         (d / ERROR_FILE).unlink(missing_ok=True)
     return 0

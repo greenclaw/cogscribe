@@ -366,7 +366,8 @@ def main(argv=None) -> int:
             # Stop-hook semantics (like `hook`): any failure → warn on stderr, exit 0, never block
             import os
 
-            curator = bool(os.environ.get("ENGRAM_CURATOR"))  # the auto curator's own session: no enqueue, no trigger
+            # the auto curator's own session: no enqueue, no trigger ("0" is off, as for ENGRAM_DISABLE)
+            curator = os.environ.get("ENGRAM_CURATOR", "") not in ("", "0")
             data = {}
             try:
                 data = json.load(sys.stdin)

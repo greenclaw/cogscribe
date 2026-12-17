@@ -21,10 +21,15 @@ FAKE = """#!{python}
 import json, os, re, shlex, sys, time
 prompt = sys.stdin.read()
 with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
-    f.write(json.dumps({{"argv": sys.argv[1:], "prompt": prompt, "cwd": os.getcwd(),
+    f.write(json.dumps({{"argv": sys.argv[1:], "prompt": prompt, "cwd": os.getcwd(), "env": sorted(os.environ),
                         "curator": os.environ.get("ENGRAM_CURATOR")}}) + "\\n")
 mode = os.environ.get("FAKE_CLAUDE_MODE", "ok")
-if mode == "sleep":
+if mode in ("sleep", "orphan"):
+    import subprocess
+    if mode == "orphan":  # a tool child in its own session: survives killpg and keeps our stdout/stderr open
+        kid = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+        open(os.environ["FAKE_CLAUDE_LOG"] + ".orphan", "w").write(str(kid.pid))
+    open(os.environ["FAKE_CLAUDE_LOG"] + ".pid", "w").write(str(os.getpid()))
     time.sleep(60)
 if mode == "exit":
     print("boom", file=sys.stderr)
@@ -116,6 +121,19 @@ def test_idle_sessions_one_call_oldest_first_within_the_batch_cap(env, monkeypat
     assert "curated 2 session(s)" in capsys.readouterr().out
 
 
+def test_the_owner_session_identity_never_reaches_the_curator(env, monkeypatch):
+    owner = ["AGENTDECK_INSTANCE_ID", "AGENTDECK_PROFILE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
+             "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDECODE", "TMUX", "TMUX_PANE"]
+    for k in owner:
+        monkeypatch.setenv(k, "owner")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "kept")  # auth and the rest pass through
+    queue(env, "s1")
+    assert auto.run(env.mem) == 0
+    [call] = env.calls()
+    assert not set(owner) & set(call["env"]) and call["curator"] == "1"
+    assert {"PATH", "HOME", "ANTHROPIC_BASE_URL"} <= set(call["env"])
+
+
 def test_byte_cap_stops_the_batch_but_a_bigger_one_goes_alone(env, monkeypatch):
     monkeypatch.setenv("ENGRAM_AUTO_MAX_BYTES", "150")
     queue(env, "big", idle_s=9000, size=500)
@@ -158,6 +176,68 @@ def test_a_failed_curator_run_is_recorded_and_shown_until_a_success(env, monkeyp
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "ok")
     assert auto.run(env.mem) == 0
     assert err(env) is None and hook_out(monkeypatch, capsys, env.mem) == ""
+
+
+def test_a_relative_dir_reaches_the_curator_absolute(env, monkeypatch, spawns):
+    monkeypatch.chdir(env.tmp)
+    queue(env, "s1")
+    assert auto.run(Path("mem")) == 0  # the curator runs in a temp dir: a relative --dir would point nowhere
+    assert pending.load(env.mem) == {} and f"--dir {env.mem.resolve()}" in env.calls()[0]["prompt"]
+    queue(env, "s2")
+    (env.mem / auto.LAST_FILE).unlink()
+    stop(monkeypatch, Path("mem"))
+    assert spawns[0][0][-1] == str(env.mem.resolve())
+
+
+def test_timeout_does_not_hang_on_an_orphan_holding_the_pipes(env, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "orphan")
+    monkeypatch.setenv("ENGRAM_AUTO_TIMEOUT_S", "1")
+    queue(env, "s1")
+    t0 = time.monotonic()
+    try:
+        assert auto.run(env.mem) == 1
+        assert time.monotonic() - t0 < 30
+        assert " timeout: " in err(env)
+    finally:
+        orphan = env.tmp / "calls.jsonl.orphan"
+        if orphan.exists():
+            os.kill(int(orphan.read_text()), 9)
+
+
+@pytest.mark.parametrize("sig", ["SIGTERM", "SIGHUP"])
+def test_a_signal_to_the_detached_run_is_recorded_and_kills_the_curator(env, monkeypatch, sig):
+    import signal
+
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
+    queue(env, "s1")
+    p = subprocess.Popen([sys.executable, "-m", "engram.cli", "curate", "auto", "--dir", str(env.mem)],
+                         start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pidf = env.tmp / "calls.jsonl.pid"
+    for _ in range(200):
+        if pidf.exists() and pidf.read_text():
+            break
+        time.sleep(0.05)
+    fake = int(pidf.read_text())
+    try:
+        p.send_signal(getattr(signal, sig))
+        assert p.wait(timeout=20) != 0
+        assert f" Terminated: {sig}" in (err(env) or "")
+        time.sleep(0.5)
+        with pytest.raises(ProcessLookupError):
+            os.kill(fake, 0)
+    finally:
+        for pid in (p.pid, fake):
+            try:
+                os.kill(pid, 9)
+            except ProcessLookupError:
+                pass
+
+
+def test_engram_curator_0_is_not_curator_mode(env, monkeypatch, spawns):
+    queue(env, "s1")
+    monkeypatch.setenv("ENGRAM_CURATOR", "0")
+    stop(monkeypatch, env.mem)
+    assert len(spawns) == 1 and "current" in pending.load(env.mem)
 
 
 def test_fix_links_failure_is_recorded_and_stops_before_claude(env, monkeypatch):
