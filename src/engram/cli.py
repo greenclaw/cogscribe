@@ -252,7 +252,9 @@ def main(argv=None) -> int:
                 print("\n".join(out))
             if off:
                 print(off)
-        except Exception as e:  # noqa: BLE001 — model/tokenizer load, index, a bad note, anything
+        except BaseException as e:  # model/tokenizer load, index, a bad note, a Rust panic (PanicException is a BaseException)
+            if isinstance(e, (KeyboardInterrupt, SystemExit)):
+                raise
             core = sys.modules.get("engram.core")
             hint = ""
             if core is not None and isinstance(e, core.MemoryNoteError):  # slipped past the write guard

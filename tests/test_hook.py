@@ -113,3 +113,19 @@ def test_rejections_failure_without_hits_prints_only_the_off_line(tmp_path, monk
     monkeypatch.setattr(rejections, "surface", boom)
     rc, out = _run(monkeypatch, capsys, {"prompt": "what is the capital city of France called?"}, mem)
     assert rc == 0 and out == "engram: rejection recall is OFF - RuntimeError: injected\n"
+
+
+def test_rust_panic_is_one_visible_line(tmp_path, monkeypatch, capsys):
+    import tokenizers
+
+    class PanicException(BaseException):  # pyo3_runtime.PanicException derives from BaseException
+        pass
+
+    def boom(path):
+        raise PanicException("tokenizer panicked")
+
+    monkeypatch.setattr(embed.Embedder, "_instance", None)
+    monkeypatch.setattr(embed, "_resolve", lambda: ("model.onnx", "tokenizer.json"))
+    monkeypatch.setattr(tokenizers.Tokenizer, "from_file", boom)
+    rc, out = _run(monkeypatch, capsys, {"prompt": "how is the app deployed to production?"}, _note_store(tmp_path))
+    assert rc == 0 and out == "engram: semantic recall is OFF - PanicException: tokenizer panicked\n"
