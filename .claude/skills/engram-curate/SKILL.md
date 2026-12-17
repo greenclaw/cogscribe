@@ -14,6 +14,8 @@ Turn session learnings into gated edits of an engram memory store. You adjudicat
 
 ## Flow
 
+(The Stop hook's git journal commits any leftover store change at session end; `curate apply` keeps its own provenance commit.)
+
 0. Drain the queue: `uv run engram pending list --dir <store>` — sessions the Stop hook queued since the last curation. Read each queued transcript for candidates alongside the live session. After the batch is applied (step 6), `uv run engram pending clear --dir <store> <ids...>` for the sessions you curated.
 0a. Sweep for stale memory: `uv run engram curate sweep --dir <store> --json` — read-only; prints `[]` when there is nothing. Read each candidate note (and neighbour) in full, then decide; sweep ops join the same single change-set and the same apply/gate steps as everything else. Each candidate is an object with `kind`, `key`, `name`, `path`, `lines` (the matching lines, stripped, cut to 200 chars) and:
    - `dated-lines` (+ `dates`: sorted distinct ISO dates) — when a later dated line supersedes an earlier one (or the description already follows the newer line while the body keeps the old instruction), `UPDATE` the body to drop or rewrite the stale line (git keeps history). Compatible dated incident tags stay as they are (`NOOP`).
