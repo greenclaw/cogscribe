@@ -54,8 +54,9 @@ SCRUB = {"CLAUDECODE", "TMUX", "TMUX_PANE"}
 # ...but the owner's auth and provider settings stay (names as the claude binary reads them)
 KEEP = re.compile(r"CLAUDE_CODE_(USE_|SKIP_\w*AUTH|OAUTH_|API_KEY_|CLIENT_(CERT|KEY)|PROVIDER_MANAGED_BY_HOST|HTTPS?_PROXY$"
                   r"|PROXY_|CUSTOM_HEADERS_HELPER|GATEWAY_TOKEN|HOST_AUTH|HOST_CREDS|HOST_GATEWAY|AWS_)")
-CAUSE_MAX = 150  # chars of the failure's cause in auto-error, ahead of the id lists
-IDS_SHOWN = 3  # ids named per list in auto-error
+ERR_MAX = 300  # chars of the auto-error line
+CAUSE_MIN = 60  # the cause keeps at least this much; the id lists fall back to counts before it shrinks further
+IDS_SHOWN = 3  # ids named per list in auto-error (auto.log names them all)
 TOOLS = "Read,Grep,Glob,Edit,Write,Bash"
 ALLOWED = ["Read", "Grep", "Glob", "Edit", "Write", "Bash(engram:*)"]
 
@@ -73,26 +74,32 @@ def knobs_help() -> str:
     return "environment knobs:\n" + "\n".join(f"  {k}={d}  {m}" for k, (d, m) in KNOBS.items())
 
 
-def triage(q: dict, now: float, exclude=()) -> tuple[list[str], list[str], list[str]]:
-    """(missing, over-age, selected) session ids of a queue by the run's rules: an entry whose transcript is gone is
-    missing; one queued more than ENGRAM_AUTO_MAX_AGE_S ago is over-age; of the rest, idle ones (transcript unchanged
-    for ENGRAM_AUTO_IDLE_S, fewer than GIVE_UP attempts) are selected oldest first, at most ENGRAM_AUTO_BATCH of them
-    and ENGRAM_AUTO_MAX_BYTES of transcript in total, but always the first one."""
+def triage(q: dict, now: float, exclude=()) -> tuple[list[str], list[str], list[str], list[str]]:
+    """(missing, over-age, selected, unreadable) of a queue by the run's rules: an entry queued more than
+    ENGRAM_AUTO_MAX_AGE_S ago is over-age (no stat); one whose transcript is gone is missing; one whose stat fails
+    otherwise (permission, I/O) is unreadable ("<id>: <error>"), kept and skipped; of the rest, idle ones (transcript
+    unchanged for ENGRAM_AUTO_IDLE_S, fewer than GIVE_UP attempts) are selected oldest first, at most
+    ENGRAM_AUTO_BATCH of them and ENGRAM_AUTO_MAX_BYTES of transcript in total, but always the first one."""
     max_age, idle_s = knob("ENGRAM_AUTO_MAX_AGE_S"), knob("ENGRAM_AUTO_IDLE_S")
-    missing, old, idle = [], [], []
+    missing, old, idle, unreadable = [], [], [], []
     for sid, e in q.items():
         if sid in exclude:
             continue
-        tp = e.get("transcript_path") if isinstance(e, dict) else None
-        try:
-            st = Path(tp).stat() if tp else None
-        except (FileNotFoundError, NotADirectoryError):
-            st = None  # other errors (permission, I/O) raise: the entry stays, the failure shows
-        if st is None:
+        if not isinstance(e, dict) or not e.get("transcript_path"):
             missing.append(sid)
-        elif now - float(e.get("ts") or 0) > max_age:
+            continue
+        if now - float(e.get("ts") or 0) > max_age:
             old.append(sid)
-        elif now - st.st_mtime >= idle_s and int(e.get("attempts") or 0) < GIVE_UP:
+            continue
+        try:
+            st = Path(e["transcript_path"]).stat()
+        except (FileNotFoundError, NotADirectoryError):
+            missing.append(sid)
+            continue
+        except OSError as x:
+            unreadable.append(f"{sid}: {type(x).__name__}: {x.strerror or x}")
+            continue
+        if now - st.st_mtime >= idle_s and int(e.get("attempts") or 0) < GIVE_UP:
             idle.append((st.st_mtime, sid, st.st_size))
     sel, total = [], 0
     for _, sid, size in sorted(idle)[:knob("ENGRAM_AUTO_BATCH")]:
@@ -100,7 +107,7 @@ def triage(q: dict, now: float, exclude=()) -> tuple[list[str], list[str], list[
             break
         sel.append(sid)
         total += size
-    return missing, old, sel
+    return missing, old, sel, unreadable
 
 
 def child_env() -> dict:
@@ -151,7 +158,7 @@ def maybe_spawn(mem_dir, session_id) -> str:
                 return "recent"
         except FileNotFoundError:
             pass
-        if not triage(pending.load(d), time.time(), exclude={str(session_id)})[2]:
+        if not triage(pending.load(d), time.time(), exclude={str(session_id)})[2]:  # unreadable ones: skipped
             return "nothing"
         if not _locks_free(d):
             return "busy"
@@ -284,18 +291,20 @@ def _run_locked(d: Path, log: list[str]) -> bool:
 
     before = time.time()  # entries queued after this were re-queued by a new Stop: the curator's clear keeps them
     q = pending.load(d)
-    missing, old, ids = triage(q, before)
+    missing, old, ids, unreadable = triage(q, before)
     for what, gone in (("a missing transcript", missing), ("queued over ENGRAM_AUTO_MAX_AGE_S ago", old)):
         if gone:
             pending.clear(d, gone)
             log.append(f"dropped {len(gone)} queued session(s): {what}")
+    if unreadable:  # kept in the queue (it ages out); the run curates the rest, then fails naming them
+        log.append(f"skipped {len(unreadable)} unreadable transcript(s): {'; '.join(unreadable)}")
     if not ids:
         log.append("nothing idle to curate")
         print(log[-1])
+        _unreadable_fails(unreadable)
         return False
     log.append(f"selected {len(ids)}: {' '.join(ids)}")
-    if top := journal.nested(d):  # curate apply refuses it: never let Claude read (and clear) for nothing
-        raise RunFailed("nested", f"{d} is inside repo {top}: curate apply refuses a nested store")
+    _refuse_nested(d)  # apply's own check (CurateError): never let Claude read, and clear, for a store it refuses
     c = fix_links(d, show=lambda s: None)  # CurateError: a run failure, and no Claude call
     log.append(f"fix-links: fixed {c['fixed']} link(s) in {c['notes']} note(s)"
                + "".join(f"; skipped, not parsed: {s}" for s in c["skipped"]))
@@ -316,23 +325,43 @@ def _run_locked(d: Path, log: list[str]) -> bool:
         reason = str(res.get("subtype") or "is_error")
     else:
         reason = "uncleared" if left else ""
+    rest = [i for i in left if i not in gave_up]
+    lists = [(label, x) for label, x in (("gave up on", gave_up), ("not cleared:", rest)) if x]
+    log.extend(f"{label} {' '.join(x)}" for label, x in lists)  # every id; auto-error names at most IDS_SHOWN
     if reason:
-        # the cause first (capped), then each id once and capped: five 36-char UUIDs would push it past the cut
         cause = (f"claude killed after {knob('ENGRAM_AUTO_TIMEOUT_S')} s" if rc is None
                  else (res or {}).get("result") or err.strip() or out.strip())  # the head: CLI errors lead
-        parts = [" ".join(str(cause).split())[:CAUSE_MAX]]
-        if gave_up:
-            parts.append(f"gave up on {_ids(gave_up)}")
-        if rest := [i for i in left if i not in gave_up]:
-            parts.append(f"not cleared: {_ids(rest)}")
-        raise RunFailed(reason, "; ".join(parts))
+        raise RunFailed(reason, _message(reason, " ".join(str(cause).split()), lists))
     print(f"curated {len(ids)} session(s): {' '.join(ids)}")
+    _unreadable_fails(unreadable)
     return True
+
+
+def _refuse_nested(d: Path) -> None:
+    from engram.curate import _refuse_nested
+
+    _refuse_nested(d)
+
+
+def _unreadable_fails(unreadable: list[str]) -> None:
+    if unreadable:
+        raise RunFailed("unreadable", "; ".join(unreadable))
+
+
+def _message(reason: str, cause: str, lists) -> str:
+    """The auto-error message within ERR_MAX: the cause, then each id list (3 ids, then '(+N more, see auto.log)');
+    when the lists would leave the cause under CAUSE_MIN, they shrink to counts; the cause takes what is left."""
+    room = ERR_MAX - len(f"{journal.utc_now()} {reason}: ")
+    for named in (True, False):
+        tail = "".join(f"; {label} {_ids(x) if named else f'{len(x)} session(s) (see auto.log)'}" for label, x in lists)
+        if room - len(tail) >= CAUSE_MIN:
+            break
+    return cause[:max(room - len(tail), 0)] + tail
 
 
 def _ids(ids: list[str]) -> str:
     more = len(ids) - IDS_SHOWN
-    return " ".join(ids[:IDS_SHOWN]) + (f" (+{more} more)" if more > 0 else "")
+    return " ".join(ids[:IDS_SHOWN]) + (f" (+{more} more, see auto.log)" if more > 0 else "")
 
 
 def _log(d: Path, started: str, lines: list[str]) -> None:

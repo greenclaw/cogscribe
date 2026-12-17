@@ -32,7 +32,7 @@ if mode in ("sleep", "orphan"):
     open(os.environ["FAKE_CLAUDE_LOG"] + ".pid", "w").write(str(os.getpid()))
     time.sleep(60)
 if mode == "exit":
-    print("boom", file=sys.stderr)
+    print(os.environ.get("FAKE_CLAUDE_ERR", "boom"), file=sys.stderr)
     sys.exit(3)
 if mode == "applyfail":  # an apply the curator cannot fix: per the prompt, nothing is cleared
     from engram.cli import main
@@ -264,7 +264,25 @@ def test_the_cause_survives_the_cut_with_five_uuid_ids(env, monkeypatch):
     auto.run(env.mem)
     assert auto.run(env.mem) == 1
     e = err(env)
-    assert len(e) <= 301 and " exit 3: boom; gave up on " in e and "(+2 more)" in e
+    assert len(e) <= 301 and " exit 3: boom; gave up on " in e and "(+2 more, see auto.log)" in e
+
+
+def test_a_long_cause_never_cuts_the_id_counts_and_the_log_names_every_id(env, monkeypatch):
+    import uuid
+
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "exit")
+    monkeypatch.setenv("FAKE_CLAUDE_ERR", "E" * 200)
+    ids = [str(uuid.uuid4()) for _ in range(5)]
+    for i, sid in enumerate(ids):
+        queue(env, sid, idle_s=9000 - i)
+    assert auto.run(env.mem) == 1
+    first = err(env)
+    assert len(first) <= 301 and first.rstrip().endswith("(+2 more, see auto.log)") and "; not cleared: " in first
+    assert auto.run(env.mem) == 1
+    e = err(env)
+    assert len(e) <= 301 and e.rstrip().endswith("(+2 more, see auto.log)") and "; gave up on " in e
+    log = (env.mem / auto.LOG_FILE).read_text()
+    assert f"gave up on {' '.join(ids)}" in log and f"not cleared: {' '.join(ids)}" in log
 
 
 def test_apply_failure_leaves_the_ids_queued_and_fails_the_run(env, monkeypatch):
@@ -280,7 +298,24 @@ def test_nested_store_fails_before_claude(env):
     subprocess.run(["git", "init", "-q", str(env.tmp)], check=True)
     queue(env, "s1")
     assert auto.run(env.mem) == 1
-    assert " nested: " in err(env) and env.calls() == [] and "s1" in pending.load(env.mem)
+    assert " CurateError: " in err(env) and "is inside repo" in err(env)
+    assert env.calls() == [] and "s1" in pending.load(env.mem)
+
+
+def test_nested_store_without_notes_fails_before_claude(env):
+    (env.mem / "a.md").unlink()
+    (env.mem / "MEMORY.md").write_text("# index\n")
+    subprocess.run(["git", "init", "-q", str(env.tmp)], check=True)
+    queue(env, "s1")
+    assert auto.run(env.mem) == 1
+    assert "is inside repo" in err(env) and env.calls() == []
+
+
+def test_unreadable_git_state_fails_before_claude(env):
+    (env.mem / ".git").write_text("gitdir: /nonexistent/elsewhere\n")
+    queue(env, "s1")
+    assert auto.run(env.mem) == 1
+    assert " CurateError: cannot read the git state" in err(env) and env.calls() == []
 
 
 def test_a_session_re_queued_mid_run_survives_the_curators_clear(env, monkeypatch):
@@ -290,19 +325,39 @@ def test_a_session_re_queued_mid_run_survives_the_curators_clear(env, monkeypatc
     assert "attempts" not in pending.load(env.mem)["s1"]  # still queued for its later turns, no failed attempt
 
 
-def test_unreadable_transcript_fails_the_run_and_keeps_the_entry(env):
-    t = queue(env, "s1")
+@pytest.fixture
+def unreadable(env):
+    """Queue s-locked with a transcript inside a mode-000 dir (stat raises PermissionError)."""
+    t = queue(env, "s-locked")
     locked = env.tmp / "locked"
     locked.mkdir()
     moved = locked / t.name
     t.rename(moved)
-    pending.add(env.mem, "s1", str(moved))
+    q = pending.load(env.mem)
+    q["s-locked"]["transcript_path"] = str(moved)
+    pending._save(env.mem, q)
     locked.chmod(0)
-    try:
-        assert auto.run(env.mem) == 1
-        assert " PermissionError: " in err(env) and "s1" in pending.load(env.mem)
-    finally:
-        locked.chmod(0o755)
+    yield
+    locked.chmod(0o755)
+
+
+def test_an_unreadable_transcript_is_kept_named_and_the_rest_curated(env, unreadable, monkeypatch, spawns):
+    queue(env, "s-ok")
+    assert auto.run(env.mem) == 1
+    assert "s-ok" not in pending.load(env.mem) and "s-locked" in pending.load(env.mem)
+    assert " unreadable: s-locked: PermissionError" in err(env)
+    assert len(env.calls()) == 1
+    (env.mem / auto.LAST_FILE).unlink()
+    queue(env, "s-ok2")
+    assert stop(monkeypatch, env.mem) == 0 and len(spawns) == 1  # the trigger skips the entry, never fails on it
+
+
+def test_an_unreadable_transcript_over_age_is_dropped(env, unreadable, monkeypatch):
+    q = pending.load(env.mem)
+    q["s-locked"]["ts"] = time.time() - 3 * 86400
+    pending._save(env.mem, q)
+    assert auto.run(env.mem) == 0
+    assert pending.load(env.mem) == {} and err(env) is None
 
 
 def test_the_spawn_ignores_modules_in_the_hook_cwd(env, monkeypatch, spawns, tmp_path):
