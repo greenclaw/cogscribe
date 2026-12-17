@@ -15,6 +15,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -103,8 +104,11 @@ def retired_identifier(r, hit_name: str, hit_path: Path, rel: str | None = None)
     default its file name)."""
     text = hit_path.read_text(encoding="utf-8")
     own_end = _front_end(text) if hit_path == Path(r.path) else None
+    index = hit_path.name == INDEX_FILE
     hits = [(i, ln.strip(), ids) for i, ln in scan_lines(text)
             if not (own_end is not None and (i <= own_end or OWN_STATEMENT.search(ln)))
+            # link targets cut first: a slug like old-host-decommissioned.md is no statement
+            and not (index and OWN_STATEMENT.search(INDEX_LINK.sub("]", ln)) and _links_to(hit_path.parent, ln, r.path))
             and (ids := matched_ids(ln, r.retires))]
     if not hits:
         return None
@@ -120,6 +124,17 @@ def retired_identifier(r, hit_name: str, hit_path: Path, rel: str | None = None)
 
 # A MEMORY.md line's markdown link target file: [Title](file.md), (<my file.md>), (file.md "title" or 'title'); an #anchor is ignored.
 INDEX_LINK = re.compile(r"\]\(\s*(?:<([^<>\n]+?\.md)(?:#[^<>\n]*)?>|([^()\s#<>]+\.md)(?:#[^()\s]*)?)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")
+
+
+def _links_to(mem_dir: Path, ln: str, note_path) -> bool:
+    """An index line whose [..](file.md) targets are all note_path (by inode, as index-invalid; a missing target is
+    no match): the recording note's own index entry, whose statement line ("X disabled") is skipped like its body's.
+    A line also linking another note is that note's claim too, so it stays a hit."""
+    targets = INDEX_LINK.findall(ln)
+    try:
+        return bool(targets) and all(os.path.samefile(mem_dir / unquote(a or b), note_path) for a, b in targets)
+    except OSError:  # a missing target (or a URL)
+        return False
 
 
 def _ref(n) -> dict:
@@ -226,8 +241,13 @@ def ack(mem_dir, keys) -> int:
     return len(acks)
 
 
-def sweep(mem_dir, subject: bool = False) -> list[dict]:
-    """All un-acked candidates; retired-subject (recall, the model) only with subject=True. Raises FileNotFoundError (no store) / MemoryNoteError (bad note)."""
+# An --ack KEY: a whole candidate key (_h/_key hexdigest); a prefix or a typo is refused, never stored.
+KEY = re.compile(r"[0-9a-f]{64}")
+
+
+def sweep(mem_dir, subject: bool = False, include_acked: bool = False) -> list[dict]:
+    """All un-acked candidates (all with include_acked=True: --ack names what it hides); retired-subject (recall,
+    the model) only with subject=True. Raises FileNotFoundError (no store) / MemoryNoteError (bad note)."""
     mem_dir = Path(mem_dir)
     if not mem_dir.is_dir():
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
@@ -259,6 +279,8 @@ def sweep(mem_dir, subject: bool = False) -> list[dict]:
     except BaseException as e:  # model/tokenizer/index, a Rust panic (PanicException): drops only this kind
         print(f"engram curate sweep: retired-subject skipped - {type(e).__name__}: {' '.join(str(e).split())[:300]}",
               file=sys.stderr)
+    if include_acked:
+        return out
     acked = load_acks(mem_dir)
     return [c for c in out if c["key"] not in acked]
 

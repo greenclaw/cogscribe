@@ -99,6 +99,27 @@ def test_guard_never_blocks_on_its_own_failure(monkeypatch, capsys, payload):
     assert _check(monkeypatch, capsys, payload)[0] == 0
 
 
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_check_note_help_prints_usage(monkeypatch, capsys, flag):
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    with pytest.raises(SystemExit) as e:
+        main(["check-note", flag])
+    out = capsys.readouterr()
+    assert e.value.code == 0 and "usage: engram check-note" in out.out and "stdin" in out.out and out.err == ""
+
+
+def test_check_note_with_other_args_stays_on_the_hook_path(monkeypatch, capsys):
+    assert _check_argv(monkeypatch, capsys, "{}", ["check-note"]) == (0, "", "")
+    assert _check_argv(monkeypatch, capsys, "{}", ["check-note", "--dir", "x"]) == (0, "", "")
+
+
+def _check_argv(monkeypatch, capsys, payload, argv):
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    rc = main(argv)
+    cap = capsys.readouterr()
+    return rc, cap.out, cap.err
+
+
 def test_kill_switch_silences_the_guard(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("ENGRAM_DISABLE", "1")
     assert _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", BAD_COLON)) == (0, "", "")
