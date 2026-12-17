@@ -16,11 +16,16 @@ from pathlib import Path
 
 import numpy as np
 
+from engram import rejections
 from engram.core import INDEX_FILE, note_importance, parse_note, recency_decay, score
 from engram.embed import Embedder
 
 INDEX_DIR = ".engram"
 BODY_HEAD = 500  # chars of body embedded alongside the description
+# Index layout version + the rejection-marker regex digest, stamped on every meta.json row: an index from
+# older code or another regex is stale, so it rebuilds once (vector reuse embeds only the new rows).
+# ponytail: per-row, not a top-level key — meta.json stays a list the previous release can still read.
+INDEX_STAMP = f"3:{rejections.REGEX_SHA}"
 
 # Abstention floor on RAW cosine: drop hits below it so an unrelated query returns nothing rather than
 # a confidently-wrong top hit. Conservative by design — bge-m3's relevant/irrelevant cosine bands
@@ -139,7 +144,12 @@ def _build(mem_dir: Path, reuse: bool = True) -> int:
     # stat() BEFORE reading/embedding: an edit landing during the multi-second embed then differs
     # from the recorded fingerprint, so the next staleness check catches it (edit-during-rebuild race).
     snap = [(p.stat(), parse_note(p)) for p in _iter_notes(mem_dir)]
-    texts = [_embed_text(n) for _, n in snap]
+    # One row per note, plus one per rejection line (kind 'rejection', excluded from normal recall).
+    rows_src = []  # (stat, note, embedded text, rejection line or None)
+    for st, n in snap:
+        rows_src.append((st, n, _embed_text(n), None))
+        rows_src += [(st, n, f"{n.name}: {line}", line) for line in rejections.lines(n)]
+    texts = [t for _, _, t, _ in rows_src]
     keys = [_text_key(t) for t in texts]
     d, npy, metaf = _paths(mem_dir)
     d.mkdir(parents=True, exist_ok=True)
@@ -153,20 +163,24 @@ def _build(mem_dir: Path, reuse: bool = True) -> int:
     vecs = np.stack(rows).astype(np.float32) if rows else np.zeros((0, 1024), dtype=np.float32)
 
     meta = []
-    for (st, n), key, row in zip(snap, keys, vecs):
+    for (st, n, text, line), key, row in zip(rows_src, keys, vecs):
         updated = n.updated or date.fromtimestamp(st.st_mtime)
         meta.append({
             "path": str(n.path),
             "name": n.name,
-            "description": n.description,
+            "description": n.description if line is None else line,
             "type": n.type,
             "importance": note_importance(n),
             "updated": updated.isoformat(),
-            "invalidated": bool(n.invalidated_by),
+            # A rejection row reads as invalidated to a release without `kind`, whose recall skips it, so an
+            # older binary on an upgraded index never prints it as a hit (new code selects rows by `kind`).
+            "invalidated": bool(n.invalidated_by) or line is not None,
             "mtime_ns": st.st_mtime_ns,
             "size": st.st_size,
             "key": key,
             "vsha": _row_sha(row),
+            "v": INDEX_STAMP,
+            **({} if line is None else {"kind": "rejection", "text": text}),
         })
     _atomic_write(npy, lambda f: np.save(f, vecs))
     _atomic_write(metaf, lambda f: f.write(json.dumps(meta, ensure_ascii=False, indent=0).encode("utf-8")))
@@ -198,35 +212,56 @@ def _is_stale(mem_dir: Path) -> bool:
         meta = json.loads(metaf.read_text())
     except (ValueError, OSError):
         return True
+    if any(m.get("v") != INDEX_STAMP for m in meta):  # older layout or marker regex: rebuild once
+        return True
     recorded = {m["path"]: [m.get("mtime_ns"), m.get("size")] for m in meta}
     return recorded != _fingerprint(mem_dir)
 
 
-def recall(mem_dir, query: str, k: int = 5, now: date | None = None, floor: float | None = None) -> list[Hit]:
+class Hits(list):
+    """recall's result: a plain list of Hit, plus the query's raw cosine with every index row, so the hook
+    ranks the rejection rows without embedding the prompt twice."""
+
+    def __init__(self, hits=(), cos=None, meta=()):
+        super().__init__(hits)
+        self.cos = np.zeros(0, dtype=np.float32) if cos is None else cos
+        self.meta = list(meta)
+
+    def rejections(self) -> list[tuple[float, dict]]:
+        """(raw cosine, row) for each rejection row."""
+        return [(float(self.cos[i]), m) for i, m in enumerate(self.meta) if m.get("kind") == "rejection"]
+
+
+def recall(mem_dir, query: str, k: int = 5, now: date | None = None, floor: float | None = None) -> Hits:
     """Return top-k L2 hits (id + description, NOT bodies) ranked by recency×importance×relevance.
     Auto-rebuilds the index first if the markdown source has drifted (added/edited/deleted notes).
-    Abstains (drops hits below `floor` raw cosine) so an unrelated query returns [] not a wrong hit."""
+    Abstains (drops hits below `floor` raw cosine) so an unrelated query returns [] not a wrong hit.
+    Rejection rows never rank as hits; `Hits.rejections()` scores them against the query."""
     now = now or date.today()
     floor = _env_floor() if floor is None else floor
     mem_dir = Path(mem_dir)
     _ensure_fresh(mem_dir)  # raises FileNotFoundError on a nonexistent dir — no ghost store
     mat, meta = _load(mem_dir)
     if not meta:
-        return []
+        return Hits()
 
     q = Embedder().encode([query])[0]
     cos = mat @ q  # both L2-normalized → dot product is cosine
+    notes = [i for i, m in enumerate(meta) if m.get("kind") != "rejection"]
+    if not notes:
+        return Hits([], cos, meta)
 
     # Generative Agents min-max normalize each component to [0,1] before the weighted sum. Raw cosine
     # for related text sits in a compressed band (~0.4–0.7), so without this the importance/recency
     # terms would dominate ranking (note-type would outrank query match). Normalizing gives relevance
     # its full dynamic range; importance/recency stay honest tiebreakers. `relevance` on the Hit keeps
     # the raw cosine (interpretable); scoring uses the normalized value.
-    lo, hi = float(cos.min()), float(cos.max())
+    lo, hi = float(cos[notes].min()), float(cos[notes].max())
     rng = hi - lo
 
     hits = []
-    for i, m in enumerate(meta):
+    for i in notes:
+        m = meta[i]
         if m.get("invalidated"):  # superseded by a curator INVALIDATE — never surface it
             continue
         rel_norm = (float(cos[i]) - lo) / rng if rng > 1e-9 else 1.0
@@ -243,4 +278,4 @@ def recall(mem_dir, query: str, k: int = 5, now: date | None = None, floor: floa
         )
     hits = [h for h in hits if h.relevance >= floor]  # abstention: drop weakly-related notes
     hits.sort(key=lambda h: h.score, reverse=True)
-    return hits[:k]
+    return Hits(hits[:k], cos, meta)
