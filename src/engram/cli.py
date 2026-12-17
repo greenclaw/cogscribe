@@ -222,6 +222,8 @@ def main(argv=None) -> int:
     ppc = pps.add_parser("clear", help="drop queued sessions (all, or the given session ids)")
     ppc.add_argument("--dir", default=None)
     ppc.add_argument("ids", nargs="*", help="session ids to drop (default: all)")
+    ppc.add_argument("--before", type=float, default=None, metavar="TS",
+                     help="drop only entries queued at or before this epoch time (later re-queues stay)")
 
     pc = sub.add_parser("curate", help="apply a Claude-produced change-set (validated, git-committed)")
     pcs = pc.add_subparsers(dest="curate_cmd", required=True)
@@ -393,7 +395,7 @@ def main(argv=None) -> int:
         if args.pending_cmd == "list":
             print(json.dumps(pending.load(args.dir), ensure_ascii=False, indent=2))
         else:  # clear
-            print(f"cleared {pending.clear(args.dir, args.ids or None)}")
+            print(f"cleared {pending.clear(args.dir, args.ids or None, before=args.before)}")
     elif args.cmd == "curate" and args.curate_cmd == "sweep":
         import json
         import sys

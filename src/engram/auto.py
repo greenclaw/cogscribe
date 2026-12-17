@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -50,6 +51,11 @@ DRAIN_S = 10  # after a kill, read the curator's pipes this long at most (an orp
 # SessionStart/Stop as the owner's session, and Claude Code's session/messaging variables belong to that session too
 SCRUB_PREFIXES = ("AGENTDECK_", "CLAUDE_CODE_")
 SCRUB = {"CLAUDECODE", "TMUX", "TMUX_PANE"}
+# ...but the owner's auth and provider settings stay (names as the claude binary reads them)
+KEEP = re.compile(r"CLAUDE_CODE_(USE_|SKIP_\w*AUTH|OAUTH_|API_KEY_|CLIENT_(CERT|KEY)|PROVIDER_MANAGED_BY_HOST|HTTPS?_PROXY$"
+                  r"|PROXY_|CUSTOM_HEADERS_HELPER|GATEWAY_TOKEN|HOST_AUTH|HOST_CREDS|HOST_GATEWAY|AWS_)")
+CAUSE_MAX = 150  # chars of the failure's cause in auto-error, ahead of the id lists
+IDS_SHOWN = 3  # ids named per list in auto-error
 TOOLS = "Read,Grep,Glob,Edit,Write,Bash"
 ALLOWED = ["Read", "Grep", "Glob", "Edit", "Write", "Bash(engram:*)"]
 
@@ -80,8 +86,8 @@ def triage(q: dict, now: float, exclude=()) -> tuple[list[str], list[str], list[
         tp = e.get("transcript_path") if isinstance(e, dict) else None
         try:
             st = Path(tp).stat() if tp else None
-        except OSError:
-            st = None
+        except (FileNotFoundError, NotADirectoryError):
+            st = None  # other errors (permission, I/O) raise: the entry stays, the failure shows
         if st is None:
             missing.append(sid)
         elif now - float(e.get("ts") or 0) > max_age:
@@ -99,7 +105,8 @@ def triage(q: dict, now: float, exclude=()) -> tuple[list[str], list[str], list[
 
 def child_env() -> dict:
     """The curator's environment: this one minus the owner's session identity, plus ENGRAM_CURATOR=1."""
-    env = {k: v for k, v in os.environ.items() if k not in SCRUB and not k.startswith(SCRUB_PREFIXES)}
+    env = {k: v for k, v in os.environ.items()
+           if KEEP.match(k) or (k not in SCRUB and not k.startswith(SCRUB_PREFIXES))}
     return {**env, "ENGRAM_CURATOR": "1"}
 
 
@@ -148,7 +155,8 @@ def maybe_spawn(mem_dir, session_id) -> str:
             return "nothing"
         if not _locks_free(d):
             return "busy"
-        subprocess.Popen([sys.executable, "-m", "engram.cli", "curate", "auto", "--dir", str(d)],
+        # -P: no hook-cwd (the session's project) on sys.path, so a project's json.py or engram/ is never imported
+        subprocess.Popen([sys.executable, "-P", "-m", "engram.cli", "curate", "auto", "--dir", str(d)],
                          start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, close_fds=True)
         return "spawned"
@@ -165,7 +173,7 @@ def skill_text() -> str:
     return files("engram").joinpath("skills/engram-curate/SKILL.md").read_text(encoding="utf-8")
 
 
-def prompt(store: Path, q: dict, ids: list[str]) -> str:
+def prompt(store: Path, q: dict, ids: list[str], before: float) -> str:
     s = shlex.quote(str(store))
     sessions = "\n".join(f"  - {sid}: {q[sid]['transcript_path']}" for sid in ids)
     return (f"{skill_text()}\n\n---\n\n# This run\n\n"
@@ -175,11 +183,13 @@ def prompt(store: Path, q: dict, ids: list[str]) -> str:
             f"does not apply:\n{sessions}\n"
             "- fix-links already ran for this store in this run.\n"
             "- Write the change-set JSON in the current directory (a temp dir), not in the store.\n"
-            f"- When done, run `engram pending clear --dir {s} {' '.join(map(shlex.quote, ids))}` for EVERY selected "
-            "session you read, including those that yielded only NOOP.\n")
+            "- Clear the sessions only after `engram curate apply` exited 0 for this batch (run it also when every op "
+            f"is NOOP): then run `engram pending clear --dir {s} --before {before:.6f} {' '.join(map(shlex.quote, ids))}` "
+            "for EVERY selected session you read, including those that yielded only NOOP. If apply failed and you "
+            "could not fix it, clear nothing: the sessions stay queued, and say why in your final message.\n")
 
 
-def _claude(store: Path, q: dict, ids: list[str]) -> tuple[int | None, str, str, dict | None]:
+def _claude(store: Path, q: dict, ids: list[str], before: float) -> tuple[int | None, str, str, dict | None]:
     """One headless curator: (exit code, None on timeout; stdout; stderr; the parsed JSON result or None)."""
     # the prompt goes on stdin: as an argument, its leading "---" (the skill's frontmatter) reads as an option
     cmd = ["claude", "-p", "--output-format", "json",
@@ -191,7 +201,7 @@ def _claude(store: Path, q: dict, ids: list[str]) -> tuple[int | None, str, str,
         proc = subprocess.Popen(cmd, cwd=cwd, env=child_env(), stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         try:
-            out, err = proc.communicate(prompt(store, q, ids), timeout=knob("ENGRAM_AUTO_TIMEOUT_S"))
+            out, err = proc.communicate(prompt(store, q, ids, before), timeout=knob("ENGRAM_AUTO_TIMEOUT_S"))
             rc = proc.returncode
         except subprocess.TimeoutExpired:
             out, err = _kill(proc)
@@ -272,8 +282,9 @@ def _run_locked(d: Path, log: list[str]) -> bool:
     """The run body: True when it curated, False when nothing was idle; raises on any failure."""
     from engram.curate import fix_links
 
+    before = time.time()  # entries queued after this were re-queued by a new Stop: the curator's clear keeps them
     q = pending.load(d)
-    missing, old, ids = triage(q, time.time())
+    missing, old, ids = triage(q, before)
     for what, gone in (("a missing transcript", missing), ("queued over ENGRAM_AUTO_MAX_AGE_S ago", old)):
         if gone:
             pending.clear(d, gone)
@@ -283,24 +294,20 @@ def _run_locked(d: Path, log: list[str]) -> bool:
         print(log[-1])
         return False
     log.append(f"selected {len(ids)}: {' '.join(ids)}")
+    if top := journal.nested(d):  # curate apply refuses it: never let Claude read (and clear) for nothing
+        raise RunFailed("nested", f"{d} is inside repo {top}: curate apply refuses a nested store")
     c = fix_links(d, show=lambda s: None)  # CurateError: a run failure, and no Claude call
     log.append(f"fix-links: fixed {c['fixed']} link(s) in {c['notes']} note(s)"
                + "".join(f"; skipped, not parsed: {s}" for s in c["skipped"]))
-    rc, out, err, res = _claude(d, q, ids)
+    rc, out, err, res = _claude(d, q, ids, before)
     log.append(f"claude: exit {rc}, " + (f"{res.get('subtype')}, {res.get('num_turns')} turns" if res else "no result")
                + f"\n{(out + err)[-LOG_TAIL:]}")
     after = pending.load(d)
     # a session a new Stop re-queued during the run (new ts) was cleared and is queued again: not a failure
     left = [i for i in ids if isinstance(after.get(i), dict) and after[i].get("ts") == q[i].get("ts")]
     gave_up = pending.bump(d, left, GIVE_UP) if left else []
-    problems = []
-    if gave_up:
-        problems.append(f"gave up on {' '.join(gave_up)}")
-    if left:
-        problems.append(f"not cleared: {' '.join(left)}")
     if rc is None:
         reason = "timeout"
-        problems.append(f"claude killed after {knob('ENGRAM_AUTO_TIMEOUT_S')} s")
     elif rc != 0:
         reason = f"exit {rc}"
     elif res is None:
@@ -310,10 +317,22 @@ def _run_locked(d: Path, log: list[str]) -> bool:
     else:
         reason = "uncleared" if left else ""
     if reason:
-        detail = (res or {}).get("result") or (err.strip() or out.strip())[:300]  # the head: CLI errors lead
-        raise RunFailed(reason, "; ".join([*problems, " ".join(str(detail).split())]))
+        # the cause first (capped), then each id once and capped: five 36-char UUIDs would push it past the cut
+        cause = (f"claude killed after {knob('ENGRAM_AUTO_TIMEOUT_S')} s" if rc is None
+                 else (res or {}).get("result") or err.strip() or out.strip())  # the head: CLI errors lead
+        parts = [" ".join(str(cause).split())[:CAUSE_MAX]]
+        if gave_up:
+            parts.append(f"gave up on {_ids(gave_up)}")
+        if rest := [i for i in left if i not in gave_up]:
+            parts.append(f"not cleared: {_ids(rest)}")
+        raise RunFailed(reason, "; ".join(parts))
     print(f"curated {len(ids)} session(s): {' '.join(ids)}")
     return True
+
+
+def _ids(ids: list[str]) -> str:
+    more = len(ids) - IDS_SHOWN
+    return " ".join(ids[:IDS_SHOWN]) + (f" (+{more} more)" if more > 0 else "")
 
 
 def _log(d: Path, started: str, lines: list[str]) -> None:

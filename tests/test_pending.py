@@ -105,6 +105,14 @@ def test_cli_add_missing_dir_exits_zero_no_ghost(tmp_path, monkeypatch):
     assert not (tmp_path / "nope").exists()
 
 
+def test_clear_before_keeps_entries_queued_later(mem):
+    pending.add(mem, "s1", "/a")
+    cut = pending.load(mem)["s1"]["ts"]
+    pending.add(mem, "s2", "/b")
+    assert pending.clear(mem, ["s1", "s2"], before=cut) == 1
+    assert set(pending.load(mem)) == {"s2"}
+
+
 def test_cli_list_and_clear(mem, capsys):
     pending.add(mem, "s1", "/a")
     assert main(["pending", "list", "--dir", str(mem)]) == 0

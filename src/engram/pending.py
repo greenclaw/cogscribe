@@ -84,11 +84,16 @@ def bump(mem_dir, session_ids, give_up: int) -> list[str]:
         return dropped
 
 
-def clear(mem_dir, session_ids=None) -> int:
-    """Drop the given session ids (or everything). Returns how many were removed."""
+def clear(mem_dir, session_ids=None, before: float | None = None) -> int:
+    """Drop the given session ids (or everything); with `before`, only entries queued (ts) at or before it, so a
+    session a new Stop re-queued after that stays. Returns how many were removed."""
+    def drop(v) -> bool:
+        return before is None or not isinstance(v, dict) or float(v.get("ts") or 0) <= before
+
     with _locked(mem_dir):
         q = load(mem_dir)
-        keep = {} if session_ids is None else {k: v for k, v in q.items() if k not in set(session_ids)}
+        ids = set(q) if session_ids is None else set(session_ids)
+        keep = {k: v for k, v in q.items() if k not in ids or not drop(v)}
         removed = len(q) - len(keep)
         if removed:
             _save(mem_dir, keep)

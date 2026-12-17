@@ -34,6 +34,16 @@ if mode in ("sleep", "orphan"):
 if mode == "exit":
     print("boom", file=sys.stderr)
     sys.exit(3)
+if mode == "applyfail":  # an apply the curator cannot fix: per the prompt, nothing is cleared
+    from engram.cli import main
+    store = re.findall(r"--dir (\S+)`", prompt)[-1]
+    open("cs.json", "w").write('{{"changes": [{{"op": "BOGUS"}}]}}')  # the cwd: the run's temp dir
+    assert main(["curate", "apply", "cs.json", "--dir", store]) != 0
+if mode == "requeue":  # the owner resumes s1 mid-run (a new Stop) before the curator clears it
+    from engram import pending
+    store = re.findall(r"--dir (\S+)`", prompt)[-1]
+    pending.add(store, "s1", os.environ["FAKE_CLAUDE_LOG"])
+    mode = "ok"
 if mode == "ok":  # the run's own clear command: the last one in the prompt (the skill text names a generic one)
     from engram.cli import main
     main(shlex.split(re.findall(r"`(engram pending clear [^`]*)`", prompt)[-1])[1:])
@@ -123,15 +133,18 @@ def test_idle_sessions_one_call_oldest_first_within_the_batch_cap(env, monkeypat
 
 def test_the_owner_session_identity_never_reaches_the_curator(env, monkeypatch):
     owner = ["AGENTDECK_INSTANCE_ID", "AGENTDECK_PROFILE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
-             "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDECODE", "TMUX", "TMUX_PANE"]
-    for k in owner:
-        monkeypatch.setenv(k, "owner")
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "kept")  # auth and the rest pass through
+             "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_ENTRYPOINT",
+             "CLAUDE_CODE_SESSIONS_OAUTH_TOKEN", "CLAUDECODE", "TMUX", "TMUX_PANE"]
+    auth = ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+            "CLAUDE_CODE_SKIP_BEDROCK_AUTH", "CLAUDE_CODE_API_KEY_HELPER_TTL_MS", "CLAUDE_CODE_CLIENT_CERT",
+            "CLAUDE_CODE_HTTPS_PROXY", "ANTHROPIC_BASE_URL"]
+    for k in owner + auth:
+        monkeypatch.setenv(k, "x")
     queue(env, "s1")
     assert auto.run(env.mem) == 0
     [call] = env.calls()
     assert not set(owner) & set(call["env"]) and call["curator"] == "1"
-    assert {"PATH", "HOME", "ANTHROPIC_BASE_URL"} <= set(call["env"])
+    assert {"PATH", "HOME", *auth} <= set(call["env"])  # auth and provider settings pass through
 
 
 def test_byte_cap_stops_the_batch_but_a_bigger_one_goes_alone(env, monkeypatch):
@@ -158,8 +171,9 @@ def test_a_held_lock_is_busy_exit_zero_and_no_error(env, which, capsys):
 
 
 @pytest.mark.parametrize("mode,reason", [
-    ("exit", "exit 3: not cleared: s1; boom"), ("is_error", "error_max_turns: "), ("noclear", "uncleared: not cleared: s1"),
-    ("sleep", "timeout: not cleared: s1; claude killed after 1 s"),
+    ("exit", "exit 3: boom; not cleared: s1"), ("is_error", "error_max_turns: "),
+    ("noclear", "uncleared: curator says done; not cleared: s1"),
+    ("sleep", "timeout: claude killed after 1 s; not cleared: s1"),
 ])
 def test_a_failed_curator_run_is_recorded_and_shown_until_a_success(env, monkeypatch, capsys, mode, reason):
     monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
@@ -240,6 +254,71 @@ def test_engram_curator_0_is_not_curator_mode(env, monkeypatch, spawns):
     assert len(spawns) == 1 and "current" in pending.load(env.mem)
 
 
+def test_the_cause_survives_the_cut_with_five_uuid_ids(env, monkeypatch):
+    import uuid
+
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "exit")
+    ids = [str(uuid.uuid4()) for _ in range(5)]
+    for i, sid in enumerate(ids):
+        queue(env, sid, idle_s=9000 - i)
+    auto.run(env.mem)
+    assert auto.run(env.mem) == 1
+    e = err(env)
+    assert len(e) <= 301 and " exit 3: boom; gave up on " in e and "(+2 more)" in e
+
+
+def test_apply_failure_leaves_the_ids_queued_and_fails_the_run(env, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "applyfail")
+    queue(env, "s1")
+    assert auto.run(env.mem) == 1
+    assert " uncleared: " in err(env) and pending.load(env.mem)["s1"]["attempts"] == 1
+    prompt = env.calls()[0]["prompt"]
+    assert "only after `engram curate apply` exited 0" in prompt
+
+
+def test_nested_store_fails_before_claude(env):
+    subprocess.run(["git", "init", "-q", str(env.tmp)], check=True)
+    queue(env, "s1")
+    assert auto.run(env.mem) == 1
+    assert " nested: " in err(env) and env.calls() == [] and "s1" in pending.load(env.mem)
+
+
+def test_a_session_re_queued_mid_run_survives_the_curators_clear(env, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "requeue")
+    queue(env, "s1")
+    assert auto.run(env.mem) == 0 and err(env) is None
+    assert "attempts" not in pending.load(env.mem)["s1"]  # still queued for its later turns, no failed attempt
+
+
+def test_unreadable_transcript_fails_the_run_and_keeps_the_entry(env):
+    t = queue(env, "s1")
+    locked = env.tmp / "locked"
+    locked.mkdir()
+    moved = locked / t.name
+    t.rename(moved)
+    pending.add(env.mem, "s1", str(moved))
+    locked.chmod(0)
+    try:
+        assert auto.run(env.mem) == 1
+        assert " PermissionError: " in err(env) and "s1" in pending.load(env.mem)
+    finally:
+        locked.chmod(0o755)
+
+
+def test_the_spawn_ignores_modules_in_the_hook_cwd(env, monkeypatch, spawns, tmp_path):
+    queue(env, "s1")
+    stop(monkeypatch, env.mem)
+    argv = spawns[0][0]
+    monkeypatch.setattr(subprocess, "Popen", subprocess.Popen.real)
+    shadow = tmp_path / "project"
+    (shadow / "engram").mkdir(parents=True)
+    (shadow / "engram" / "__init__.py").write_text("raise SystemExit('shadowed engram imported')\n")
+    (shadow / "shlex.py").write_text("raise SystemExit('shadowed shlex imported')\n")
+    r = subprocess.run([*argv[:argv.index("engram.cli") + 1], "curate", "auto", "--help"], cwd=shadow,
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and "ENGRAM_AUTO_IDLE_S" in r.stdout, r.stderr
+
+
 def test_fix_links_failure_is_recorded_and_stops_before_claude(env, monkeypatch):
     from engram import curate
 
@@ -291,7 +370,7 @@ def test_an_id_uncleared_twice_is_dropped_and_named(env, monkeypatch):
     queue(env, "s1")
     assert auto.run(env.mem) == 1 and "gave up" not in err(env)
     assert auto.run(env.mem) == 1
-    assert "uncleared: gave up on s1; not cleared: s1" in err(env)
+    assert "uncleared: curator says done; gave up on s1" in err(env) and "not cleared" not in err(env)
     assert pending.load(env.mem) == {}
 
 
@@ -344,6 +423,8 @@ def spawns(monkeypatch):
     def popen(argv, **kw):  # git (the journal) runs for real; the curator spawn is recorded
         return got.append((argv, kw)) if argv[0] == sys.executable else real(argv, **kw)
 
+    popen.real = real
+
     monkeypatch.setattr(subprocess, "Popen", popen)
     return got
 
@@ -357,7 +438,7 @@ def test_stop_spawns_one_detached_run_when_all_conditions_hold(env, monkeypatch,
     queue(env, "s1")
     assert stop(monkeypatch, env.mem) == 0
     [(argv, kw)] = spawns
-    assert argv == [sys.executable, "-m", "engram.cli", "curate", "auto", "--dir", str(env.mem)]
+    assert argv == [sys.executable, "-P", "-m", "engram.cli", "curate", "auto", "--dir", str(env.mem.resolve())]
     assert kw["start_new_session"] and kw["stdin"] == kw["stdout"] == kw["stderr"] == subprocess.DEVNULL
 
 
