@@ -42,12 +42,19 @@ def _toplevel(d: Path) -> Path | None:
     return None
 
 
+def _inside(top: Path | None, d: Path) -> bool:
+    # samefile, not ==: macOS paths are case-insensitive and git may report another case than cwd
+    return top is not None and not os.path.samefile(top, d)
+
+
 def nested(mem_dir) -> Path | None:
-    """The other repository a store sits inside (journal OFF), else None. Never raises."""
+    """The other repository a store with notes sits inside (journal OFF), else None. Never raises."""
     try:
         d = Path(mem_dir).resolve()
+        if not _has_notes(d):  # the journal does nothing here anyway; no git call for an empty store
+            return None
         top = _toplevel(d)
-        return top if top is not None and top != d else None
+        return top if _inside(top, d) else None
     except Exception:  # noqa: BLE001 — the recall hook's extra line, never its failure
         return None
 
@@ -57,6 +64,8 @@ def _ensure_ignore(d: Path) -> None:
     text = f.read_text(encoding="utf-8") if f.exists() else ""
     if IGNORE not in text.splitlines():
         f.write_text(text + ("" if not text or text.endswith("\n") else "\n") + IGNORE + "\n", encoding="utf-8")
+        # a repo that already tracked .engram/ would re-commit the index at every Stop: untrack it once
+        _git(d, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", IGNORE.rstrip("/"))
 
 
 def commit(mem_dir, session_id) -> str:
@@ -67,12 +76,13 @@ def commit(mem_dir, session_id) -> str:
     if not _has_notes(d):
         return "empty"
     top = _toplevel(d)
-    if top is not None and top != d:
+    if _inside(top, d):
         return "nested"
     if top is None:
         _git(d, "init", "-q")
     _ensure_ignore(d)
-    lock = d / ".git" / "index.lock"
+    # --git-path: .git may be a gitfile (worktree, --separate-git-dir), not a directory
+    lock = d / _git(d, "rev-parse", "--git-path", "index.lock").stdout.strip()
     try:
         if time.time() - lock.stat().st_mtime < STALE_LOCK_S:
             return "busy"

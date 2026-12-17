@@ -107,6 +107,47 @@ def test_stale_index_lock_is_removed_and_committed(mem, monkeypatch):
     assert not lock.exists() and git(mem, "status", "--porcelain") == ""
 
 
+def test_tracked_engram_dir_is_untracked_once(mem, monkeypatch):
+    git(mem, "init", "-q")
+    (mem / ".engram").mkdir()
+    (mem / ".engram" / "meta.json").write_text("{}")
+    git(mem, "add", "-A")
+    git(mem, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "old")
+    stop(monkeypatch, mem)
+    assert ".engram/meta.json" not in git(mem, "ls-files")
+    (mem / ".engram" / "meta.json").write_text('{"x": 1}')
+    assert journal.commit(mem, "x") == "clean"
+
+
+def test_gitfile_store_commits_and_honours_its_lock(tmp_path, mem, monkeypatch):
+    git(mem, "init", "-q", f"--separate-git-dir={tmp_path / 'sep.git'}")
+    assert (mem / ".git").is_file()
+    stop(monkeypatch, mem)
+    assert git(mem, "status", "--porcelain") == "" and "engram: journal" in git(mem, "log", "--format=%s")
+    (mem / "b.md").write_text(NOTE)
+    (tmp_path / "sep.git" / "index.lock").write_text("")
+    assert journal.commit(mem, "x") == "busy"
+
+
+def test_case_variant_path_of_own_repo_root_is_not_nested(mem, monkeypatch):
+    variant = mem.parent / mem.name.upper()
+    if not variant.exists():
+        pytest.skip("case-sensitive filesystem")
+    stop(monkeypatch, mem)
+    (mem / "b.md").write_text(NOTE)
+    assert journal.nested(variant) is None
+    assert journal.commit(variant, "x") == "committed"
+
+
+def test_empty_store_in_another_repo_prints_no_off_line(tmp_path):
+    git(tmp_path, "init", "-q")
+    d = tmp_path / "memory"
+    d.mkdir()
+    assert journal.nested(d) is None
+    (d / "a.md").write_text(NOTE)
+    assert journal.nested(d) == tmp_path.resolve()
+
+
 def test_kill_switch_does_nothing(mem, monkeypatch):
     monkeypatch.setenv("ENGRAM_DISABLE", "1")
     assert stop(monkeypatch, mem) == 0
