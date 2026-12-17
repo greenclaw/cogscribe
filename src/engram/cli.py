@@ -240,15 +240,18 @@ def main(argv=None) -> int:
                 name = " ".join(str(h.name).split())
                 desc = " ".join(str(h.description).split())
                 out.append(f"- [{h.type}] {name} — {desc} ({h.path}){_overdue(h.path)}")
+            off = None
             try:  # recorded rejections on the prompt's topic; a failure here leaves the hits as they are
                 from engram.rejections import surface
 
                 out += surface(found)
             except Exception as e:  # noqa: BLE001
-                out.append(_recall_off("rejection", e))
-            if out:
+                off = _recall_off("rejection", e)
+            if out:  # the header only over real hit lines: no hits keeps an off-topic prompt's context clean
                 print("engram semantic recall (background context; verify before asserting — read the full note at its path if it matters):")
                 print("\n".join(out))
+            if off:
+                print(off)
         except Exception as e:  # noqa: BLE001 — model/tokenizer load, index, a bad note, anything
             core = sys.modules.get("engram.core")
             hint = ""

@@ -99,3 +99,17 @@ def test_rejections_failure_keeps_hits_and_adds_one_line(tmp_path, monkeypatch, 
     assert rc == 0 and "hosting" in out and "Coolify" in out
     assert [ln for ln in lines if "is OFF" in ln] == ["engram: rejection recall is OFF - RuntimeError: injected second line"]
     assert lines[-1].startswith("engram: rejection recall is OFF")
+
+
+def test_rejections_failure_without_hits_prints_only_the_off_line(tmp_path, monkeypatch, capsys):
+    from engram import rejections, store
+
+    def boom(found):
+        raise RuntimeError("injected")
+
+    mem = tmp_path / "m"
+    mem.mkdir()
+    monkeypatch.setattr(store, "recall", lambda *a, **k: [])  # an off-topic prompt: no hits
+    monkeypatch.setattr(rejections, "surface", boom)
+    rc, out = _run(monkeypatch, capsys, {"prompt": "what is the capital city of France called?"}, mem)
+    assert rc == 0 and out == "engram: rejection recall is OFF - RuntimeError: injected\n"
