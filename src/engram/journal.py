@@ -10,15 +10,19 @@ OFF line and never raises.
 """
 from __future__ import annotations
 
+import fcntl
 import os
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 GIT = "git"
 STALE_LOCK_S = 600
+STORE_LOCK = ".engram/git.lock"  # flock: engram's own git writers (journal, curate apply) never interleave
+JOURNAL_LOCK_WAIT_S = 5.0  # the journal waits this long for curate, then returns "busy" (the next Stop commits)
 IGNORE = ".engram/"
 ERROR_FILE = ".engram/journal-error"  # the last journal failure; removed by a later commit or a clean store
 NOTES = (":(glob)**/*.md", ".gitignore")  # the only paths the journal stages (deletions and renames too)
@@ -40,6 +44,30 @@ def git_env() -> dict:
 def _git(d: Path, *args, check=True) -> subprocess.CompletedProcess:
     return subprocess.run([GIT, *GIT_CFG, *args], cwd=d, env=git_env(), capture_output=True, text=True,
                           timeout=10, check=check)
+
+
+@contextmanager
+def store_lock(d: Path, timeout: float):
+    """Store-level mutual exclusion for engram's git writes: yields True once held (released on exit), False after
+    `timeout` seconds of waiting. Separate from git's index.lock, which a commit frees between add and commit."""
+    p = Path(d) / STORE_LOCK
+    p.parent.mkdir(exist_ok=True)
+    fd = os.open(p, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held = True
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    held = False
+                    break
+                time.sleep(0.05)
+        yield held
+    finally:
+        os.close(fd)  # closing the descriptor releases the flock
 
 
 def _has_notes(d: Path) -> bool:
@@ -89,6 +117,11 @@ def commit(mem_dir, session_id) -> str:
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
     if not _has_notes(d):
         return "empty"
+    with store_lock(d, JOURNAL_LOCK_WAIT_S) as held:
+        return _commit_locked(d, session_id) if held else "busy"
+
+
+def _commit_locked(d: Path, session_id) -> str:
     top = _toplevel(d)
     if _inside(top, d):
         return "nested"

@@ -1,6 +1,7 @@
 """Curator core: apply a change-set as a validated, committed edit. No LLM (change-sets fed directly)."""
 import json
 import subprocess
+import time
 from datetime import date
 from pathlib import Path
 
@@ -444,6 +445,81 @@ def test_rollback_waits_for_a_journal_holding_the_lock(tmp_path, monkeypatch):
     assert apply(mem, {"changes": [{"op": "UPDATE", "target": "a", "description": "changed"}]}) is True
     curate._landing.join()
     assert "changed" in (mem / "a.md").read_text() and _git(mem, "status", "--porcelain") == ""
+
+
+# --- one store lock for engram's git writers (journal commit vs curate apply) -------------------------------
+
+def test_journal_started_during_apply_waits_for_it(tmp_path, monkeypatch):
+    import threading
+
+    from engram import curate, journal
+
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    _note(mem, "b")
+    apply(mem, {"changes": [{"op": "NOOP"}]})  # repo + snapshot
+    res, real_commit = {}, curate._commit
+
+    def commit_with_journal_racing(d, rel, cs):
+        (mem / "b.md").write_text((mem / "b.md").read_text() + "session edit\n")  # something for the journal
+        t = threading.Thread(target=lambda: res.setdefault("j", journal.commit(mem, "racer")))
+        t.start()
+        t.join(0.5)
+        res["blocked"] = t.is_alive()  # the journal must wait on the store lock, not interleave
+        res["t"] = t
+        real_commit(d, rel, cs)
+
+    monkeypatch.setattr(curate, "_commit", commit_with_journal_racing)
+    assert apply(mem, {"changes": [{"op": "UPDATE", "target": "a", "description": "curated"}]}) is True
+    res["t"].join()
+    assert res["blocked"] and res["j"] == "committed"
+    assert _git(mem, "log", "-2", "--format=%s") == "engram: journal racer (1 files)\nengram: curate (UPDATE)\n"
+    assert _git(mem, "status", "--porcelain") == ""  # HEAD and tree agree
+
+
+def test_apply_started_during_a_journal_commit_waits_for_it(tmp_path, monkeypatch):
+    import threading
+
+    from engram import journal
+
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    _note(mem, "b")
+    apply(mem, {"changes": [{"op": "NOOP"}]})
+    (mem / "b.md").write_text((mem / "b.md").read_text() + "session edit\n")
+    in_journal, real_git, res = threading.Event(), journal._git, {}
+
+    def slow_git(d, *args, **kw):  # the journal pauses between its add and its commit (index.lock is free there)
+        out = real_git(d, *args, **kw)
+        if threading.current_thread().name == "journal" and args[:1] == ("add",):
+            in_journal.set()
+            time.sleep(0.5)
+        return out
+
+    monkeypatch.setattr(journal, "_git", slow_git)
+    t = threading.Thread(target=lambda: res.setdefault("j", journal.commit(mem, "first")), name="journal")
+    t.start()
+    assert in_journal.wait(5)
+    assert apply(mem, {"changes": [{"op": "UPDATE", "target": "a", "description": "curated"}]}) is True
+    t.join()
+    assert res["j"] == "committed"
+    assert _git(mem, "log", "-2", "--format=%s") == "engram: curate (UPDATE)\nengram: journal first (1 files)\n"
+    assert _git(mem, "status", "--porcelain") == ""
+
+
+def test_store_lock_held_too_long_refuses_apply_and_busies_the_journal(tmp_path, monkeypatch):
+    from engram import curate, journal
+
+    monkeypatch.setattr(curate, "STORE_LOCK_WAIT_S", 0.2)
+    monkeypatch.setattr(journal, "JOURNAL_LOCK_WAIT_S", 0.2)
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    with journal.store_lock(mem, 0) as held:
+        assert held
+        with pytest.raises(CurateError, match="git.lock"):
+            apply(mem, {"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"}]})
+        assert journal.commit(mem, "x") == "busy"
+    assert not (mem / "n.md").exists() and not (mem / ".git").exists()
 
 
 def test_load_changeset(tmp_path):

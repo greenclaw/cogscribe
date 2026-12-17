@@ -204,6 +204,7 @@ def _in_head(d: Path, rel: list[str]) -> bool:
     return st.returncode == ls.returncode == 0 and not st.stdout.strip() and len(ls.stdout.splitlines()) == len(rel)
 
 
+STORE_LOCK_WAIT_S = 30.0  # how long apply waits for engram's store lock (a journal commit) before refusing
 LOCK_WAIT_S = 10.0  # how long a failed commit waits for another git's index.lock before deciding to roll back
 
 
@@ -269,6 +270,14 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
         if not path.resolve().is_relative_to(d):
             raise CurateError(f"{path.name} resolves outside the memory dir — nothing written")
     rel = [str(p.resolve().relative_to(d)) for p, _, _ in edits]
+    with journal.store_lock(d, STORE_LOCK_WAIT_S) as held:  # no journal commit interleaves from here to the end
+        if not held:
+            raise CurateError(f"store busy: {journal.STORE_LOCK} held by another engram git write for "
+                              f"{STORE_LOCK_WAIT_S:g} s — nothing written, re-run curate")
+        return _apply_locked(d, edits, rel, changeset, show)
+
+
+def _apply_locked(d: Path, edits, rel, changeset: dict, show) -> bool:
     # also with no edits: the MEMORY.md index edits the skill makes after apply take this snapshot as their undo
     _ensure_undo(d)
     if not edits:
