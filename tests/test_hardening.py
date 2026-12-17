@@ -10,8 +10,6 @@ from engram.core import parse_note
 from engram.curate import CurateError, apply
 from engram.embed import model_available
 
-YES = (lambda d: True)
-
 
 def _note(mem, name, front="", body="body", sub=None):
     d = mem / sub if sub else mem
@@ -49,12 +47,12 @@ def test_date_name_is_coerced_to_str(tmp_path):
 def test_non_dict_change_is_curate_error(tmp_path):
     tmp_path.mkdir(exist_ok=True)
     with pytest.raises(CurateError):
-        apply(tmp_path, {"changes": ["NOOP"]}, confirm=YES)
+        apply(tmp_path, {"changes": ["NOOP"]})
 
 
 def test_non_str_body_is_curate_error(tmp_path):
     with pytest.raises(CurateError):
-        apply(tmp_path, {"changes": [{"op": "ADD", "name": "x", "body": 42}]}, confirm=YES)
+        apply(tmp_path, {"changes": [{"op": "ADD", "name": "x", "body": 42}]})
 
 
 # --- target resolution: nested (#6) + MEMORY.md (#7) ------------------------
@@ -62,7 +60,7 @@ def test_non_str_body_is_curate_error(tmp_path):
 def test_update_resolves_nested_note_by_name(tmp_path):
     mem = tmp_path / "m"
     _note(mem, "tip", body="orig", sub="learnings")
-    apply(mem, {"changes": [{"op": "UPDATE", "target": "tip", "description": "new"}]}, confirm=YES, now=date(2026, 7, 2))
+    apply(mem, {"changes": [{"op": "UPDATE", "target": "tip", "description": "new"}]}, now=date(2026, 7, 2))
     assert parse_note(mem / "learnings" / "tip.md").description == "new"
 
 
@@ -72,7 +70,7 @@ def test_cannot_target_memory_index(tmp_path):
     (mem / "MEMORY.md").write_text("# index\n- x\n")
     _note(mem, "real")
     with pytest.raises(CurateError):
-        apply(mem, {"changes": [{"op": "UPDATE", "target": "MEMORY", "description": "x"}]}, confirm=YES)
+        apply(mem, {"changes": [{"op": "UPDATE", "target": "MEMORY", "description": "x"}]})
     assert (mem / "MEMORY.md").read_text().startswith("# index")
 
 
@@ -81,8 +79,7 @@ def test_cannot_target_memory_index(tmp_path):
 def test_update_applies_type_and_importance(tmp_path):
     mem = tmp_path / "m"
     _note(mem, "n")
-    apply(mem, {"changes": [{"op": "UPDATE", "target": "n", "type": "gotcha", "importance": 0.9}]},
-          confirm=YES, now=date(2026, 7, 2))
+    apply(mem, {"changes": [{"op": "UPDATE", "target": "n", "type": "gotcha", "importance": 0.9}]}, now=date(2026, 7, 2))
     m = parse_note(mem / "n.md")
     assert m.type == "gotcha" and m.importance == 0.9
 
@@ -97,18 +94,19 @@ def test_no_commit_to_enclosing_repo(tmp_path, git_repo):
     before = subprocess.run(["git", "-C", str(outer), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
     mem = outer / "memory"
     mem.mkdir()
-    apply(mem, {"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"}]}, confirm=YES)
+    with pytest.raises(CurateError, match="inside repo"):  # no commit possible → no undo → refuse the write
+        apply(mem, {"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"}]})
     after = subprocess.run(["git", "-C", str(outer), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
     assert before == after  # no engram commit onto the enclosing repo
-    assert (mem / "n.md").exists()  # files still written
+    assert not (mem / "n.md").exists()
 
 
 def test_reapply_identical_does_not_crash(tmp_path, git_repo):
     mem = git_repo(tmp_path / "m")
-    apply(mem, {"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"}]}, confirm=YES, now=date(2026, 7, 2))
+    apply(mem, {"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"}]}, now=date(2026, 7, 2))
     cs = {"changes": [{"op": "UPDATE", "target": "n", "description": "d2"}]}
-    apply(mem, cs, confirm=YES, now=date(2026, 7, 2))
-    apply(mem, cs, confirm=YES, now=date(2026, 7, 2))  # identical → nothing to commit → must not raise
+    apply(mem, cs, now=date(2026, 7, 2))
+    apply(mem, cs, now=date(2026, 7, 2))  # identical → nothing to commit → must not raise
 
 
 # --- invalidate: no recency refresh (#3a) + recall filter (#3b) -------------
@@ -116,8 +114,7 @@ def test_reapply_identical_does_not_crash(tmp_path, git_repo):
 def test_invalidate_does_not_refresh_recency(tmp_path):
     mem = tmp_path / "m"
     _note(mem, "old", front="updated: 2020-01-01\n")
-    apply(mem, {"changes": [{"op": "INVALIDATE", "target": "old", "invalidated_by": "new"}]},
-          confirm=YES, now=date(2026, 7, 2))
+    apply(mem, {"changes": [{"op": "INVALIDATE", "target": "old", "invalidated_by": "new"}]}, now=date(2026, 7, 2))
     m = parse_note(mem / "old.md")
     assert m.invalidated_by == "new"
     assert m.updated == date(2020, 1, 1)  # invalidation must not refresh recency

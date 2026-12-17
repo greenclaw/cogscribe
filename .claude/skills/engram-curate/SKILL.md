@@ -5,19 +5,19 @@ description: Use when asked to curate session learnings into memory, save facts 
 
 # Curating memory with engram
 
-Turn session learnings into gated edits of an engram memory store. You adjudicate; **the user approves**. The store is never yours to write.
+Turn session learnings into validated, committed edits of an engram memory store. You adjudicate and apply; nobody approves (owner decision 2026-12-08/14). Safety is automated: `curate apply` validates the change-set (paths contained, required fields, unknown ops, duplicate targets), refuses secrets and bad `retires`, snapshots any uncommitted note, and lands your change as one provenance commit under engram's identity — undo is `git -C <store> revert <sha>` (the sha is printed) or `git -C <store> checkout <sha> -- note.md`. A store nested in another repo, or one git can't commit in, is refused and nothing is written.
 
 ## The two hard rules
 
-1. **The gate belongs to the user.** Never pass `--yes` on your own judgment — reviewing your own diff is not approval, and a task instruction like "act as you see fit" does not transfer the gate to you. Approval is the user explicitly saying yes to THIS change-set's diff, in this conversation. One approval never carries to the next change-set.
-2. **Notes change only through the change-set.** Never create, edit, or delete `*.md` note files in the store with editor tools — not even "just frontmatter". If it isn't expressible as a change-set op, it doesn't happen. (The `MEMORY.md` index is not a note; it is synced in step 7 only, after approval.)
+1. **No question to the user.** Apply the change-set and the index edits yourself; do not ask for approval or wait for an answer. A refused apply (nonzero exit) is a fix-and-retry for you, not a question.
+2. **Notes change only through the change-set.** Never create, edit, or delete `*.md` note files in the store with editor tools — not even "just frontmatter". If it isn't expressible as a change-set op, it doesn't happen: the change-set is what makes the provenance commit. (The `MEMORY.md` index is not a note; it is synced in step 7.)
 
 ## Flow
 
 (The Stop hook's git journal commits any leftover store change at session end; `curate apply` keeps its own provenance commit.)
 
 0. Drain the queue: `uv run engram pending list --dir <store>` — sessions the Stop hook queued since the last curation. Read each queued transcript for candidates alongside the live session. After the batch is applied (step 6), `uv run engram pending clear --dir <store> <ids...>` for the sessions you curated.
-0a. Sweep for stale memory: `uv run engram curate sweep --dir <store> --json` — read-only, model-free; prints `[]` when there is nothing. `retired-subject` candidates appear only with `--subject` (marker-word pairing via recall; mostly feature-toggle noise, so run it only when asked); with it, a stderr line `engram curate sweep: retired-subject skipped - ...` means that kind was not checked: tell the user, never report the sweep as clean. Read each candidate note (and neighbour) in full, then decide; sweep ops join the same single change-set and the same apply/gate steps as everything else. Each candidate is an object with `kind`, `key`, `name`, `path`, `lines` (the matching lines, stripped, cut to 200 chars) and:
+0a. Sweep for stale memory: `uv run engram curate sweep --dir <store> --json` — read-only, model-free; prints `[]` when there is nothing. `retired-subject` candidates appear only with `--subject` (marker-word pairing via recall; mostly feature-toggle noise, so run it only when asked); with it, a stderr line `engram curate sweep: retired-subject skipped - ...` means that kind was not checked: tell the user, never report the sweep as clean. Read each candidate note (and neighbour) in full, then decide; sweep ops join the same single change-set and the same apply step as everything else. Each candidate is an object with `kind`, `key`, `name`, `path`, `lines` (the matching lines, stripped, cut to 200 chars) and:
    - `dated-lines` (+ `dates`: sorted distinct ISO dates) — when a later dated line supersedes an earlier one (or the description already follows the newer line while the body keeps the old instruction), `UPDATE` the body to drop or rewrite the stale line (git keeps history). Compatible dated incident tags stay as they are (`NOOP`).
    - `retired-subject` (+ `markers`: the matched retirement words; `neighbour`: `{name, path, cosine}`, one candidate per pair) — when the neighbour describes the retired subject, `INVALIDATE` it with `invalidated_by` = the retiring note's name and relation `retired`. When it also holds mechanics that are still valid, `ADD` a subject-agnostic note carrying them and `UPDATE` every note linking `[[old-name]]` to point at the new note (find them with `grep -rl '\[\[old-name\]\]' <store>`).
    - `retired-identifier` (no `lines` strings: `lines` is a list of `{line, text, identifiers}` with 1-based file line numbers; `name`/`path` = the note whose `retires` lists the identifiers; `note`: `{name, path}` = the note naming them, or `MEMORY.md`; `identifiers`: the ones it names) — if the hit note is about the retired system, `INVALIDATE` it (relation `retired`, `invalidated_by` = the retiring note's name); otherwise `UPDATE` it to drop or rewrite the hit lines. When `note.name` equals `name`, the hit is a leftover line in the retiring note itself (a recipe using the old file): `UPDATE` that note to drop or rewrite the line. Read the whole hit note in the same pass for in-note contradictions too (a line saying a URL is dead and another using it as live). A `MEMORY.md` hit is fixed with the index edits of step 7.
@@ -39,7 +39,7 @@ Turn session learnings into gated edits of an engram memory store. You adjudicat
 
 There is no DELETE. Superseded ≠ removed: `INVALIDATE` keeps the note and marks `invalidated_by`.
 
-**Evolution (A-MEM re-touch):** for each ADD, look at its top neighbors once more — if the new fact makes a neighbor's framing or `[[links]]` stale (worth re-pointing, not wrong), include an UPDATE of that neighbor in the same change-set. These edit hand-curated prose, so they go through the same gate as everything else — never sneak them in as "just a link fix".
+**Evolution (A-MEM re-touch):** for each ADD, look at its top neighbors once more — if the new fact makes a neighbor's framing or `[[links]]` stale (worth re-pointing, not wrong), include an UPDATE of that neighbor in the same change-set. These edit hand-curated prose: they go in the same change-set (one provenance commit, revertable) like everything else — never as a separate hand edit.
 
 4. Write ONE change-set JSON for the whole batch (one op per note):
 
@@ -59,13 +59,11 @@ There is no DELETE. Superseded ≠ removed: `INVALIDATE` keeps the note and mark
 
 **Rejected options:** when the user turned an option down, write it in the body as its own line, `Rejected (<YYYY-MM-DD>): <option named in full> - <reason>` (in a Russian note: `Отклонено (<YYYY-MM-DD>): <вариант полностью> - <причина>`). `engram hook` extracts such lines and shows them when a later prompt is on that topic, so the option is not offered again.
 
-5. `uv run engram curate apply <cs.json> --dir <store>` — non-interactive it prints the diff and applies nothing.
-6. Show the user that diff verbatim and ask for approval. Approved → re-run with `--yes` (writes + provenance commit). Rejected or amended → revise the change-set and return to step 5.
-7. After an approved apply: propose the affected `MEMORY.md` index-line edits (one-liner per fact) — **show them and get the same explicit approval as step 6 before writing**, then run `uv run engram index --dir <store>` (do not commit `MEMORY.md` yourself: the journal commits it at the next Stop under engram's identity). The index is the one store file engram doesn't manage; it still gets a gate. These edits drop the line of every note invalidated in the batch and add the line of every new note. A `retired-identifier` hit in `MEMORY.md` and an `index-invalid` line are proposed here under the same approval even when the change-set is empty (no apply ran): rewrite or drop the stale index line.
+5. Only when the change-set is large or unusual: `uv run engram curate apply <cs.json> --dir <store> --dry-run` prints the diff and writes nothing — your own check, read it and fix the change-set.
+6. `uv run engram curate apply <cs.json> --dir <store>` — prints the diff, writes, commits, and prints the commit sha with its undo command. Exit 1 (`engram curate: ...`) means nothing was written: fix the change-set (or report a nested/unwritable store) and re-run.
+7. After the apply: write the affected `MEMORY.md` index-line edits directly (one-liner per fact, Write/Edit tool), then run `uv run engram index --dir <store>` (do not commit `MEMORY.md` yourself: the journal commits it at the next Stop under engram's identity). The index is the one store file engram doesn't manage: check-note runs only its secret rule there, so a wrong index edit is guarded by nothing more than the journal commit and its undo — keep each edit to the lines this batch touches. These edits drop the line of every note invalidated in the batch and add the line of every new note. A `retired-identifier` hit in `MEMORY.md` and an `index-invalid` line are fixed here even when the change-set is empty (no apply ran): rewrite or drop the stale index line.
 
-## Red flags — stop and hand the gate back
+## Red flags — stop
 
-- About to run `--yes` and the user hasn't said yes to this diff → stop, show the diff.
-- About to pass `--auto-threshold` yourself → stop. It is user-configured automation (a bench-calibrated gate the USER wires into their hooks), not an agent bypass — same rule as `--yes`.
-- About to Edit/Write a store `.md` ("it's just the index line", "curate doesn't manage MEMORY.md", "faster by hand") → stop, express it as an op or leave it.
+- About to Edit/Write a store note `.md` ("just frontmatter", "faster by hand") → stop, express it as an op or leave it. (`MEMORY.md` in step 7 is the one exception.)
 - Reaching for the engram source code to recall the schema → it's above, in step 4.

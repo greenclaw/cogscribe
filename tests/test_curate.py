@@ -1,4 +1,4 @@
-"""Curator core: apply a change-set as a gated, committed edit. No LLM (change-sets fed directly)."""
+"""Curator core: apply a change-set as a validated, committed edit. No LLM (change-sets fed directly)."""
 import json
 import subprocess
 from datetime import date
@@ -8,9 +8,6 @@ import pytest
 
 from engram.core import _split_frontmatter
 from engram.curate import CurateError, apply, load_changeset
-
-YES = lambda diff: True
-NO = lambda diff: False
 
 
 def _note(mem: Path, name, front_extra="", body="body"):
@@ -26,7 +23,7 @@ def test_add_creates_note(tmp_path):
     mem = tmp_path / "m"
     mem.mkdir()
     cs = {"changes": [{"op": "ADD", "name": "pnpm", "type": "feedback", "description": "use pnpm", "body": "always pnpm"}]}
-    assert apply(mem, cs, confirm=YES, now=date(2026, 7, 2)) is True
+    assert apply(mem, cs, now=date(2026, 7, 2)) is True
     meta = _meta(mem / "pnpm.md")
     assert meta["description"] == "use pnpm" and meta["type"] == "feedback"
     assert meta["updated"] == date(2026, 7, 2)
@@ -36,8 +33,7 @@ def test_add_creates_note(tmp_path):
 def test_update_preserves_untouched_frontmatter(tmp_path):
     mem = tmp_path / "m"
     _note(mem, "hosting", front_extra="originSessionId: abc-123\n")
-    apply(mem, {"changes": [{"op": "UPDATE", "target": "hosting", "description": "now on Fly.io"}]},
-          confirm=YES, now=date(2026, 7, 2))
+    apply(mem, {"changes": [{"op": "UPDATE", "target": "hosting", "description": "now on Fly.io"}]}, now=date(2026, 7, 2))
     meta = _meta(mem / "hosting.md")
     assert meta["description"] == "now on Fly.io"
     assert meta["originSessionId"] == "abc-123"  # don't clobber untouched frontmatter (guardrail)
@@ -47,39 +43,40 @@ def test_update_preserves_untouched_frontmatter(tmp_path):
 def test_invalidate_marks_and_keeps_note(tmp_path):
     mem = tmp_path / "m"
     _note(mem, "old", body="the old truth")
-    apply(mem, {"changes": [{"op": "INVALIDATE", "target": "old", "invalidated_by": "new"}]}, confirm=YES)
+    apply(mem, {"changes": [{"op": "INVALIDATE", "target": "old", "invalidated_by": "new"}]})
     assert (mem / "old.md").exists()  # invalidate-don't-delete
     meta = _meta(mem / "old.md")
     assert meta["invalidated_by"] == "new"
     assert "the old truth" in (mem / "old.md").read_text()
 
 
-def test_noop_and_gate_reject_write_nothing(tmp_path):
+def test_noop_and_dry_run_write_nothing(tmp_path):
     mem = tmp_path / "m"
     mem.mkdir()
-    assert apply(mem, {"changes": [{"op": "NOOP"}]}, confirm=YES) is False
+    assert apply(mem, {"changes": [{"op": "NOOP"}]}) is False
     _note(mem, "x")
     before = (mem / "x.md").read_text()
-    assert apply(mem, {"changes": [{"op": "UPDATE", "target": "x", "description": "changed"}]}, confirm=NO) is False
-    assert (mem / "x.md").read_text() == before  # gate said no → untouched
+    assert apply(mem, {"changes": [{"op": "UPDATE", "target": "x", "description": "changed"}]}, dry_run=True) is False
+    assert (mem / "x.md").read_text() == before
+    assert not (mem / ".git").exists()  # a dry run neither writes nor initializes a repo
 
 
 def test_add_existing_and_update_missing_fail_loud(tmp_path):
     mem = tmp_path / "m"
     _note(mem, "dup")
     with pytest.raises(CurateError):
-        apply(mem, {"changes": [{"op": "ADD", "name": "dup", "description": "x"}]}, confirm=YES)
+        apply(mem, {"changes": [{"op": "ADD", "name": "dup", "description": "x"}]})
     with pytest.raises(CurateError):
-        apply(mem, {"changes": [{"op": "UPDATE", "target": "ghost", "description": "x"}]}, confirm=YES)
+        apply(mem, {"changes": [{"op": "UPDATE", "target": "ghost", "description": "x"}]})
 
 
-def test_gate_receives_a_diff(tmp_path):
+def test_diff_is_shown_before_write(tmp_path):
     mem = tmp_path / "m"
     mem.mkdir()
-    seen = {}
+    seen = []
     apply(mem, {"changes": [{"op": "ADD", "name": "a", "description": "hello world", "body": "b"}]},
-          confirm=lambda d: seen.setdefault("d", d) and True, now=date(2026, 7, 2))
-    assert "hello world" in seen["d"]
+          now=date(2026, 7, 2), show=seen.append)
+    assert "hello world" in seen[0] and "revert" in seen[1]  # the diff, then the commit with its undo
 
 
 def test_apply_commits_in_git_repo(tmp_path):
@@ -88,7 +85,7 @@ def test_apply_commits_in_git_repo(tmp_path):
     subprocess.run(["git", "init", "-q", str(mem)], check=True)
     subprocess.run(["git", "-C", str(mem), "config", "user.email", "t@t"], check=True)
     subprocess.run(["git", "-C", str(mem), "config", "user.name", "t"], check=True)
-    apply(mem, {"changes": [{"op": "ADD", "name": "a", "description": "d", "body": "b"}]}, confirm=YES)
+    apply(mem, {"changes": [{"op": "ADD", "name": "a", "description": "d", "body": "b"}]})
     log = subprocess.run(["git", "-C", str(mem), "log", "--oneline"], capture_output=True, text=True).stdout
     assert "engram" in log and (mem / "a.md").exists()
 
@@ -99,9 +96,9 @@ def test_path_escape_fails_loud(tmp_path):
     mem.mkdir()
     (tmp_path / "outside").mkdir()
     with pytest.raises(CurateError):
-        apply(mem, {"changes": [{"op": "ADD", "name": "../outside/evil", "description": "x"}]}, confirm=YES)
+        apply(mem, {"changes": [{"op": "ADD", "name": "../outside/evil", "description": "x"}]})
     with pytest.raises(CurateError):
-        apply(mem, {"changes": [{"op": "UPDATE", "target": "../escape", "description": "x"}]}, confirm=YES)
+        apply(mem, {"changes": [{"op": "UPDATE", "target": "../escape", "description": "x"}]})
     assert not (tmp_path / "outside" / "evil.md").exists()
 
 
@@ -109,7 +106,7 @@ def test_add_into_subdir_is_allowed(tmp_path):
     # legit: notes live in subdirs (learnings/) — recursive discovery supports them
     mem = tmp_path / "m"
     mem.mkdir()
-    assert apply(mem, {"changes": [{"op": "ADD", "name": "learnings/tip", "description": "d", "body": "b"}]}, confirm=YES)
+    assert apply(mem, {"changes": [{"op": "ADD", "name": "learnings/tip", "description": "d", "body": "b"}]})
     assert (mem / "learnings" / "tip.md").exists()
 
 
@@ -121,17 +118,17 @@ def test_duplicate_target_fails_loud(tmp_path):
         apply(mem, {"changes": [
             {"op": "UPDATE", "target": "fact", "description": "v2"},
             {"op": "INVALIDATE", "target": "fact", "invalidated_by": "newer"},
-        ]}, confirm=YES)
+        ]})
 
 
 def test_missing_required_field_raises_curate_error(tmp_path):
     mem = tmp_path / "m"
     mem.mkdir()
     with pytest.raises(CurateError) as ei:
-        apply(mem, {"changes": [{"op": "ADD", "description": "no name"}]}, confirm=YES)
+        apply(mem, {"changes": [{"op": "ADD", "description": "no name"}]})
     assert "name" in str(ei.value)
     with pytest.raises(CurateError):
-        apply(mem, {"changes": [{"op": "INVALIDATE", "target": "x"}]}, confirm=YES)  # no invalidated_by
+        apply(mem, {"changes": [{"op": "INVALIDATE", "target": "x"}]})  # no invalidated_by
 
 
 def test_commit_does_not_sweep_prestaged_files(tmp_path, git_repo):
@@ -139,7 +136,7 @@ def test_commit_does_not_sweep_prestaged_files(tmp_path, git_repo):
     (mem / "unrelated.txt").write_text("wip")
     subprocess.run(["git", "-C", str(mem), "add", "unrelated.txt"], check=True)  # user had this staged
 
-    apply(mem, {"changes": [{"op": "ADD", "name": "note1", "description": "d", "body": "b"}]}, confirm=YES)
+    apply(mem, {"changes": [{"op": "ADD", "name": "note1", "description": "d", "body": "b"}]})
 
     shown = subprocess.run(["git", "-C", str(mem), "show", "--name-only", "--format=", "HEAD"],
                            capture_output=True, text=True).stdout
@@ -149,19 +146,112 @@ def test_commit_does_not_sweep_prestaged_files(tmp_path, git_repo):
     assert "unrelated.txt" in status  # still staged, untouched
 
 
-def test_cli_gate_non_interactive_shows_diff_but_does_not_apply(tmp_path, capsys):
-    # agents run the CLI with no TTY: the gate must reject (diff shown, nothing written), not crash
+def _git(mem, *args):
+    return subprocess.run(["git", "-C", str(mem), *args], capture_output=True, text=True, check=True).stdout
+
+
+def test_cli_apply_from_stdin_without_terminal_writes_and_commits(tmp_path, monkeypatch, capsys):
+    # agents run the CLI with the change-set on stdin and no TTY: no prompt, the change lands and is committed
+    import io
+
+    from engram.cli import main
+
+    mem = tmp_path / "m"
+    mem.mkdir()
+    cs = json.dumps({"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"}]})
+    monkeypatch.setattr("sys.stdin", io.StringIO(cs))
+    assert main(["curate", "apply", "-", "--dir", str(mem)]) == 0
+    assert (mem / "n.md").exists()
+    out = capsys.readouterr().out
+    assert "nothing applied" not in out and "applied" in out
+    assert _git(mem, "log", "-1", "--format=%an <%ae>|%s") == "engram <engram@localhost>|engram: curate (ADD)\n"
+    assert _git(mem, "status", "--porcelain") == ""
+
+
+def test_cli_dry_run_writes_nothing_and_commits_nothing(tmp_path, git_repo, capsys):
+    from engram.cli import main
+
+    mem = git_repo(tmp_path / "m")
+    cs = tmp_path / "cs.json"
+    cs.write_text(json.dumps({"changes": [{"op": "ADD", "name": "n", "description": "dry desc", "body": "b"}]}))
+    assert main(["curate", "apply", str(cs), "--dir", str(mem), "--dry-run"]) == 0
+    assert not (mem / "n.md").exists()
+    assert subprocess.run(["git", "-C", str(mem), "rev-parse", "-q", "--verify", "HEAD"]).returncode != 0
+    out = capsys.readouterr().out
+    assert "dry desc" in out and "nothing written" in out
+
+
+def test_cli_yes_is_an_accepted_no_op(tmp_path):
     from engram.cli import main
 
     mem = tmp_path / "m"
     mem.mkdir()
     cs = tmp_path / "cs.json"
     cs.write_text(json.dumps({"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"}]}))
-    rc = main(["curate", "apply", str(cs), "--dir", str(mem)])  # pytest stdin is closed → EOF
-    assert rc == 0
-    assert not (mem / "n.md").exists()
-    out = capsys.readouterr().out
-    assert "--yes" in out  # tells the reviewer how to actually apply
+    assert main(["curate", "apply", str(cs), "--dir", str(mem), "--yes"]) == 0
+    assert (mem / "n.md").exists()
+
+
+def test_body_update_applies(tmp_path):
+    mem = tmp_path / "m"
+    _note(mem, "prose", body="hand-written text")
+    assert apply(mem, {"changes": [{"op": "UPDATE", "target": "prose", "body": "rewritten text"}]}) is True
+    text = (mem / "prose.md").read_text()
+    assert "rewritten text" in text and "hand-written" not in text
+
+
+def test_non_repo_store_gets_init_and_snapshot_before_write(tmp_path):
+    mem = tmp_path / "m"
+    _note(mem, "old", body="pre-existing")
+    apply(mem, {"changes": [{"op": "ADD", "name": "new", "description": "d", "body": "b"}]})
+    curate, snap = (_git(mem, "show", "--name-only", "--format=%an|%s", r) for r in ("HEAD", "HEAD~1"))
+    assert curate.startswith("engram|engram: curate (ADD)") and "new.md" in curate and "old.md" not in curate
+    assert snap.startswith("engram|engram: journal before curate") and "old.md" in snap and ".gitignore" in snap
+    assert ".engram/" in (mem / ".gitignore").read_text()
+
+
+def test_nested_store_is_refused_and_nothing_written(tmp_path, git_repo, capsys):
+    from engram.cli import main
+
+    outer = git_repo(tmp_path / "outer")
+    mem = outer / "memory"
+    _note(mem, "a")
+    cs = tmp_path / "cs.json"
+    cs.write_text(json.dumps({"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"},
+                                          {"op": "UPDATE", "target": "a", "description": "changed"}]}))
+    assert main(["curate", "apply", str(cs), "--dir", str(mem)]) == 1
+    assert "inside repo" in capsys.readouterr().err
+    assert not (mem / "n.md").exists() and "old desc" in (mem / "a.md").read_text()
+    assert subprocess.run(["git", "-C", str(outer), "rev-parse", "-q", "--verify", "HEAD"]).returncode != 0
+
+
+def test_uncommitted_target_edit_is_snapshotted_and_survives_revert(tmp_path):
+    mem = tmp_path / "m"
+    _note(mem, "fact", body="v1")
+    apply(mem, {"changes": [{"op": "ADD", "name": "seed", "description": "d", "body": "b"}]})  # repo + snapshot
+    p = mem / "fact.md"
+    p.write_text(p.read_text().replace("v1", "session edit"))  # uncommitted session edit of the target
+    apply(mem, {"changes": [{"op": "UPDATE", "target": "fact", "description": "curated"}]})
+    assert _git(mem, "log", "-2", "--format=%s") == "engram: curate (UPDATE)\nengram: journal before curate (1 files)\n"
+    _git(mem, "revert", "--no-edit", "HEAD")
+    assert "session edit" in p.read_text() and "curated" not in p.read_text()
+
+
+def test_failed_commit_rolls_back(tmp_path, monkeypatch):
+    from engram import curate
+
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    before = (mem / "a.md").read_text()
+
+    def boom(*a, **k):
+        raise subprocess.CalledProcessError(1, ["git", "commit"], stderr="disk full")
+
+    monkeypatch.setattr(curate, "_commit", boom)
+    with pytest.raises(CurateError, match="rolled back"):
+        apply(mem, {"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"},
+                                {"op": "UPDATE", "target": "a", "description": "changed"}]})
+    assert not (mem / "n.md").exists() and (mem / "a.md").read_text() == before
 
 
 def test_load_changeset(tmp_path):
@@ -182,7 +272,7 @@ def test_add_with_retires_writes_it(tmp_path):
     ids = ["build-01.example.internal", "10.20.30.40"]
     cs = {"changes": [{"op": "ADD", "name": "host-off", "description": "old build host decommissioned",
                        "body": "gone", "retires": ids}]}
-    assert apply(mem, cs, confirm=YES)
+    assert apply(mem, cs)
     assert _meta(mem / "host-off.md")["retires"] == ids
 
 
@@ -192,7 +282,7 @@ def test_bad_retires_is_rejected(tmp_path, bad):
     _note(mem, "host-off")
     for ch in ({"op": "ADD", "name": "new", "retires": bad}, {"op": "UPDATE", "target": "host-off", "retires": bad}):
         with pytest.raises(CurateError, match="retires"):
-            apply(mem, {"changes": [ch]}, confirm=YES)
+            apply(mem, {"changes": [ch]})
 
 
 def test_update_replaces_retires_where_it_lives(tmp_path):
@@ -202,7 +292,7 @@ def test_update_replaces_retires_where_it_lives(tmp_path):
     _note(mem, "none")
     new = ["new-id.internal"]
     cs = {"changes": [{"op": "UPDATE", "target": t, "retires": new} for t in ("top", "nested", "none")]}
-    apply(mem, cs, confirm=YES)
+    apply(mem, cs)
     assert _meta(mem / "top.md")["retires"] == new
     nested = _meta(mem / "nested.md")
     assert "retires" not in nested and nested["metadata"]["retires"] == new
@@ -221,10 +311,11 @@ def test_curate_commit_uses_engram_identity_and_runs_no_hooks(tmp_path, monkeypa
     subprocess.run(["git", "-C", str(mem), "config", "core.hooksPath", str(hooks)], check=True)
     monkeypatch.setenv("GIT_AUTHOR_EMAIL", "owner@example.com")
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "owner@example.com")
-    apply(mem, {"changes": [{"op": "ADD", "name": "b", "description": "d", "body": "x"}]}, confirm=YES)
+    apply(mem, {"changes": [{"op": "ADD", "name": "b", "description": "d", "body": "x"}]})
     log = subprocess.run(["git", "-C", str(mem), "log", "--format=%an <%ae>|%ce|%s"], capture_output=True,
                          text=True, check=True).stdout
-    assert log == "engram <engram@localhost>|engram@localhost|engram: curate (ADD)\n"
+    assert log == ("engram <engram@localhost>|engram@localhost|engram: curate (ADD)\n"
+                   "engram <engram@localhost>|engram@localhost|engram: journal before curate (2 files)\n")
 
 
 @pytest.mark.parametrize("op", ["ADD", "UPDATE", "INVALIDATE"])
@@ -237,5 +328,5 @@ def test_changeset_carrying_a_key_fails_whole(tmp_path, op):
           "INVALIDATE": {"op": op, "target": "a", "invalidated_by": key}}[op]
     cs = {"changes": [{"op": "ADD", "name": "ok", "body": "fine"}, ch]}
     with pytest.raises(CurateError, match="aws access key id") as e:
-        apply(mem, cs, confirm=YES)
+        apply(mem, cs)
     assert key not in str(e.value) and not (mem / "ok.md").exists()

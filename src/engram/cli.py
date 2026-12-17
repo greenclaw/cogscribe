@@ -175,16 +175,13 @@ def main(argv=None) -> int:
     ppc.add_argument("--dir", default=None)
     ppc.add_argument("ids", nargs="*", help="session ids to drop (default: all)")
 
-    pc = sub.add_parser("curate", help="apply a Claude-produced change-set (gated git commit)")
+    pc = sub.add_parser("curate", help="apply a Claude-produced change-set (validated, git-committed)")
     pcs = pc.add_subparsers(dest="curate_cmd", required=True)
-    pca = pcs.add_parser("apply", help="validate a change-set, show its diff, gate, commit")
+    pca = pcs.add_parser("apply", help="validate a change-set, print its diff, write it, commit it (undo: git revert)")
     pca.add_argument("changeset", help="path to change-set JSON, or - for stdin")
     pca.add_argument("--dir", default=None, help="the memory/ dir to apply into (default: auto-memory store)")
-    pca.add_argument("--yes", action="store_true",
-                     help="apply without the interactive prompt — bypasses the human gate (for scripting)")
-    pca.add_argument("--auto-threshold", type=float, default=None, metavar="TAU",
-                     help="auto-approve iff every change's confidence ≥ TAU and no body-UPDATE "
-                          "(bench-calibrated, μ−Zσ); otherwise fall back to the interactive gate")
+    pca.add_argument("--dry-run", action="store_true", help="print the diff; write nothing, commit nothing")
+    pca.add_argument("--yes", action="store_true", help="deprecated: apply is the default")
 
     pcw = pcs.add_parser("sweep", help="read-only: list stale-memory candidates (dated lines, retired identifiers, "
                                          "link integrity; retired subjects with --subject)")
@@ -348,31 +345,12 @@ def main(argv=None) -> int:
     elif args.cmd == "curate":
         import sys
 
-        from engram.curate import CurateError, apply, auto_approvable, load_changeset
-
-        def confirm(diff):
-            print(diff or "(no textual diff)")
-            if args.yes:
-                return True
-            if args.auto_threshold is not None and auto_approvable(cs, args.auto_threshold):
-                print(f"auto-approved: all confidences ≥ {args.auto_threshold}, no prose re-touch")
-                return True
-            prompt = "apply these changes? [y/N] "
-            try:  # stdin may be a piped change-set ('-') — read the gate answer from the terminal
-                with open("/dev/tty") as tty:
-                    print(prompt, end="", flush=True)
-                    return tty.readline().strip().lower() in ("y", "yes")
-            except OSError:
-                pass
-            try:
-                return input(prompt).strip().lower() in ("y", "yes")
-            except (EOFError, OSError):  # non-interactive (agent-run): show diff, apply only via --yes
-                print("non-interactive: nothing applied — review the diff above, re-run with --yes to apply")
-                return False
+        from engram.curate import CurateError, apply, load_changeset
 
         try:  # a bad change-set (untrusted LLM output) is a clean error, not a traceback
             cs = load_changeset(args.changeset)
-            print("applied" if apply(args.dir, cs, confirm=confirm) else "no changes applied")
+            res = apply(args.dir, cs, dry_run=args.dry_run, show=lambda s: print(s or "(no textual diff)"))
+            print("dry run: nothing written" if args.dry_run else "applied" if res else "no changes")
         except CurateError as e:
             print(f"engram curate: {e}", file=sys.stderr)
             return 1

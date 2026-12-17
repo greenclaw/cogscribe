@@ -6,8 +6,6 @@ import pytest
 from engram.curate import CurateError, apply
 from engram.embed import model_available
 
-YES = (lambda d: True)
-
 
 def _note(mem, name, desc="d", body="b", sub=None):
     d = mem / sub if sub else mem
@@ -24,18 +22,17 @@ def test_recall_on_missing_dir_raises(tmp_path):
     assert not (tmp_path / "does-not-exist").exists()  # nothing created
 
 
-# --- TOCTOU: an external edit while the gate is open must not be silently clobbered ---
+# --- TOCTOU: an external edit after the diff was computed must not be silently clobbered ---
 def test_external_edit_during_gate_aborts(tmp_path):
     mem = tmp_path / "m"
     _note(mem, "n", body="original")
 
-    def confirm_then_edit(diff):
+    def show_then_edit(diff):
         (mem / "n.md").write_text("---\nname: n\ndescription: d\ntype: project\n---\nEXTERNALLY EDITED\n")
-        return True
 
     with pytest.raises(CurateError):
         apply(mem, {"changes": [{"op": "UPDATE", "target": "n", "description": "new"}]},
-              confirm=confirm_then_edit, now=date(2026, 7, 3))
+              show=show_then_edit, now=date(2026, 7, 3))
     assert "EXTERNALLY EDITED" in (mem / "n.md").read_text()  # the concurrent edit survived
 
 

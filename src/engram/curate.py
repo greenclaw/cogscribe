@@ -1,7 +1,10 @@
-"""Curator core: apply a Claude-produced change-set as a gated, git-committed edit.
+"""Curator core: apply a Claude-produced change-set as a validated, git-committed edit.
 
 Claude (via the /engram-curate skill) does the adjudication and emits a change-set; this module is the
-deterministic half — it never decides, only applies ADD/UPDATE/INVALIDATE/NOOP behind a human gate.
+deterministic half — it never decides, only applies ADD/UPDATE/INVALIDATE/NOOP. No approval step (owner
+decision 2026-12-08/14): safety is the automated checks (change-set validation, secret refusal, retires
+validation) plus undo — every apply lands as one pathspec-only commit in the store's own repo, after a journal
+snapshot of any uncommitted note, so `git revert <sha>` removes exactly the curator's change.
 Guardrails: never clobber untouched frontmatter (UPDATE), invalidate-don't-delete, commit for provenance.
 """
 from __future__ import annotations
@@ -15,8 +18,7 @@ from pathlib import Path
 
 import yaml
 
-from engram import core
-from engram.journal import GIT_CFG, git_env
+from engram import core, journal
 
 
 class CurateError(Exception):
@@ -35,9 +37,9 @@ def load_changeset(source: str) -> dict:
 
 
 def auto_approvable(changeset: dict, threshold: float) -> bool:
-    """Decision-3 auto-gate: True iff every non-NOOP change carries a numeric confidence ≥ threshold
-    AND nothing re-touches curated prose — an UPDATE with a `body` edit stays human-gated regardless
-    (the evolution carve-out: hand-written note text is the asset). All-NOOP → nothing to auto-approve."""
+    """bench_curate.py measurement only — it no longer gates anything (apply has no approval step since
+    GATE-1). True iff every non-NOOP change carries a numeric confidence ≥ threshold AND no UPDATE edits a
+    `body` (the old decision-3 predicate, kept so the bench can report coverage/risk). All-NOOP → False."""
     gated = False
     for ch in changeset.get("changes", []):
         if not isinstance(ch, dict) or ch.get("op") == "NOOP":
@@ -143,39 +145,57 @@ def _diff(edits, mem_dir: Path) -> str:
     out = []
     for path, new, old in edits:
         rel = path.relative_to(mem_dir) if path.is_relative_to(mem_dir) else path
-        out += difflib.unified_diff(old.splitlines(True), new.splitlines(True),
+        out += difflib.unified_diff((old or "").splitlines(True), new.splitlines(True),
                                     fromfile=f"a/{rel}", tofile=f"b/{rel}")
     return "".join(out)
 
 
-def _commit(mem_dir: Path, paths, changeset: dict) -> None:
+def _ensure_undo(d: Path) -> None:
+    """Before any write: the store is its own repo (journal init path) and every note is committed (a journal
+    snapshot), so the curate commit holds only the curator's change. Refuses (CurateError) otherwise."""
     try:
-        top = subprocess.run(["git", "-C", str(mem_dir), "rev-parse", "--show-toplevel"],
-                             check=True, capture_output=True, text=True, env=git_env()).stdout.strip()
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        print("(not a git repo — files written, no provenance commit)")
-        return
-    # Only commit if the memory dir IS the repo root — never land a curate commit on an enclosing repo's
-    # branch (a memory dir nested inside another project / dotfiles repo).
-    if Path(top).resolve() != Path(mem_dir).resolve():
-        print(f"(memory dir is not its own git repo — nested in {top}; files written, no provenance commit)")
-        return
-    rel = [str(p) for p in paths]
+        top = journal._toplevel(d)
+        if journal._inside(top, d):
+            raise CurateError(f"{d} is inside repo {top}: no provenance commit possible — nothing written "
+                              "(make the store its own repo or move it out)")
+        if top is None:
+            journal._git(d, "init", "-q")
+        journal._ensure_ignore(d)
+        # git fails a pathspec that matches nothing: a store with no note yet snapshots only its .gitignore
+        specs = journal.NOTES if next(d.rglob("*.md"), None) else (".gitignore",)
+        n = len(journal._git(d, "status", "--porcelain", "-uall", "--", *specs).stdout.splitlines())
+        if n:
+            journal._git(d, "add", "-A", "--", *specs)
+            journal._git(d, "commit", "-q", "--no-verify", "-m", f"engram: journal before curate ({n} files)",
+                         "--", *specs)
+    except CurateError:
+        raise
+    except (subprocess.SubprocessError, OSError, RuntimeError) as e:
+        raise CurateError(f"cannot snapshot {d} before writing — nothing written: {_git_detail(e)}") from e
+
+
+def _git_detail(e: Exception) -> str:
+    err = getattr(e, "stderr", None)
+    if isinstance(err, bytes):
+        err = err.decode(errors="replace")
+    return " ".join((err or str(e)).split())[:300]
+
+
+def _commit(d: Path, rel: list[str], changeset: dict) -> str:
     ops = ", ".join(sorted({c.get("op") for c in changeset["changes"]
                             if isinstance(c, dict) and c.get("op") != "NOOP"}))
-    git = ["git", *GIT_CFG, "-C", str(mem_dir)]  # the journal's identity: no owner hooks, address or signing
-    try:  # a git failure (gitignored, nothing-to-commit) must not crash after files were written
-        subprocess.run([*git, "add", *rel], check=True, capture_output=True, env=git_env())
-        subprocess.run([*git, "commit", "-q", "--no-verify", "-m", f"engram: curate ({ops})", "--", *rel],
-                       check=True, capture_output=True, env=git_env())
-    except subprocess.CalledProcessError as e:
-        detail = (e.stderr or b"").decode(errors="replace").strip() or "git error"
-        print(f"(files written; git commit skipped: {detail})")
+    journal._git(d, "add", "-A", "--", *rel)  # the journal's identity: no owner hooks, address or signing
+    journal._git(d, "commit", "-q", "--no-verify", "-m", f"engram: curate ({ops})", "--", *rel)  # pathspec-only
+    return journal._git(d, "rev-parse", "--short", "HEAD").stdout.strip()
 
 
-def apply(mem_dir, changeset: dict, confirm, now: date | None = None) -> bool:
-    """Apply a change-set behind `confirm(diff)->bool`. Returns True iff changes were written (+committed)."""
+def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = False, show=print) -> bool:
+    """Validate a change-set, `show` its diff, then (unless dry_run) write it and commit it in the store's repo.
+    Returns True iff changes were written and committed. Raises CurateError and writes nothing on any
+    validation, snapshot or commit failure."""
     mem_dir = Path(mem_dir)
+    if not mem_dir.is_dir():
+        raise CurateError(f"memory dir does not exist: {mem_dir}")
     today = now or date.today()
     edits = []
     seen: set[Path] = set()
@@ -189,18 +209,33 @@ def apply(mem_dir, changeset: dict, confirm, now: date | None = None) -> bool:
         if path in seen:  # edits are computed against the original text — a second op would silently win
             raise CurateError(f"multiple ops target {path.name}; merge them into one change")
         seen.add(path)
-        old = path.read_text(encoding="utf-8") if path.exists() else ""
-        edits.append((path, new, old))
+        old = path.read_text(encoding="utf-8") if path.exists() else None
+        if new != old:  # an identical re-apply is no change, not an empty commit
+            edits.append((path, new, old))
     if not edits:
         return False
-    if not confirm(_diff(edits, mem_dir)):
+    show(_diff(edits, mem_dir))
+    if dry_run:
         return False
-    for path, _new, old in edits:  # TOCTOU: an external edit while the gate was open must not be clobbered
-        current = path.read_text(encoding="utf-8") if path.exists() else ""
+    d = mem_dir.resolve()
+    _ensure_undo(d)
+    for path, _new, old in edits:  # TOCTOU: an edit landing since the diff was computed must not be clobbered
+        current = path.read_text(encoding="utf-8") if path.exists() else None
         if current != old:
             raise CurateError(f"{path.name} changed since the diff was shown — re-run curate")
+    rel = [str(p.resolve().relative_to(d)) for p, _, _ in edits]
     for path, new, _ in edits:
         path.parent.mkdir(parents=True, exist_ok=True)  # subdir notes (learnings/...)
         path.write_text(new, encoding="utf-8")
-    _commit(mem_dir, [p for p, _, _ in edits], changeset)
+    try:
+        sha = _commit(d, rel, changeset)
+    except (subprocess.SubprocessError, OSError) as e:  # no commit → no undo → take the write back
+        for path, _new, old in edits:
+            if old is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_text(old, encoding="utf-8")
+        journal._git(d, "reset", "-q", "--", *rel, check=False)
+        raise CurateError(f"provenance commit failed — changes rolled back, nothing written: {_git_detail(e)}") from e
+    show(f"committed {sha} in {d} (undo: git -C {d} revert {sha})")
     return True

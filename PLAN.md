@@ -10,10 +10,11 @@ matches the user's zero-infra/transparency values and reuses their bge-m3/pgvect
   (basic-memory principle). Never the authority.
 - **No running service, no external DB.** Local on-disk index (sqlite-vec or a numpy/`.npy` cosine
   over a few-hundred files). Rebuild on change; no daemon.
-- **Curator NEVER writes durable memory directly.** It emits a **git diff**; a human/policy gate
-  approves → commit. (Provenance + poisoning defense; SSGM/Hermes.)
+- **Curator NEVER writes durable memory directly.** It emits a change-set; `curate apply` validates it,
+  prints its diff and lands it as one provenance commit (undo: `git revert`). (Provenance + poisoning defense.)
+  *Superseded 2026-12-17 (GATE-1, owner decision 2026-12-08/14): was "a human/policy gate approves → commit".*
 - **Invalidate-don't-delete** for contradictions (Zep). Git already holds history; frontmatter marks stale.
-- **Don't clobber curated prose.** Evolution/UPDATE proposes edits as diffs, never silent overwrite.
+- **Don't clobber curated prose.** Evolution/UPDATE lands as a printed diff in a revertable commit, never a silent overwrite.
 - **Curation runs OFFLINE** (nightly `/retro` or Stop-hook), not inline in a task (sleep-time compute).
 
 ## Architecture
@@ -21,16 +22,17 @@ matches the user's zero-infra/transparency values and reuses their bge-m3/pgvect
  SoT: memory/*.md  frontmatter{ name, description, type, importance, updated, invalidated_by, links[] }
       + MEMORY.md (L1 index, one line/fact)
 
- (a) RECALL  (read path, service-less)          (b) CURATOR  (write path, offline + gated)
+ (a) RECALL  (read path, service-less)          (b) CURATOR  (write path, offline + checked)
   ┌───────────────────────────────────┐          candidate fact/lesson (from session/retro)
   │ L1  MEMORY.md one-liners (always)  │            │
   │ L2  semantic top-k topic files ────┼──recall──► │ retrieve top-k similar existing notes
   │     score = recency×importance×rel │            │ LLM adjudicate → ADD | UPDATE | DELETE | NOOP
   │ L3  read full file (only chosen id)│            │ classify pair: compatible|contradict|subsume
   └───────────────────────────────────┘            │ contradict → invalidate-don't-delete (frontmatter)
-     progressive disclosure (~10× tokens)          │ emit git DIFF ──► human/gate approve ──► commit
+     progressive disclosure (~10× tokens)          │ emit DIFF ──► validate ──► commit (undo: git revert)
      reinforce: bump updated/last_seen on hit       (optional A-MEM "evolution": re-touch linked notes, diffed)
 ```
+*(2026-12-17, GATE-1: the write path's former "human/gate approve" step is gone; see decision 3.)*
 
 ## Increment 1 — semantic recall (a)  [START HERE]
 **Build:**
@@ -61,8 +63,8 @@ original claude-bench framing) — the live hook wiring now exists, so dogfoodin
 
 ## Increment 2 — curator (b)  [THE NOVEL PART]
 **Status (2026-07-06): increment 2 complete.** Deterministic core ✅ (`curate.py`: change-set → diff →
-human gate → pathspec-only git commit; path-contained; UPDATE preserves frontmatter; INVALIDATE keeps
-the note). LLM adjudication ✅ (`/engram-curate` skill, incl. the decision-5 evolution re-touch step).
+pathspec-only git commit; path-contained; UPDATE preserves frontmatter; INVALIDATE keeps
+the note; 2026-12-17, GATE-1: the human gate that sat between diff and commit was removed). LLM adjudication ✅ (`/engram-curate` skill, incl. the decision-5 evolution re-touch step).
 `mem_curate` bench ✅. Auto-gate ✅ calibrated (see done-when below). Pending-store + Stop-hook ✅
 (`pending.py`: enqueue on Stop, dedup by session_id, skill drains — the manual flow, auto-fed).
 **Build:**
@@ -72,9 +74,9 @@ the note). LLM adjudication ✅ (`/engram-curate` skill, incl. the decision-5 ev
      (compatible|contradictory|subsumes|subsumed) — Mem0/Memory-R1 pattern.
   3. contradictory → **invalidate-don't-delete**: set neighbor `invalidated_by:` + supersede; ADD new.
   4. emit a **unified git diff** of all proposed edits (new file / edit / frontmatter change).
-- **Gate:** present the diff; human or a policy gate (e.g. claude-bench-tuned confidence) approves →
-  `git commit` (provenance). NOOP/rejected → nothing.
-- Optional: **evolution** (A-MEM) — on ADD, re-touch `[[linked]]` notes' framing, as diffs, gated.
+- **Commit:** print the diff, snapshot uncommitted notes, `git commit` (provenance, undo by revert). NOOP → nothing.
+  *(2026-12-17, GATE-1: was "human or a policy gate approves → git commit; rejected → nothing".)*
+- Optional: **evolution** (A-MEM) — on ADD, re-touch `[[linked]]` notes' framing, as diffs in the same change-set.
 - Optional: **reflection/consolidation** pass (Generative Agents / sleep-time) — nightly job merges
   redundant notes, promotes 3+-recurrence learnings to MEMORY.md, evicts low-utility (the "swamping" fix).
 **Reuse:** Mem0 write-engine (top-k→LLM op), AgeMem op-set, Hermes staged-diff+approve, Zep invalidate,
@@ -88,8 +90,9 @@ unambiguous candidates correctly; scores are model-dependent (`--model` flag).*
 ✅ **Auto-gate calibrated (2026-07-06):** hard set (`curate_dataset_hard.json` — confusable neighbor
 pairs, value-change-vs-contradiction boundaries, narrower-vs-refining boundaries, cross-lingual
 duplicates) → **100/100/0 × 5 runs**; μ−2σ over per-change confidences (n=60) → **τ=0.770, coverage
-95%, risk 0%**. Wired as `curate apply --auto-threshold`; body-UPDATEs (prose re-touches) always fall
-back to the human gate (decision-3 carve-out). *Honest caveat: risk=0 is vacuous — five runs produced
+95%, risk 0%**. Wired as `curate apply --auto-threshold`; body-UPDATEs (prose re-touches) always fell
+back to the human gate (decision-3 carve-out) until 2026-12-17 (GATE-1 removed the flag and the gate; τ is now
+a bench measurement only). *Honest caveat: risk=0 is vacuous — five runs produced
 no op errors even on the boundary set (0/60 ⇒ error rate ≲5% at 95% CI). τ is a defensible knob, but
 flipping auto-commit ON by default should wait for an error-producing set or real-usage telemetry.*
 
@@ -104,14 +107,16 @@ WikiSkill (skill evolution, formerly `engram evolve`) moved to its own repositor
 ## Decisions (resolved 2026-07-01)
 1. **Embedder** — local ONNX bge-m3 int8 (reuse `scripts/embeddings`). Service-less.
 2. **Curator trigger** — **Stop-hook** (auto at session end). `/retro` stays as a manual entry point.
-3. **Gate mode** — **auto-apply above a bench-calibrated confidence threshold.** ⚠️ Sequencing:
-   until claude-bench (`mem_curate`) yields a μ−Zσ threshold, the curator starts in **human-review**;
-   auto-commit switches on only after calibration. **Evolution re-touches of curated prose stay
-   human-gated even after** (they edit hand-written text — the SOTA-hard asset).
+3. **Gate mode** — **superseded 2026-12-17 (GATE-1; owner decision 2026-12-08 and 2026-12-14): no human
+   review, approval or y/N step anywhere in memory writes (2026-12-17).** `curate apply` validates, writes and
+   commits; safety is the automated checks (change-set validation, secret refusal, retires validation,
+   pathspec-only provenance commit after a journal snapshot, invalidate-don't-delete, Stop-hook journal) plus
+   undo (`git revert`). Body UPDATEs apply like any other op. History (2026-07-01): auto-apply above a
+   bench-calibrated threshold, human-review until it existed, evolution re-touches human-gated regardless.
 4. **Frontmatter** — add `importance`, `updated`, `invalidated_by`. **Not** explicit `links[]` —
    parse `[[wikilinks]]` from the body (A-MEM style), no duplicate list to keep in sync.
-5. **Evolution (A-MEM re-touch)** — **ON in v1**, but only as gated diffs, never silent overwrite
-   (see the human-gate carve-out in decision 3).
+5. **Evolution (A-MEM re-touch)** — **ON in v1**, as diffs in the change-set's revertable commit, never a
+   silent overwrite (2026-12-17: the human-gate carve-out of decision 3 is gone).
 6. **Scope** — **generic** tool over any `memory/*.md` dir (path as `--dir` arg). Project-agnostic.
 
 ## Non-goals (v1)
