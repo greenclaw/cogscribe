@@ -151,6 +151,17 @@ def test_hit_naming_a_retired_identifier_gets_a_suffix(tmp_path, monkeypatch, ca
 
 
 
+def test_auto_and_journal_off_lines_both_print(tmp_path, monkeypatch, capsys):
+    from engram import auto, journal
+
+    (tmp_path / ".engram").mkdir()
+    (tmp_path / journal.ERROR_FILE).write_text("RuntimeError: git add failed\n")
+    (tmp_path / auto.ERROR_FILE).write_text("2026-12-17T10:00:00Z exit 1:\n  boom\n")
+    rc, out = _run(monkeypatch, capsys, {"prompt": "/retro"}, tmp_path)  # a skipped prompt shows them too
+    assert rc == 0 and out == ("engram: journal is OFF - RuntimeError: git add failed\n"
+                               "engram: auto-curation is OFF - 2026-12-17T10:00:00Z exit 1: boom\n")
+
+
 def test_retired_suffix_failure_shows_on_stderr(tmp_path, monkeypatch, capsys):
     from engram.store import Hit, Hits
 

@@ -93,8 +93,13 @@ binary's absolute path (`~/.local/bin/engram`) — a failing UserPromptSubmit ho
 block the prompt.
 
 The Stop hook is cheap: it only queues the finished session's transcript path for later curation,
-deduplicated per session. The LLM work happens offline, the next time `/engram-curate` runs
-(`engram pending list` / `clear` inspect the queue).
+deduplicated per session. The LLM work happens offline: once another queued session of the same store
+has gone idle, the Stop hook starts one detached `engram curate auto` run, which fixes near-miss links
+and runs a headless `claude -p` with the engram-curate skill over those transcripts, then clears them
+from the queue. A failed run shows on every prompt in that store (`engram: auto-curation is OFF - ...`)
+until a later run succeeds. `/engram-curate` still drains the queue by hand; `engram pending list` /
+`clear` inspect it, `ENGRAM_AUTO=0` stops only the automatic runs, and `engram curate auto --help`
+lists the knobs.
 
 The same Stop hook keeps a git journal of the store: the store directory becomes its own repository
 on first use (`.engram/` is ignored), and every Stop commits the notes that changed (`*.md` at any
@@ -119,7 +124,7 @@ settings or restarting sessions; explicit CLI commands keep working.
 
 ### Curation
 
-The `/engram-curate` skill (`.claude/skills/engram-curate/`) drives the write path. Claude gathers
+The `/engram-curate` skill (packaged at `src/engram/skills/engram-curate/`, linked from `.claude/skills/`) drives the write path. Claude gathers
 the session's learnings, recalls each candidate's neighbors, decides the operation and its relation
 to existing notes (compatible, contradictory, subsumes, subsumed), and hands one change-set to
 `engram curate apply`, which validates it, prints the diff, writes and commits — no prompt. Before

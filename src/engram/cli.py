@@ -99,6 +99,18 @@ def _journal_off(mem_dir) -> None:
         pass
 
 
+def _auto_off(mem_dir) -> None:
+    """Print the auto-curation OFF line when the store's last automatic run (or its spawn) failed. Never raises."""
+    try:
+        from engram.auto import ERROR_FILE
+        from engram.journal import read_error
+
+        if why := read_error(Path(mem_dir) / ERROR_FILE):
+            print(f"engram: auto-curation is OFF - {why}")
+    except Exception:  # noqa: BLE001 — an extra line, never the hook's failure
+        pass
+
+
 def check_note() -> int:
     """PreToolUse hook on Write/Edit: refuse a memory note engram can't read (exit 2, reason on stderr →
     Claude rewrites it). Never blocks on its own failure. Registered with an `if` path filter, so it
@@ -210,6 +222,8 @@ def main(argv=None) -> int:
     ppc = pps.add_parser("clear", help="drop queued sessions (all, or the given session ids)")
     ppc.add_argument("--dir", default=None)
     ppc.add_argument("ids", nargs="*", help="session ids to drop (default: all)")
+    ppc.add_argument("--before", type=float, default=None, metavar="TS",
+                     help="drop only entries queued at or before this epoch time (later re-queues stay)")
 
     pc = sub.add_parser("curate", help="apply a Claude-produced change-set (validated, git-committed)")
     pcs = pc.add_subparsers(dest="curate_cmd", required=True)
@@ -232,6 +246,17 @@ def main(argv=None) -> int:
                                            "that note's file stem; one commit (undo: git revert)")
     pcf.add_argument("--dir", default=None, help="the memory/ dir to fix (default: auto-memory store)")
     pcf.add_argument("--dry-run", action="store_true", help="print the diff; write nothing, commit nothing")
+
+    from engram.auto import knobs_help
+
+    pcu = pcs.add_parser("auto", help="curate the store's idle queued sessions with a headless claude (the Stop hook "
+                                      "starts it detached)",
+                         description="One automatic curation run: fix-links, then one headless `claude -p` with the "
+                                     "engram-curate skill over the idle queued sessions; a failure is recorded in "
+                                     ".engram/auto-error, which `engram hook` shows. Busy (another run holds a lock): "
+                                     "exit 0. ENGRAM_AUTO=0 stops only the Stop hook's spawn.",
+                         epilog=knobs_help(), formatter_class=argparse.RawDescriptionHelpFormatter)
+    pcu.add_argument("--dir", default=None, help="the memory/ dir to curate (default: auto-memory store)")
 
     args = p.parse_args(argv)
 
@@ -331,6 +356,7 @@ def main(argv=None) -> int:
             print(_recall_off("semantic", e) + hint)
         finally:
             _journal_off(args.dir)
+            _auto_off(args.dir)
         return 0
     elif args.cmd == "pending":
         import json
@@ -340,11 +366,15 @@ def main(argv=None) -> int:
 
         if args.pending_cmd == "add":
             # Stop-hook semantics (like `hook`): any failure → warn on stderr, exit 0, never block
+            import os
+
+            # the auto curator's own session: no enqueue, no trigger ("0" is off, as for ENGRAM_DISABLE)
+            curator = os.environ.get("ENGRAM_CURATOR", "") not in ("", "0")
             data = {}
             try:
                 data = json.load(sys.stdin)
                 sid, tp = data.get("session_id"), data.get("transcript_path")
-                if sid and tp:
+                if sid and tp and not curator:
                     pending.add(args.dir, sid, tp)
             except Exception as e:  # noqa: BLE001
                 print(f"engram pending: {e}", file=sys.stderr)
@@ -354,11 +384,18 @@ def main(argv=None) -> int:
                 journal.stop(args.dir, data.get("session_id") if isinstance(data, dict) else None)
             except Exception as e:  # noqa: BLE001 — stop() never raises; an import failure still must not block
                 print(f"engram journal: {' '.join(str(e).split())[:300]}", file=sys.stderr)
+            if not curator:
+                try:  # its own try, after the journal: start a detached curator run when one is due
+                    from engram import auto
+
+                    auto.maybe_spawn(args.dir, data.get("session_id") if isinstance(data, dict) else None)
+                except Exception as e:  # noqa: BLE001 — maybe_spawn never raises; an import failure must not block
+                    print(f"engram auto: {' '.join(str(e).split())[:300]}", file=sys.stderr)
             return 0
         if args.pending_cmd == "list":
             print(json.dumps(pending.load(args.dir), ensure_ascii=False, indent=2))
         else:  # clear
-            print(f"cleared {pending.clear(args.dir, args.ids or None)}")
+            print(f"cleared {pending.clear(args.dir, args.ids or None, before=args.before)}")
     elif args.cmd == "curate" and args.curate_cmd == "sweep":
         import json
         import sys
@@ -399,6 +436,15 @@ def main(argv=None) -> int:
             print(json.dumps(cands, ensure_ascii=False, indent=2))
         elif cands:
             print(sweep.render(cands))
+    elif args.cmd == "curate" and args.curate_cmd == "auto":
+        import sys
+
+        from engram import auto
+
+        if not Path(args.dir).is_dir():
+            print(f"engram curate auto: memory dir does not exist: {args.dir}", file=sys.stderr)
+            return 2
+        return auto.run(args.dir)
     elif args.cmd == "curate" and args.curate_cmd == "fix-links":
         import sys
 
