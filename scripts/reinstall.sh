@@ -1,25 +1,28 @@
 #!/bin/zsh
 # Reinstall the global engram tool from origin/main and its lock, then prove the installed hook works.
 set -euo pipefail
+fail() { print -r -u2 -- "engram reinstall FAILED: $1"; exit 1 }
 repo=$(git -C ${0:A:h} rev-parse --path-format=absolute --git-common-dir)
 repo=${repo:h}
 release=$repo/.worktrees/release
 git -C $repo fetch origin
 if [[ -e $release ]]; then
+  # a plain directory here would resolve to the main checkout and detach it
+  [[ $(git -C $release rev-parse --show-toplevel) == $release ]] || fail "$release is not a git worktree, move it away"
   git -C $release checkout --detach origin/main
 else
-  git -C $repo worktree add --detach .worktrees/release origin/main
+  # -f: also re-creates a worktree that is still registered but whose dir was deleted
+  git -C $repo worktree add -f --detach .worktrees/release origin/main
 fi
-tmp=$(mktemp -d)
-trap 'rm -rf -- $tmp' EXIT
+tmp=$(mktemp -d); trap 'rm -rf -- $tmp' EXIT
 uv export --project $release --frozen --no-hashes --no-dev --no-emit-project -o $tmp/constraints.txt >/dev/null
 uv tool install --force -c $tmp/constraints.txt $release
 mkdir $tmp/store
 print -r -- $'---\nname: reinstall-probe\ndescription: how to reinstall the engram tool\ntype: project\n---\nReinstall the engram tool.' >$tmp/store/reinstall-probe.md
-out=$(print -r -- '{"prompt":"how to reinstall the engram tool"}' | $(command -v engram) hook --dir $tmp/store)
-if [[ $out == *"is OFF"* || $out != *"] reinstall-probe "* ]]; then
-  print -r -u2 -- "engram reinstall FAILED: installed hook gave no hit: ${out:-<no output>}"
-  exit 1
-fi
-print -r -- "installed commit $(git -C $release rev-parse --short HEAD)"
-print "engram reinstalled"
+bin=$(uv tool dir --bin)/engram
+[[ $(command -v engram) == $bin ]] || print -r -u2 -- "warning: PATH does not resolve engram to $bin, which the hooks may need"
+rc=0
+out=$(print -r -- '{"prompt":"how to reinstall the engram tool"}' | $bin hook --dir $tmp/store) || rc=$?
+# "recall is OFF", not "is OFF": a journal notice does not mean the install is broken
+[[ $rc == 0 && $out != *"recall is OFF"* && $out == *"] reinstall-probe "* ]] || fail "installed hook gave no hit (exit $rc): ${out:-<no output>}"
+print -r -- "installed commit $(git -C $release rev-parse --short HEAD)"$'\n'"engram reinstalled"
