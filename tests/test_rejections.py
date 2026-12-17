@@ -140,7 +140,7 @@ def test_error_in_rejection_part_leaves_hits_unchanged(tmp_path, monkeypatch, ca
         raise RuntimeError("injected")
 
     monkeypatch.setattr(store.Hits, "rejections", boom)
-    assert _hook(monkeypatch, capsys, mem, ON_TOPIC) == expected
+    assert _hook(monkeypatch, capsys, mem, ON_TOPIC) == expected + "engram: rejection recall is OFF - RuntimeError: injected\n"
 
 
 @needs_model
@@ -149,7 +149,9 @@ def test_bad_floor_env_leaves_hits_unchanged(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("ENGRAM_REJECT_SURFACE_FLOOR", "2")
     expected = _hook(monkeypatch, capsys, mem, ON_TOPIC)
     monkeypatch.setenv("ENGRAM_REJECT_SURFACE_FLOOR", "not-a-number")
-    assert _hook(monkeypatch, capsys, mem, ON_TOPIC) == expected
+    out = _hook(monkeypatch, capsys, mem, ON_TOPIC)
+    assert out.startswith(expected) and out[len(expected):].startswith("engram: rejection recall is OFF - ValueError: ")
+    assert out[len(expected):].count("\n") == 1
 
 
 @needs_model

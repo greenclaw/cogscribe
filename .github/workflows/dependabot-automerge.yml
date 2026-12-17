@@ -1,0 +1,20 @@
+name: dependabot-automerge
+
+# Every Dependabot update (majors included) merges itself once the required checks pass:
+# CI (test + test-model with the real bge-m3) is the gate. Needs the repo's allow_auto_merge
+# setting and branch protection with required checks; without them `--auto` cannot merge.
+on: pull_request
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  automerge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
