@@ -9,6 +9,7 @@ git -C $repo fetch origin
 if [[ -e $release ]]; then
   # a plain directory here would resolve to the main checkout and detach it
   [[ $(git -C $release rev-parse --show-toplevel) == $release ]] || fail "$release is not a git worktree, move it away"
+  [[ -z $(git -C $release status --porcelain) ]] || fail "$release has local changes, they would be installed"
   git -C $release checkout --detach origin/main
 else
   # -f: also re-creates a worktree that is still registered but whose dir was deleted
@@ -22,7 +23,7 @@ print -r -- $'---\nname: reinstall-probe\ndescription: how to reinstall the engr
 bin=$(uv tool dir --bin)/engram
 [[ $(command -v engram) == $bin ]] || print -r -u2 -- "warning: PATH does not resolve engram to $bin, which the hooks may need"
 rc=0
-out=$(print -r -- '{"prompt":"how to reinstall the engram tool"}' | $bin hook --dir $tmp/store) || rc=$?
+out=$(print -r -- '{"prompt":"how to reinstall the engram tool"}' | ENGRAM_DISABLE=0 $bin hook --dir $tmp/store) || rc=$?
 # "recall is OFF", not "is OFF": a journal notice does not mean the install is broken
 [[ $rc == 0 && $out != *"recall is OFF"* && $out == *"] reinstall-probe "* ]] || fail "installed hook gave no hit (exit $rc): ${out:-<no output>}"
 print -r -- "installed commit $(git -C $release rev-parse --short HEAD)"$'\n'"engram reinstalled"
