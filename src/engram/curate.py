@@ -184,7 +184,7 @@ def apply(mem_dir, changeset: dict, confirm, now: date | None = None) -> bool:
         if e is None:
             continue
         path, new = e
-        if ch["op"] in ("ADD", "UPDATE") and (err := core.secret_error(new, path)):
+        if err := core.secret_error(new, path):  # every resulting note: INVALIDATE writes free-text invalidated_by
             raise CurateError(f"{ch['op']} {ch.get('name') or ch.get('target')}: {err}")
         if path in seen:  # edits are computed against the original text — a second op would silently win
             raise CurateError(f"multiple ops target {path.name}; merge them into one change")

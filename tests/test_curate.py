@@ -227,12 +227,14 @@ def test_curate_commit_uses_engram_identity_and_runs_no_hooks(tmp_path, monkeypa
     assert log == "engram <engram@localhost>|engram@localhost|engram: curate (ADD)\n"
 
 
-@pytest.mark.parametrize("op", ["ADD", "UPDATE"])
+@pytest.mark.parametrize("op", ["ADD", "UPDATE", "INVALIDATE"])
 def test_changeset_carrying_a_key_fails_whole(tmp_path, op):
     mem = tmp_path / "m"
     _note(mem, "a")
     key = "AKIA" + "EXAMPLE0" * 2
-    ch = {"op": op, "body": f"aws key {key}", **({"name": "b"} if op == "ADD" else {"target": "a"})}
+    ch = {"ADD": {"op": op, "name": "b", "body": f"aws key {key}"},
+          "UPDATE": {"op": op, "target": "a", "body": f"aws key {key}"},
+          "INVALIDATE": {"op": op, "target": "a", "invalidated_by": key}}[op]
     cs = {"changes": [{"op": "ADD", "name": "ok", "body": "fine"}, ch]}
     with pytest.raises(CurateError, match="aws access key id") as e:
         apply(mem, cs, confirm=YES)

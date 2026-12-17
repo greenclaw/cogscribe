@@ -243,6 +243,8 @@ SECRETS = {
     "slack token": "xox" + "b-" + "1234567890-abcdefghij",
     "anthropic key": "sk-" + "ant-api03-" + "Ab1x" * 12,
     "openai key": "sk-" + "proj-" + "x9Y_" * 12,
+    "short sk key": "sk-" + "abcdefghij" * 2,
+    "hyphenated sk key": "sk-" + "proj-" + "Ab1-" * 12,
     "google api key": "AIza" + "Sy0" + "a1b2c" * 6 + "dd",
 }
 
@@ -252,6 +254,7 @@ def test_note_with_a_secret_is_refused_without_echoing_it(tmp_path, monkeypatch,
     value = SECRETS[kind]
     rc, out, err = _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", GOOD + f"token: {value}\n"))
     assert rc == 2 and "secret" in err and "keyring" in err and value not in err + out
+    assert "frontmatter" not in err  # the agent must remove the value, not re-quote YAML
 
 
 @pytest.mark.parametrize("text", [

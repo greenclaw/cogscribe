@@ -118,13 +118,12 @@ def check_note() -> int:
         from engram import listnote
         from engram.core import INDEX_FILE, frontmatter_error, secret_error
 
-        err = secret_error(text, path)
-        if path.name == INDEX_FILE:  # the index: only the secret rule
-            if err:
-                print(f"engram: {err}", file=sys.stderr)
-                return 2
-            return 0
-        err = err or frontmatter_error(text, path)
+        secret = secret_error(text, path)
+        if secret or path.name == INDEX_FILE:  # the index: only the secret rule
+            if secret:
+                print(f"engram: {secret}", file=sys.stderr)
+            return 2 if secret else 0
+        err = frontmatter_error(text, path)
         problems = [] if err else listnote.violations(text, before)
     except Exception as e:  # noqa: BLE001 — a guard bug must never block a write, but must show
         why = " ".join(f"{type(e).__name__}: {e}".split())

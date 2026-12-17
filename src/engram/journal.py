@@ -108,7 +108,9 @@ def commit(mem_dir, session_id) -> str:
         return "clean"
     try:
         _git(d, "add", "-A", "--", *NOTES)
-        _git(d, "commit", "-q", "--no-verify", "-m", f"engram: journal {str(session_id or 'unknown')[:8]} ({len(changed)} files)")
+        # pathspec: commit only notes even when something else left other files staged in the index
+        _git(d, "commit", "-q", "--no-verify", "-m", f"engram: journal {str(session_id or 'unknown')[:8]} ({len(changed)} files)",
+             "--", *NOTES)
     except subprocess.CalledProcessError as e:
         # busy only when another git really holds the lock: "Unable to create index.lock: Permission denied"
         # (an unwritable .git) names the lock too, and is a failure that must show
@@ -120,7 +122,7 @@ def commit(mem_dir, session_id) -> str:
 
 def stop(mem_dir, session_id) -> str:
     """The Stop-hook entry: commit, keep ERROR_FILE in step (written on failure, removed by a commit or a clean
-    store). Never raises: a hook must not block, and a failure shows through the recall hook instead."""
+    store, or a store that is empty or nested — nothing left to fail). Never raises: a hook must not block, and a failure shows through the recall hook instead."""
     err = Path(mem_dir) / ERROR_FILE
     try:
         res = commit(mem_dir, session_id)
@@ -133,7 +135,7 @@ def stop(mem_dir, session_id) -> str:
         except Exception as e2:  # noqa: BLE001 — stderr is all that is left
             print(f"engram journal: cannot record the failure: {e2}", file=sys.stderr)
         return "error"
-    if res in ("committed", "clean"):
+    if res != "busy":  # busy: another git holds the lock, the failure (if any) is still unresolved
         try:
             err.unlink(missing_ok=True)
         except OSError:

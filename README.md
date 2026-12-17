@@ -93,7 +93,7 @@ depth, deletions included, plus the store's `.gitignore`; other files stay untra
 <session> (<n> files)`, under a fixed `engram` identity, without your git hooks or signing. Curator
 commits use the same identity. It never pushes and never blocks the session. A store that sits inside
 another repository is left alone, and a commit that fails is recorded in `.engram/journal-error` until
-the next good commit; in both cases the recall hook says so on every prompt
+the next Stop that is not blocked by a busy lock; in both cases the recall hook says so on every prompt
 (`engram: journal is OFF - ...`).
 
 The write guard (`engram check-note`) also refuses a note or `MEMORY.md` holding a well-known credential

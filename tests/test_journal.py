@@ -254,6 +254,23 @@ def test_only_notes_and_gitignore_are_committed(mem, monkeypatch):
     assert journal.commit(mem, "s4") == "clean"  # untracked non-notes don't make the store dirty
 
 
+def test_files_staged_by_someone_else_are_not_committed(mem, monkeypatch):
+    stop(monkeypatch, mem)
+    (mem / "debug.log").write_text("log")
+    git(mem, "add", "debug.log")
+    (mem / "b.md").write_text(NOTE)
+    assert journal.commit(mem, "x") == "committed"
+    assert git(mem, "show", "--name-only", "--format=", "HEAD").split() == ["b.md"]
+    assert "debug.log" not in git(mem, "ls-tree", "-r", "--name-only", "HEAD")
+
+
+def test_empty_store_clears_a_recorded_failure(tmp_path):
+    d = tmp_path / "mem"
+    (d / ".engram").mkdir(parents=True)
+    (d / journal.ERROR_FILE).write_text("RuntimeError: old\n")
+    assert journal.stop(d, "x") == "empty" and not (d / journal.ERROR_FILE).exists()
+
+
 def test_identity_env_does_not_change_the_author(mem, monkeypatch):
     for k in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"):
         monkeypatch.setenv(k, "owner")
