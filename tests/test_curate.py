@@ -160,7 +160,11 @@ def test_commit_does_not_sweep_prestaged_files(tmp_path, git_repo):
 
 
 def _git(mem, *args):
-    return subprocess.run(["git", "-C", str(mem), *args], capture_output=True, text=True, check=True).stdout
+    # engram's fixed identity: the test must not depend on the machine's git config (CI has no user.name)
+    from engram.journal import GIT_CFG, git_env
+
+    return subprocess.run(["git", *GIT_CFG, "-C", str(mem), *args], capture_output=True, text=True, check=True,
+                          env=git_env()).stdout
 
 
 def test_cli_apply_from_stdin_without_terminal_writes_and_commits(tmp_path, monkeypatch, capsys):
@@ -406,24 +410,32 @@ def test_unwritable_crlf_note_rolls_back_intact(tmp_path, capsys):
 
 
 def test_rollback_waits_for_a_journal_holding_the_lock(tmp_path, monkeypatch):
-    # a Stop journal holds index.lock and commits our write a moment after our own commit failed
+    # a Stop journal holds index.lock and commits our write a moment after our own commit failed. Like real git it
+    # moves HEAD first and releases the lock last (rename index.lock -> index), so once the lock is gone HEAD is final
+    import os
     import threading
 
     from engram import curate, journal
 
     mem = tmp_path / "m"
     _note(mem, "a")
-    lock = mem / ".git" / "index.lock"
+    lock, index, alt = mem / ".git" / "index.lock", mem / ".git" / "index", tmp_path / "alt-index"
+    env = {**journal.git_env(), "GIT_INDEX_FILE": str(alt)}  # git_env drops GIT_INDEX_FILE: set it after
+
+    def git(*args):
+        subprocess.run(["git", *journal.GIT_CFG, "-C", str(mem), *args], env=env, check=True, capture_output=True)
 
     def journal_late(d, rel, cs):
-        lock.write_text("")
+        lock.write_text("")  # the journal took the lock before our add
 
         def land():
-            lock.unlink()
-            journal._git(d, "add", "-A", "--", *rel)
-            journal._git(d, "commit", "-q", "-m", "engram: journal race", "--", *rel)
+            git("read-tree", "HEAD")
+            git("add", "-A", "--", *rel)
+            git("commit", "-q", "-m", "engram: journal race", "--", *rel)  # HEAD moves while the lock is held
+            os.replace(alt, lock)
+            os.replace(lock, index)  # release, as git does
 
-        t = threading.Timer(0.3, land)
+        t = threading.Timer(0.2, land)
         t.start()
         monkeypatch.setattr(curate, "_landing", t, raising=False)
         raise subprocess.CalledProcessError(128, ["git", "add"], stderr="index.lock: File exists")
