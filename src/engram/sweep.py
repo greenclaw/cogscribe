@@ -121,7 +121,7 @@ LINK = re.compile(r"\[\[([^\[\]|\n]+?)(?:\|[^\[\]\n]*)?\]\]")
 # A MEMORY.md line's markdown link target file: [Title](file.md), (<my file.md>), (file.md "title" or 'title'); an #anchor is ignored.
 INDEX_LINK = re.compile(r"\]\(\s*(?:<([^<>\n]+?\.md)(?:#[^<>\n]*)?>|([^()\s#<>]+\.md)(?:#[^()\s]*)?)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")
 CODE_SPAN = re.compile(r"`+[^`\n]*`+")
-FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+FENCE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(`{3,}|~{3,})(.*)$")  # also a fence opened on a list item
 
 
 def _link_target(raw: str) -> str:

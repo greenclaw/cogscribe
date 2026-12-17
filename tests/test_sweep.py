@@ -439,6 +439,8 @@ def test_bad_note_during_retired_subject_stays_loud(links_store, capsys, monkeyp
     ("```\n~~~\n[[in-code]]\n```\nafter [[ghost]]", ["ghost"]),      # ~~~ inside ``` does not close it
     ("````\n```\n[[in-code]]\n````\n[[ghost]]", ["ghost"]),      # a shorter run does not close
     ("see [[#How to apply]] and [[ghost]]", ["ghost"]),                  # same-note heading link
+    ("- ```bash\n  cmd [[in-code]]\n  ```\nsee [[ghost]]", ["ghost"]),  # fence opened on a list item
+    ("1. ```sh\n   [[in-code]]\n   ```\nsee [[ghost]]", ["ghost"]),
 ])
 def test_fences_and_heading_links(tmp_path, capsys, body, dangling):
     d = tmp_path / "memory"
@@ -458,8 +460,10 @@ def test_dangling_ack_returns_when_a_hint_appears_and_hint_flags_invalidated(tmp
     _write(d, "infra_hosting", "hosting", extra="invalidated_by: hosting-v2\n")
     [c] = _sweep(d, capsys)
     assert c["hint"]["link"] == "infra_hosting" and c["hint"]["invalidated_by"] == "hosting-v2"
-    _write(d, "infra hosting", "live one")  # a live near match wins over the invalidated one
-    assert _sweep(d, capsys)[0]["hint"]["invalidated_by"] is None
+    # a live near match wins over the invalidated one, though its stem sorts after it in discovery order
+    (d / "zz.md").write_text("---\nname: infra hosting\ndescription: live\ntype: project\n---\nx\n")
+    assert _sweep(d, capsys)[0]["hint"] == {"link": "infra hosting", "name": "infra hosting",
+                                             "path": str(d / "zz.md"), "invalidated_by": None}
 
 
 def test_retired_subject_skip_is_one_line_and_catches_panics(links_store, capsys, monkeypatch):
