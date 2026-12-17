@@ -51,7 +51,10 @@ def _retired(path: str, meta) -> str:
         lines = scan_lines(Path(path).read_text(encoding="utf-8"))
         found = sorted({i for _, ln in lines for i in matched_ids(ln, ids)})
         return f" — mentions retired: {', '.join(' '.join(i.split()) for i in found)}" if found else ""
-    except Exception:  # noqa: BLE001 — the hit line prints unchanged
+    except Exception as e:  # noqa: BLE001 — the hit line prints unchanged, the failure shows on stderr
+        import sys
+
+        print(f"engram hook: retired: {' '.join(str(e).split())[:200]}", file=sys.stderr)
         return ""
 
 

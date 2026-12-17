@@ -279,3 +279,24 @@ def test_scan_lines_line_numbers_and_frontmatter_keys(tmp_path):
     flow = "---\ndescription: on host-a.internal\nretires: [host-c.internal]\n---\n"
     assert [i for i, ln in scan_lines(flow) if ".internal" in ln] == [2]
     assert [i for i, ln in scan_lines("no front host-a.internal\n\nx host-b.internal") if ".internal" in ln] == [1, 3]
+
+
+@pytest.mark.parametrize("extra", ["retires: old-host.internal\n", "retires: [old-host.internal, 123456789012]\n",
+                                   "metadata:\n  retires: [ab]\n"])
+def test_bad_retires_fails_the_sweep_loud(tmp_path, capsys, extra):
+    d = tmp_path / "memory"
+    d.mkdir()
+    _write(d, "r", "host gone", "gone", extra=extra)
+    capsys.readouterr()
+    assert main(["curate", "sweep", "--dir", str(d), "--json"]) == 1
+    err = capsys.readouterr().err
+    assert "r.md" in err and "retires" in err
+
+
+def test_leading_rule_block_is_body_not_frontmatter(retired_store, capsys):
+    from engram.sweep import scan_lines
+
+    assert scan_lines("---\nSee build-01.example.internal\n---\nx")[:2] == [(1, "---"), (2, "See build-01.example.internal")]
+    (retired_store / "MEMORY.md").write_text("---\n- gateway 10.20.30.40\n---\n", encoding="utf-8")
+    mem = [c for c in _sweep(retired_store, capsys) if c["note"]["name"] == "MEMORY.md"]
+    assert [ln["line"] for ln in mem[0]["lines"]] == [2]

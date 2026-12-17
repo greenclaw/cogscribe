@@ -15,7 +15,16 @@ import re
 import sys
 from pathlib import Path
 
-from engram.core import _FRONTMATTER, INDEX_FILE, RETIREMENT, parse_note
+import yaml
+
+from engram.core import (
+    _FRONTMATTER,
+    INDEX_FILE,
+    RETIREMENT,
+    MemoryNoteError,
+    meta_retires_error,
+    parse_note,
+)
 from engram.store import INDEX_DIR, _atomic_write, _iter_notes, _lock, recall
 
 __all__ = ["RETIREMENT"]  # re-exported: the marker list lives in core (check-note hot path)
@@ -66,7 +75,11 @@ def scan_lines(text: str) -> list[tuple[int, str]]:
     frontmatter keys (retires itself, names, dates) are skipped. Text without frontmatter: every line."""
     lines = text.split("\n")
     m = _FRONTMATTER.match(text)
-    end = m.group(1).count("\n") + 3 if m else 0  # opening ---, frontmatter lines, closing ---
+    try:  # as core._split_frontmatter: a block that is not a YAML mapping (a --- rule) is body
+        front = m and isinstance(yaml.safe_load(m.group(1)), dict)
+    except yaml.YAMLError:
+        front = False
+    end = m.group(1).count("\n") + 3 if front else 0  # opening ---, frontmatter lines, closing ---
     out, desc = [], False
     for i, ln in enumerate(lines, start=1):
         if i <= end:
@@ -76,6 +89,12 @@ def scan_lines(text: str) -> list[tuple[int, str]]:
                 continue
         out.append((i, ln))
     return out
+
+
+def _front(path) -> dict:
+    m = _FRONTMATTER.match(Path(path).read_text(encoding="utf-8"))
+    meta = yaml.safe_load(m.group(1)) if m else {}  # parse_note already proved it parses
+    return meta if isinstance(meta, dict) else {}
 
 
 def retired_identifier(r, hit_name: str, hit_path: Path) -> dict | None:
@@ -138,6 +157,9 @@ def sweep(mem_dir) -> list[dict]:
     if not mem_dir.is_dir():
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
     notes = [n for n in map(parse_note, _iter_notes(mem_dir)) if not n.invalidated_by]
+    for n in notes:  # parse is lenient on retires (recall stays on); the sweep must not pass a bad list as clean
+        if n.retires is not None and (err := meta_retires_error(_front(n.path))):
+            raise MemoryNoteError(f"{Path(n.path).name}: {err}")
     by_path = {str(n.path): n for n in notes}
     out, seen = [], set()  # one candidate per unordered pair: two retiring notes near each other pair once
     for n in notes:

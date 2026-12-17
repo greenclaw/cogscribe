@@ -143,13 +143,21 @@ def frontmatter_error(text: str, path: Path) -> str | None:
         if key in meta and not isinstance(meta[key], str):
             return (f"{path.name}: '{key}' parses as {type(meta[key]).__name__} "
                     f"{meta[key]!r}, not text; {QUOTE_HINT}")
+    if err := meta_retires_error(meta):
+        return f"{path.name}: {err}"
     nested = meta.get("metadata") or {}
-    for where in (meta, nested):
-        if "retires" in where and (err := retires_error(where["retires"])):
-            return f"{path.name}: {err}"
     if ("retires" not in meta and "retires" not in nested and meta.get("invalidated_by") is None
             and (RETIREMENT.search(str(meta.get("description", ""))) or RETIREMENT.search(_split_frontmatter(text, path)[1]))):
         return f"{path.name}: the note records a retirement but has no 'retires' field; {RETIRES_HINT}"
+    return None
+
+
+def meta_retires_error(meta: dict) -> str | None:
+    """retires_error over a frontmatter mapping's `retires`, top level and under `metadata:`."""
+    nested = meta.get("metadata")
+    for where in (meta, nested if isinstance(nested, dict) else {}):
+        if "retires" in where and (err := retires_error(where["retires"])):
+            return err
     return None
 
 
