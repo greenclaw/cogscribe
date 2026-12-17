@@ -126,16 +126,14 @@ INDEX_LINK = re.compile(r"\]\(\s*(?:<([^<>\n]+?\.md)(?:#[^<>\n]*)?>|([^()\s#<>]+
 
 
 def _links_to(mem_dir: Path, ln: str, note_path) -> bool:
-    """An index line whose [..](file.md) target is note_path (by inode, as index-invalid; a missing target is no match):
-    the recording note's own index entry, whose statement line ("X disabled") is skipped like its body's."""
-    for a, b in INDEX_LINK.findall(ln):
-        p = mem_dir / unquote(a or b)
-        try:
-            if os.path.samefile(p, note_path):
-                return True
-        except OSError:
-            continue
-    return False
+    """An index line whose [..](file.md) targets are all note_path (by inode, as index-invalid; a missing target is
+    no match): the recording note's own index entry, whose statement line ("X disabled") is skipped like its body's.
+    A line also linking another note is that note's claim too, so it stays a hit."""
+    targets = INDEX_LINK.findall(ln)
+    try:
+        return bool(targets) and all(os.path.samefile(mem_dir / unquote(a or b), note_path) for a, b in targets)
+    except OSError:  # a missing target (or a URL)
+        return False
 
 
 def _ref(n) -> dict:

@@ -701,6 +701,8 @@ def test_recording_notes_index_statement_line_is_skipped(tmp_path, capsys):
         "- [Y](other.md) — runs on old-host.example.internal\n"                # another note's line: hit
         "- [X](<retiring.md>) — old-host.example.internal notes\n"             # own line, no statement word: hit
         "- [Z](other.md) — old-host.example.internal disabled\n"               # statement, other target: hit
-        "- [G](gone.md) — old-host.example.internal disabled\n", encoding="utf-8")  # missing target: hit
+        "- [G](gone.md) — old-host.example.internal disabled\n"                # missing target: hit
+        "- [X](retiring.md), [Y](other.md) — old-host.example.internal disabled\n"  # also another note: hit
+        "- [X](retiring.md#a), [X](./retiring.md) — old-host.example.internal moved\n", encoding="utf-8")  # skipped
     mem = [c for c in _sweep(d, capsys) if c["name"] == "MEMORY.md" and c["kind"] == "retired-identifier"]
-    assert [ln["line"] for ln in mem[0]["lines"]] == [3, 4, 5, 6]
+    assert [ln["line"] for ln in mem[0]["lines"]] == [3, 4, 5, 6, 7]
