@@ -427,7 +427,7 @@ def test_bad_files_elsewhere_do_not_turn_the_link_rule_off(tmp_path, monkeypatch
 # --- REF-1: bare #N ticket/PR references ----------------------------------------------------------------
 
 BARE = ["v2-#3", "fixed in ` #3 `", "PR #3", "(#191)", "issue #2", "#1 priority", "PR#46", "issue#2", "ранг#3", "xpr:#3", "foo:#3", "fixed in `#3`"]
-NOT_BARE = ["t:#12", "pr:#46", "greenclaw/engram#3", "file.md#3", "[[note#2]]", "[[my-note#2]]", "[[Some Note#2]]", "[[Some Note#2|PR #2]]", "https://x.io/p#3",
+NOT_BARE = ["t:#12", "pr:#46", "greenclaw/engram#3", "file.md#3", "[[note#2]]", "[[my-note#2]]", "[[Some Note#2]]", "[[Some Note#2|the fix]]", "https://x.io/p#3",
             "&#123;", "##3", "slug-#3", "# 1. Step", "`gh pr view 3`", "`foo#3`", "```\nPR #9\n```"]
 
 
@@ -501,3 +501,44 @@ def test_index_bare_ref_refused_secret_wins(tmp_path, monkeypatch, capsys):
 def test_frontmatter_error_wins_over_bare_ref(tmp_path, monkeypatch, capsys):
     rc, _, err = _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", BAD_COLON.replace("\nb\n", "\nPR #3\n")))
     assert rc == 2 and "frontmatter" in err and "bare" not in err
+
+
+def test_link_alias_is_checked_target_is_not():
+    from engram.core import bare_refs
+    assert bare_refs("see [[Some Note#2|PR #5]] and [[x|#6]]") == ["#5", "#6"]
+
+
+def test_invalidated_by_is_scanned():
+    from engram.core import bare_refs
+    assert bare_refs(GOOD.replace("type: project", "type: project\ninvalidated_by: superseded by PR #3")) == ["#3"]
+    assert bare_refs("no frontmatter\ninvalidated_by: #4\n") == ["#4"]  # MEMORY.md-like text: an ordinary line
+
+
+def test_edit_adding_invalidated_by_with_a_bare_ref_is_refused(tmp_path, monkeypatch, capsys):
+    p = _store_path(tmp_path)
+    p.write_text(GOOD)
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": str(p), "old_string": "type: project",
+                                                "new_string": "type: project\ninvalidated_by: PR #3"}}
+    rc, _, err = _check(monkeypatch, capsys, edit)
+    assert rc == 2 and "reference(s) #3;" in err
+    edit["tool_input"]["new_string"] = "type: project\ninvalidated_by: new-note"
+    assert _check(monkeypatch, capsys, edit) == (0, "", "")
+
+
+def test_index_edit_adding_a_bare_ref_is_refused_an_old_one_kept_passes(tmp_path, monkeypatch, capsys):
+    idx = _store_path(tmp_path, "MEMORY.md")
+    idx.write_text("# index\n- [k](k.md) — old (#190)\n")
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": str(idx), "old_string": "# index",
+                                                "new_string": "# index\n- [j](j.md) — fixed (#191)"}}
+    rc, _, err = _check(monkeypatch, capsys, edit)
+    assert rc == 2 and "MEMORY.md: bare #N reference(s) #191;" in err
+    edit["tool_input"]["new_string"] = "# index\n- [j](j.md) — fixed (pr:#191)"
+    assert _check(monkeypatch, capsys, edit) == (0, "", "")
+
+
+def test_list_note_item_id_passes_through_the_hook(tmp_path, monkeypatch, capsys):
+    note = "---\nname: x\ndescription: d\ntype: project\nlist: true\n---\n- #42: check the pool due: 2027-01-01\n"
+    path = tmp_path / "memory" / "x.md"
+    assert _check(monkeypatch, capsys, _write(path, note)) == (0, "", "")
+    rc, _, err = _check(monkeypatch, capsys, _write(path, note.replace("the pool", "PR #5")))
+    assert rc == 2 and "reference(s) #5;" in err

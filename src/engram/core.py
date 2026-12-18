@@ -429,21 +429,25 @@ def link_near_misses(text: str, idx) -> list[tuple[str, str]]:
 # (B) a letters-only word glued to it (PR#46, ранг#3), not after a word char, ./[- (owner/repo#N, [[my-note#2]]).
 BARE_REF = re.compile(r"(?<![\w./&#])(?<![^\W\d]-)(?<!(?<!\w)t:)(?<!(?<!\w)pr:)(#\d+)(?!\w)"
                       r"|(?<![\w./\[-])[^\W\d_]+(#\d+)(?!\w)")
+_INVALIDATED_BY = re.compile(r"\s*invalidated_by:")  # free text INVALIDATE writes; scan_lines skips it
 _LONE_REF_SPAN = re.compile(r"`+\s*#\d+\s*`+")  # `#3` (padded too) stays bare: backticks must not escape the rule
 
 
 def bare_refs(text: str) -> list[str]:
     """The distinct bare #N tokens in a note's description and body lines (every line of MEMORY.md), in order of
-    first appearance. Fenced code is skipped, a code span with other text and a [[link]] blanked; a list note's item
-    id is exempt."""
+    first appearance, plus the frontmatter invalidated_by line. Fenced code is skipped, a code span with other text and
+    a [[link]] target blanked (its alias is checked); a list note's item id is exempt."""
     from engram.listnote import _ITEM_ID, is_list_note  # lazy: listnote imports core
 
     text = text.replace("\r\n", "\n")
     end, is_list = _front_end(text), is_list_note(text)
     out: list[str] = []
-    for i, ln, _ in _prose_lines(text):
+    inv = [(i, ln, ln) for i, ln in enumerate(text.split("\n")[1:end - 1], 2)
+           if end and _INVALIDATED_BY.match(ln)]
+    for i, ln, _ in [*inv, *_prose_lines(text)]:
         line = CODE_SPAN.sub(lambda m: m.group(0) if _LONE_REF_SPAN.fullmatch(m.group(0)) else " " * len(m.group(0)), ln)
-        line = LINK.sub(lambda m: " " * len(m.group(0)), line)  # [[Some Note#2]]: a link target, never a ref
+        for m in LINK.finditer(line):  # [[Some Note#2]]: a link target, never a ref; an alias is visible text
+            line = line[:m.start(1)] + " " * (m.end(1) - m.start(1)) + line[m.end(1):]
         if is_list and i > end and (m := _ITEM_ID.match(line)):
             line = " " * m.end(1) + line[m.end(1):]
         for m in BARE_REF.finditer(line):

@@ -263,7 +263,7 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
             continue
         path, new = e
         old = path.read_text(encoding="utf-8") if path.exists() else None
-        # every resulting note: INVALIDATE writes free-text invalidated_by; only new bare #N refs count
+        # every resulting note: INVALIDATE writes free-text invalidated_by (bare_refs scans it); only new bare #N refs count
         if err := core.secret_error(new, path) or core.bare_ref_error(new, path, old):
             raise CurateError(f"{ch['op']} {ch.get('name') or ch.get('target')}: {err}")
         if path in seen:  # edits are computed against the original text — a second op would silently win

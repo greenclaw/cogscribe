@@ -739,3 +739,12 @@ def test_fix_links_to_a_stem_with_a_space_creates_no_bare_ref(tmp_path):
     _note(mem, "Stem Name")
     _note(mem, "x", body="see [[stem-name#2]]")
     assert fix_links(mem, dry_run=True, show=lambda s: None)["fixed"] == 1  # raised CurateError if the rewrite counted as a new #2
+
+
+def test_invalidate_with_a_bare_ref_fails_a_slug_passes(tmp_path):
+    mem = tmp_path / "m"
+    _note(mem, "old")
+    with pytest.raises(CurateError, match=r"INVALIDATE old: old\.md: bare #N reference\(s\) #3;"):
+        apply(mem, {"changes": [{"op": "INVALIDATE", "target": "old", "invalidated_by": "superseded by PR #3"}]})
+    assert "invalidated_by" not in (mem / "old.md").read_text()
+    assert apply(mem, {"changes": [{"op": "INVALIDATE", "target": "old", "invalidated_by": "new-note"}]}) is True
