@@ -247,6 +247,15 @@ def main(argv=None) -> int:
     pcf.add_argument("--dir", default=None, help="the memory/ dir to fix (default: auto-memory store)")
     pcf.add_argument("--dry-run", action="store_true", help="print the diff; write nothing, commit nothing")
 
+    pil = sub.add_parser("index-line", help="replace, add or drop a note's line in the store's MEMORY.md (no commit: "
+                                            "the journal commits it at the next Stop)")
+    pil.add_argument("note", help="the note file, relative to the store (e.g. project-x.md)")
+    pil.add_argument("--dir", default=None, help="the memory/ dir (default: auto-memory store)")
+    pil_op = pil.add_mutually_exclusive_group(required=True)
+    pil_op.add_argument("--line", help="the index line: '- [Title](<note file>) - hook'; replaces the note's line, "
+                                       "else is appended")
+    pil_op.add_argument("--drop", action="store_true", help="remove every line linking the note")
+
     from engram.auto import knobs_help
 
     pcu = pcs.add_parser("auto", help="curate the store's idle queued sessions with a headless claude (the Stop hook "
@@ -436,6 +445,19 @@ def main(argv=None) -> int:
             print(json.dumps(cands, ensure_ascii=False, indent=2))
         elif cands:
             print(sweep.render(cands))
+    elif args.cmd == "index-line":
+        import sys
+
+        from engram.indexline import IndexLineError, index_line
+
+        try:
+            print(index_line(args.dir, args.note, None if args.drop else args.line))
+        except IndexLineError as e:
+            print(f"engram index-line: {e}", file=sys.stderr)
+            return 2
+        except (TimeoutError, OSError) as e:  # the store lock busy or unopenable, an unwritable MEMORY.md
+            print(f"engram index-line: {e}", file=sys.stderr)
+            return 1
     elif args.cmd == "curate" and args.curate_cmd == "auto":
         import sys
 

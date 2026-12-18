@@ -117,6 +117,9 @@ def test_idle_sessions_one_call_oldest_first_within_the_batch_cap(env, monkeypat
     assert prompt.startswith(auto.skill_text()) and prompt.startswith("---")  # on stdin: never parsed as an option
     assert call["argv"][0] == "-p" and not any(a.startswith("---") for a in call["argv"])
     assert f"--dir {env.mem}" in prompt
+    assert "Bash runs only commands that start with `engram`" in prompt and "no `cd`, no variables" in prompt
+    assert f"engram index-line --dir {env.mem} <note file> --line" in prompt and "--drop" in prompt
+    assert "--add-dir" not in call["argv"]
     ids = re.findall(r"`engram pending clear [^`]*`", prompt)[-1]
     assert ids.split()[-2:] == ["s-old", "s-mid`"]
     assert call["curator"] == "1"
