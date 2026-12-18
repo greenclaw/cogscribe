@@ -192,7 +192,7 @@ def test_hash_cut_on_a_continuation_line_is_refused(tmp_path, monkeypatch, capsy
 
 
 def test_hash_inside_quotes_is_allowed(tmp_path, monkeypatch, capsys):
-    content = GOOD.replace("postgres pool size is 20", '"fixed in PR #18"')
+    content = GOOD.replace("postgres pool size is 20", '"fixed on the #hotfix channel"')
     assert _check(monkeypatch, capsys, _write(_store_path(tmp_path), content)) == (0, "", "")
 
 
@@ -422,3 +422,82 @@ def test_bad_files_elsewhere_do_not_turn_the_link_rule_off(tmp_path, monkeypatch
     (mem / "bad_name_x.md").write_text("---\nname: bad-name\ndescription: a: b\n---\nb\n")  # name read by regex
     rc, _, err = _check(monkeypatch, capsys, payload)
     assert rc == 2 and "[[foo_bar]]" in err and "internal error" not in err and "bad" not in err
+
+
+# --- REF-1: bare #N ticket/PR references ----------------------------------------------------------------
+
+BARE = ["PR #3", "(#191)", "issue #2", "#1 priority", "PR#46", "issue#2", "ранг#3", "xpr:#3", "foo:#3", "fixed in `#3`"]
+NOT_BARE = ["t:#12", "pr:#46", "greenclaw/engram#3", "file.md#3", "[[note#2]]", "[[my-note#2]]", "https://x.io/p#3",
+            "&#123;", "##3", "slug-#3", "# 1. Step", "`gh pr view 3`", "`foo#3`", "```\nPR #9\n```"]
+
+
+@pytest.mark.parametrize("s", BARE)
+def test_bare_refs_found(s):
+    from engram.core import bare_refs
+    assert bare_refs(s) == ["#" + s.rsplit("#", 1)[1].split(" ")[0].strip("()`")]
+
+
+@pytest.mark.parametrize("s", NOT_BARE)
+def test_qualified_refs_and_code_are_not_bare(s):
+    from engram.core import bare_refs
+    assert bare_refs(s) == []
+
+
+def test_bare_refs_distinct_in_order_and_range_counts_twice():
+    from engram.core import bare_refs
+    assert bare_refs("#60-#67 then PR #3 and #60 again") == ["#60", "#67", "#3"]
+
+
+def test_bare_refs_skip_other_frontmatter_but_read_description():
+    from engram.core import bare_refs
+    assert bare_refs("---\nname: x\ndescription: see #4\ntype: project\nsource: '#5'\n---\nb\n") == ["#4"]
+
+
+def test_list_note_item_id_is_exempt_rest_of_line_checked():
+    from engram.core import bare_refs
+    note = "---\nname: x\ndescription: d\ntype: project\nlist: true\n---\n- #42: fix PR #5 due: 2027-01-01\n"
+    assert bare_refs(note) == ["#5"]
+    assert bare_refs(note.replace("list: true\n", "")) == ["#42", "#5"]  # not a list note: no exemption
+
+
+@pytest.mark.parametrize("body", ["fixed in PR #3", "fixed in `#3`", "fixed in PR#3"])
+def test_write_with_a_bare_ref_is_refused(tmp_path, monkeypatch, capsys, body):
+    rc, _, err = _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", GOOD.replace("body", body)))
+    assert rc == 2 and err.startswith("engram: x.md: bare #N reference(s) #3; write t:#N") and err.count("\n") == 1
+
+
+@pytest.mark.parametrize("body", ["fixed in pr:#3", "fixed in greenclaw/engram#3", "fixed in `gh pr view 3`",
+                                  "```\nPR #3\n```"])
+def test_write_with_qualified_ref_or_code_passes(tmp_path, monkeypatch, capsys, body):
+    assert _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", GOOD.replace("body", body))) == (0, "", "")
+
+
+def test_old_bare_ref_kept_passes_a_new_one_is_refused(tmp_path, monkeypatch, capsys):
+    p = _store_path(tmp_path)
+    p.write_text(GOOD.replace("body", "fixed in PR #3"))
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": str(p), "old_string": "fixed", "new_string": "line\nfixed"}}
+    assert _check(monkeypatch, capsys, edit) == (0, "", "")
+    edit["tool_input"]["new_string"] = "see PR #4, #3\nfixed"
+    rc, _, err = _check(monkeypatch, capsys, edit)
+    assert rc == 2 and "reference(s) #4;" in err
+    rc, _, err = _check(monkeypatch, capsys, _write(p, GOOD.replace("body", "fixed in PR #3 and #8")))  # Write too
+    assert rc == 2 and "reference(s) #8;" in err
+
+
+def test_more_than_five_new_refs_are_cut(tmp_path, monkeypatch, capsys):
+    rc, _, err = _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", GOOD.replace("body", "#1 #2 #3 #4 #5 #6")))
+    assert rc == 2 and "#1, #2, #3, #4, #5, …;" in err
+
+
+def test_index_bare_ref_refused_secret_wins(tmp_path, monkeypatch, capsys):
+    idx = tmp_path / "memory" / "MEMORY.md"
+    rc, _, err = _check(monkeypatch, capsys, _write(idx, "# index\n- [k](k.md) — fixed (#191)\n"))
+    assert rc == 2 and "MEMORY.md: bare #N reference(s) #191;" in err
+    rc, _, err = _check(monkeypatch, capsys, _write(idx, "# index\n- [k](k.md) — (#191) " + SECRETS["github token"] + "\n"))
+    assert rc == 2 and "secret" in err and "bare" not in err
+    assert _check(monkeypatch, capsys, _write(idx, "# index\n- [k](k.md) — fixed (pr:#191)\n")) == (0, "", "")
+
+
+def test_frontmatter_error_wins_over_bare_ref(tmp_path, monkeypatch, capsys):
+    rc, _, err = _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", BAD_COLON.replace("\nb\n", "\nPR #3\n")))
+    assert rc == 2 and "frontmatter" in err and "bare" not in err

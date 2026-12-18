@@ -421,3 +421,43 @@ def link_near_misses(text: str, idx) -> list[tuple[str, str]]:
             if t and (stems := near_miss(t, idx)) and len(stems) == 1:
                 out[t] = stems[0]
     return list(out.items())
+
+
+# --- bare #N references (check-note and curate apply refuse new ones) ------------------------------------------
+# A ticket or PR number is written t:#N, pr:#N or owner/repo#N; a bare #N is ambiguous (2026-12-15 incident).
+# (A) #N on its own, not after a word char, ./&#, a letter + "-" (slug-#3; #60-#67 counts twice), t: or pr:;
+# (B) a letters-only word glued to it (PR#46, ранг#3), not after a word char, ./[- (owner/repo#N, [[my-note#2]]).
+BARE_REF = re.compile(r"(?<![\w./&#])(?<![^\W\d]-)(?<!(?<!\w)t:)(?<!(?<!\w)pr:)(#\d+)(?!\w)"
+                      r"|(?<![\w./\[-])[^\W\d_]+(#\d+)(?!\w)")
+_LONE_REF_SPAN = re.compile(r"`+#\d+`+")  # `#3` alone stays bare: backticks must not escape the rule
+
+
+def bare_refs(text: str) -> list[str]:
+    """The distinct bare #N tokens in a note's description and body lines (every line of MEMORY.md), in order of
+    first appearance. Fenced code is skipped, a code span with other text blanked; a list note's item id is exempt."""
+    from engram.listnote import _ITEM_ID, is_list_note  # lazy: listnote imports core
+
+    text = text.replace("\r\n", "\n")
+    end, is_list = _front_end(text), is_list_note(text)
+    out: list[str] = []
+    for i, ln, _ in _prose_lines(text):
+        line = CODE_SPAN.sub(lambda m: m.group(0) if _LONE_REF_SPAN.fullmatch(m.group(0)) else " " * len(m.group(0)), ln)
+        if is_list and i > end and (m := _ITEM_ID.match(line)):
+            line = " " * m.end(1) + line[m.end(1):]
+        for m in BARE_REF.finditer(line):
+            tok = m.group(1) or m.group(2)
+            if tok not in out:
+                out.append(tok)
+    return out
+
+
+def bare_ref_error(text: str, path, before: str | None = None) -> str | None:
+    """Why a note can't hold this text (a bare #N it did not hold before, `before` = the text on disk), or None."""
+    old = set(bare_refs(before)) if before else set()
+    new = [t for t in bare_refs(text) if t not in old]
+    if not new:
+        return None
+    more = ", …" if len(new) > 5 else ""
+    return (f"{Path(path).name}: bare #N reference(s) {', '.join(new[:5])}{more}; write t:#N for a ticket, pr:#N for "
+            "this repository's PR, owner/repo#N elsewhere; if the source does not say which, drop the number and "
+            "name the change by its subject")

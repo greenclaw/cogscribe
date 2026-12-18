@@ -710,3 +710,24 @@ def test_fix_links_survives_bad_dates_bytes_and_keeps_unparsed_names_and_invalid
     assert "fixed 2 link(s) in 1 note(s); left 1 ambiguous, 3 unmatched" in res.out  # hub's own links only
     assert all(f"skipped, not parsed: {f}" in res.err for f in ("date.md", "bytes.md", "other.md", "gone_note.md"))
     assert "+[[baz" not in res.out and "zap_zop]]" not in res.out and "dead_one" not in res.out
+
+
+# --- REF-1: bare #N references ----------------------------------------------------------------------------
+
+def test_add_with_a_bare_ref_fails_and_writes_nothing(tmp_path):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    cs = {"changes": [{"op": "ADD", "name": "fix", "type": "project", "description": "d", "body": "fixed in #7"}]}
+    with pytest.raises(CurateError, match=r"^ADD fix: fix\.md: bare #N reference\(s\) #7; write t:#N"):
+        apply(mem, cs)
+    assert list(mem.iterdir()) == []
+
+
+def test_update_keeping_an_old_bare_ref_passes_adding_one_fails(tmp_path):
+    mem = tmp_path / "m"
+    _note(mem, "fix", body="fixed in PR #3")
+    assert apply(mem, {"changes": [{"op": "UPDATE", "target": "fix", "description": "new desc"}]}) is True
+    before = (mem / "fix.md").read_text()
+    with pytest.raises(CurateError, match=r"UPDATE fix: fix\.md: bare #N reference\(s\) #4;"):
+        apply(mem, {"changes": [{"op": "UPDATE", "target": "fix", "body": "fixed in PR #3 and PR #4"}]})
+    assert (mem / "fix.md").read_text() == before

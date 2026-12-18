@@ -262,12 +262,13 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
         if e is None:
             continue
         path, new = e
-        if err := core.secret_error(new, path):  # every resulting note: INVALIDATE writes free-text invalidated_by
+        old = path.read_text(encoding="utf-8") if path.exists() else None
+        # every resulting note: INVALIDATE writes free-text invalidated_by; only new bare #N refs count
+        if err := core.secret_error(new, path) or core.bare_ref_error(new, path, old):
             raise CurateError(f"{ch['op']} {ch.get('name') or ch.get('target')}: {err}")
         if path in seen:  # edits are computed against the original text — a second op would silently win
             raise CurateError(f"multiple ops target {path.name}; merge them into one change")
         seen.add(path)
-        old = path.read_text(encoding="utf-8") if path.exists() else None
         if new != old:  # an identical re-apply is no change, not an empty commit
             edits.append((path, new, old))
     if edits:
@@ -385,7 +386,7 @@ def fix_links(mem_dir, *, dry_run: bool = False, show=print) -> dict:
                 counts["fixed"] += 1
         new = "\n".join(lines)
         if new != old:
-            if err := core.secret_error(new, path):  # as apply: a note holding a credential is never rewritten
+            if err := core.secret_error(new, path) or core.bare_ref_error(new, path, old):  # as apply
                 raise CurateError(f"fix-links {path.name}: {err}")
             edits.append((path, new, old))
     counts["notes"] = len(edits)

@@ -153,16 +153,24 @@ def check_note() -> int:
             return 0
         text = text.replace("\r\n", "\n")  # what read_text gives the indexer on disk
         from engram import listnote
-        from engram.core import INDEX_FILE, frontmatter_error, secret_error
+        from engram.core import (
+            INDEX_FILE,
+            bare_ref_error,
+            frontmatter_error,
+            secret_error,
+        )
 
+        bare = None  # a NEW bare #N reference (one the text on disk did not hold)
         secret = secret_error(text, path)
-        if secret or path.name == INDEX_FILE:  # the index: only the secret rule
-            if secret:
-                print(f"engram: {secret}", file=sys.stderr)
-            return 2 if secret else 0
+        if secret or path.name == INDEX_FILE:  # the index: only the secret and bare-reference rules
+            refused = secret or bare_ref_error(text, path, before)
+            if refused:
+                print(f"engram: {refused}", file=sys.stderr)
+            return 2 if refused else 0
         err = frontmatter_error(text, path)
         problems = [] if err else listnote.violations(text, before)
         links = [] if err or problems else _near_miss_links(path, text, store, before)
+        bare = None if err or problems or links else bare_ref_error(text, path, before)
     except Exception as e:  # noqa: BLE001 — a guard bug must never block a write, but must show
         why = " ".join(f"{type(e).__name__}: {e}".split())
         print(f"engram check-note: internal error, not checked: {why}", file=sys.stderr)
@@ -179,6 +187,9 @@ def check_note() -> int:
         for t, stem in links:
             print(f"engram: {path.name}: [[{t}]] matches no note's file stem or name, but note {stem}.md is a near "
                   f"match; link it by its file stem: [[{stem}]] (an alias stays: [[{stem}|...]])", file=sys.stderr)
+        return 2
+    if bare:
+        print(f"engram: {bare}", file=sys.stderr)
         return 2
     return 0
 
