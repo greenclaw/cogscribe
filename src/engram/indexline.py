@@ -91,6 +91,10 @@ def index_line(d, rel: str, line: str | None = None) -> str:
                                  "nothing written") from None
         chunks = re.findall(r"[^\n]*\n|[^\n]+$", text)  # each line with its own ending
         hits = [i for i, c in enumerate(chunks) if _entry(d, c.rstrip("\r\n"), note)]
+        if line is not None and len(hits) == 1 and (why := core.bare_ref_error(line, index, chunks[hits[0]])):
+            raise IndexLineError(why)  # only a #N the replaced line did not hold (check-note's rule)
+        if line is not None and not hits and (why := core.bare_ref_error(line, index)):
+            raise IndexLineError(why)
         if line is None:
             if not hits:
                 return f"no index line for {rel}"

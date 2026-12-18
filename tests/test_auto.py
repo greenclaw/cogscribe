@@ -120,7 +120,9 @@ def test_idle_sessions_one_call_oldest_first_within_the_batch_cap(env, monkeypat
     assert "Bash runs only commands that start with `engram`" in prompt and "no `cd`, no variables" in prompt
     assert f"engram index-line --dir {env.mem} <note file> --line" in prompt and "--drop" in prompt
     assert "--add-dir" not in call["argv"]
-    assert "If an index-line call exits non-zero" in prompt and "clear nothing" in prompt
+    assert "MEMORY.md changes before clearing, whatever order the skill gives" in prompt
+    assert "exited 0 for this batch (run it also when every op is NOOP) AND every `engram index-line` call" in prompt
+    assert "If apply or an index-line call failed and you could not fix it" in prompt and "clear nothing" in prompt
     assert "write each apostrophe in it as `'\\''`" in prompt  # a shell-safe form Bash(engram:*) allows (probed)
     ids = re.findall(r"`engram pending clear [^`]*`", prompt)[-1]
     assert ids.split()[-2:] == ["s-old", "s-mid`"]

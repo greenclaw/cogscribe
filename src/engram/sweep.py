@@ -133,7 +133,7 @@ def _links_to(mem_dir: Path, ln: str, note_path) -> bool:
     targets = INDEX_LINK.findall(ln)
     try:
         return bool(targets) and all(os.path.samefile(mem_dir / unquote(a or b), note_path) for a, b in targets)
-    except OSError:  # a missing target (or a URL)
+    except (OSError, ValueError):  # a missing target (or a URL); ValueError: a %00 target, an embedded NUL
         return False
 
 

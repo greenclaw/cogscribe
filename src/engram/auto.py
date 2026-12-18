@@ -198,12 +198,13 @@ def prompt(store: Path, q: dict, ids: list[str], before: float) -> str:
             f"with `engram index-line --dir {s} <note file> --line '<line>'` (replaces that note's line, else appends "
             f"it) or `engram index-line --dir {s} <note file> --drop`, one call per line; <note file> is relative to "
             "the store. Quote the line in single quotes and write each apostrophe in it as `'\\''` (backticks stay as they "
-            "are). If an index-line call exits non-zero and you cannot fix it as its message says, clear nothing and say "
-            "why in your final message: the sessions stay queued, so the failure is recorded.\n"
-            "- Clear the sessions only after `engram curate apply` exited 0 for this batch (run it also when every op "
-            f"is NOOP): then run `engram pending clear --dir {s} --before {before:.6f} {' '.join(map(shlex.quote, ids))}` "
-            "for EVERY selected session you read, including those that yielded only NOOP. If apply failed and you "
-            "could not fix it, clear nothing: the sessions stay queued, and say why in your final message.\n")
+            "are).\n"
+            "- In this run make the MEMORY.md changes before clearing, whatever order the skill gives. Clear the sessions "
+            "only after `engram curate apply` exited 0 for this batch (run it also when every op is NOOP) AND every "
+            f"`engram index-line` call of the batch exited 0: then run `engram pending clear --dir {s} --before {before:.6f} {' '.join(map(shlex.quote, ids))}` "
+            "for EVERY selected session you read, including those that yielded only NOOP. If apply or an index-line "
+            "call failed and you could not fix it (its message names the fix), clear nothing: the sessions stay queued, "
+            "and say why in your final message.\n")
 
 
 def _claude(store: Path, q: dict, ids: list[str], before: float) -> tuple[int | None, str, str, dict | None]:

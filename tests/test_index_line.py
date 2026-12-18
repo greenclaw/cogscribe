@@ -200,3 +200,21 @@ def test_other_bullet_styles_are_not_entries(store):
     (store / "MEMORY.md").write_text("* [A](a.md) - star\n  - [A](a.md) - indented\n")
     assert run(store, "a.md", "--drop") == 0  # documented: only column-0 "- " lines are entries
     assert idx(store) == b"* [A](a.md) - star\n  - [A](a.md) - indented\n"
+
+
+def test_new_line_with_bare_ref_refused(store, capsys):
+    assert run(store, "a.md", "--line", "- [A](a.md) - fixed in PR #3") == 2
+    err = capsys.readouterr().err
+    assert "bare #N reference(s) #3" in err and "pr:#N" in err
+    assert not (store / "MEMORY.md").exists()
+
+
+def test_replacing_a_line_that_already_held_the_ref_passes(store):
+    (store / "MEMORY.md").write_text("- [A](a.md) - see #3\n")
+    assert run(store, "a.md", "--line", "- [A](a.md) - still #3, reworded") == 0
+    assert run(store, "a.md", "--line", "- [A](a.md) - now #4 too, and #3") == 2  # #4 is new
+    assert idx(store) == b"- [A](a.md) - still #3, reworded\n"
+
+
+def test_qualified_ref_passes(store):
+    assert run(store, "a.md", "--line", "- [A](a.md) - landed as pr:#3, ticket t:#9") == 0
