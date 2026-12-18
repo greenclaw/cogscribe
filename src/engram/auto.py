@@ -191,10 +191,20 @@ def prompt(store: Path, q: dict, ids: list[str], before: float) -> str:
             f"does not apply:\n{sessions}\n"
             "- fix-links already ran for this store in this run.\n"
             "- Write the change-set JSON in the current directory (a temp dir), not in the store.\n"
-            "- Clear the sessions only after `engram curate apply` exited 0 for this batch (run it also when every op "
-            f"is NOOP): then run `engram pending clear --dir {s} --before {before:.6f} {' '.join(map(shlex.quote, ids))}` "
-            "for EVERY selected session you read, including those that yielded only NOOP. If apply failed and you "
-            "could not fix it, clear nothing: the sessions stay queued, and say why in your final message.\n")
+            "- Bash runs only commands that start with `engram`: run each engram command as its own Bash call, "
+            "starting with `engram`, with the store's absolute path written out (no `cd`, no variables, no `;`, "
+            "`&&` or pipes); read and search files with the Read, Grep and Glob tools.\n"
+            "- In this run Edit and Write cannot touch the store: make every MEMORY.md change of the skill's step 7 "
+            f"with `engram index-line --dir {s} <note file> --line '<line>'` (replaces that note's line, else appends "
+            f"it) or `engram index-line --dir {s} <note file> --drop`, one call per line; <note file> is relative to "
+            "the store. Quote the line in single quotes and write each apostrophe in it as `'\\''` (backticks stay as they "
+            "are).\n"
+            "- In this run make the MEMORY.md changes before clearing, whatever order the skill gives. Clear the sessions "
+            "only after `engram curate apply` exited 0 for this batch (run it also when every op is NOOP) AND every "
+            f"`engram index-line` call of the batch exited 0: then run `engram pending clear --dir {s} --before {before:.6f} {' '.join(map(shlex.quote, ids))}` "
+            "for EVERY selected session you read, including those that yielded only NOOP. If apply or an index-line "
+            "call failed and you could not fix it (its message names the fix), clear nothing: the sessions stay queued, "
+            "and say why in your final message.\n")
 
 
 def _claude(store: Path, q: dict, ids: list[str], before: float) -> tuple[int | None, str, str, dict | None]:

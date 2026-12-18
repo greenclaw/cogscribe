@@ -717,3 +717,12 @@ def test_statement_word_in_the_link_target_is_not_a_statement(tmp_path, capsys):
         "- [Old host](old-host-decommissioned.md) — old-host.example.internal stopped\n", encoding="utf-8")  # skipped
     mem = [c for c in _sweep(d, capsys) if c["name"] == "MEMORY.md"]
     assert [ln["line"] for ln in mem[0]["lines"]] == [2]
+
+
+def test_links_to_treats_a_nul_target_as_unresolvable(tmp_path):
+    from engram import sweep
+
+    note = tmp_path / "a.md"
+    note.write_text("x")
+    assert sweep._links_to(tmp_path, "- [x](a%00b.md) - odd", note) is False
+    assert sweep._links_to(tmp_path, "- [A](a.md) - ok", note) is True
