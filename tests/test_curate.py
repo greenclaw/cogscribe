@@ -748,3 +748,11 @@ def test_invalidate_with_a_bare_ref_fails_a_slug_passes(tmp_path):
         apply(mem, {"changes": [{"op": "INVALIDATE", "target": "old", "invalidated_by": "superseded by PR #3"}]})
     assert "invalidated_by" not in (mem / "old.md").read_text()
     assert apply(mem, {"changes": [{"op": "INVALIDATE", "target": "old", "invalidated_by": "new-note"}]}) is True
+
+
+def test_invalidate_with_a_long_wrapped_reason_still_fails(tmp_path):
+    mem = tmp_path / "m"
+    _note(mem, "old")
+    why = "superseded by the consolidation of the pool notes after the long review that happened in PR #3"
+    with pytest.raises(CurateError, match=r"bare #N reference\(s\) #3;"):
+        apply(mem, {"changes": [{"op": "INVALIDATE", "target": "old", "invalidated_by": why}]})

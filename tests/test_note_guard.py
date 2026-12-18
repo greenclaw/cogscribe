@@ -542,3 +542,10 @@ def test_list_note_item_id_passes_through_the_hook(tmp_path, monkeypatch, capsys
     assert _check(monkeypatch, capsys, _write(path, note)) == (0, "", "")
     rc, _, err = _check(monkeypatch, capsys, _write(path, note.replace("the pool", "PR #5")))
     assert rc == 2 and "reference(s) #5;" in err
+
+
+def test_wrapped_invalidated_by_is_scanned_up_to_the_next_key():
+    from engram.core import bare_refs
+    note = GOOD.replace("type: project", "invalidated_by: 'superseded by the consolidation of the pool notes\n"
+                                         "  after the review in PR #3\n  and #4'\ntype: project\nsource: '#5'")
+    assert bare_refs(note) == ["#3", "#4"]
