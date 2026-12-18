@@ -426,8 +426,8 @@ def test_bad_files_elsewhere_do_not_turn_the_link_rule_off(tmp_path, monkeypatch
 
 # --- REF-1: bare #N ticket/PR references ----------------------------------------------------------------
 
-BARE = ["PR #3", "(#191)", "issue #2", "#1 priority", "PR#46", "issue#2", "ранг#3", "xpr:#3", "foo:#3", "fixed in `#3`"]
-NOT_BARE = ["t:#12", "pr:#46", "greenclaw/engram#3", "file.md#3", "[[note#2]]", "[[my-note#2]]", "https://x.io/p#3",
+BARE = ["v2-#3", "fixed in ` #3 `", "PR #3", "(#191)", "issue #2", "#1 priority", "PR#46", "issue#2", "ранг#3", "xpr:#3", "foo:#3", "fixed in `#3`"]
+NOT_BARE = ["t:#12", "pr:#46", "greenclaw/engram#3", "file.md#3", "[[note#2]]", "[[my-note#2]]", "[[Some Note#2]]", "[[Some Note#2|PR #2]]", "https://x.io/p#3",
             "&#123;", "##3", "slug-#3", "# 1. Step", "`gh pr view 3`", "`foo#3`", "```\nPR #9\n```"]
 
 

@@ -429,12 +429,13 @@ def link_near_misses(text: str, idx) -> list[tuple[str, str]]:
 # (B) a letters-only word glued to it (PR#46, ранг#3), not after a word char, ./[- (owner/repo#N, [[my-note#2]]).
 BARE_REF = re.compile(r"(?<![\w./&#])(?<![^\W\d]-)(?<!(?<!\w)t:)(?<!(?<!\w)pr:)(#\d+)(?!\w)"
                       r"|(?<![\w./\[-])[^\W\d_]+(#\d+)(?!\w)")
-_LONE_REF_SPAN = re.compile(r"`+#\d+`+")  # `#3` alone stays bare: backticks must not escape the rule
+_LONE_REF_SPAN = re.compile(r"`+\s*#\d+\s*`+")  # `#3` (padded too) stays bare: backticks must not escape the rule
 
 
 def bare_refs(text: str) -> list[str]:
     """The distinct bare #N tokens in a note's description and body lines (every line of MEMORY.md), in order of
-    first appearance. Fenced code is skipped, a code span with other text blanked; a list note's item id is exempt."""
+    first appearance. Fenced code is skipped, a code span with other text and a [[link]] blanked; a list note's item
+    id is exempt."""
     from engram.listnote import _ITEM_ID, is_list_note  # lazy: listnote imports core
 
     text = text.replace("\r\n", "\n")
@@ -442,6 +443,7 @@ def bare_refs(text: str) -> list[str]:
     out: list[str] = []
     for i, ln, _ in _prose_lines(text):
         line = CODE_SPAN.sub(lambda m: m.group(0) if _LONE_REF_SPAN.fullmatch(m.group(0)) else " " * len(m.group(0)), ln)
+        line = LINK.sub(lambda m: " " * len(m.group(0)), line)  # [[Some Note#2]]: a link target, never a ref
         if is_list and i > end and (m := _ITEM_ID.match(line)):
             line = " " * m.end(1) + line[m.end(1):]
         for m in BARE_REF.finditer(line):

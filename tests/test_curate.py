@@ -731,3 +731,11 @@ def test_update_keeping_an_old_bare_ref_passes_adding_one_fails(tmp_path):
     with pytest.raises(CurateError, match=r"UPDATE fix: fix\.md: bare #N reference\(s\) #4;"):
         apply(mem, {"changes": [{"op": "UPDATE", "target": "fix", "body": "fixed in PR #3 and PR #4"}]})
     assert (mem / "fix.md").read_text() == before
+
+
+def test_fix_links_to_a_stem_with_a_space_creates_no_bare_ref(tmp_path):
+    from engram.curate import fix_links
+    mem = tmp_path / "m"
+    _note(mem, "Stem Name")
+    _note(mem, "x", body="see [[stem-name#2]]")
+    assert fix_links(mem, dry_run=True, show=lambda s: None)["fixed"] == 1  # raised CurateError if the rewrite counted as a new #2
