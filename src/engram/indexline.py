@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 from pathlib import Path
 from urllib.parse import unquote
 
 from engram import core, journal
 from engram.curate import STORE_LOCK_WAIT_S, CurateError, _note_path
-from engram.store import _atomic_write
 from engram.sweep import INDEX_LINK
 
 
@@ -21,15 +21,33 @@ class IndexLineError(ValueError):
     """A refused call (exit 2): bad note path, bad line, 2+ matching lines."""
 
 
-def _same(d: Path, target: str, note: Path, rel: str) -> bool:
-    p = d / unquote(target)
+def _entry(d: Path, ln: str, note: Path) -> bool:
+    """ln is note's index entry: a `- ` line whose FIRST link targets note (a prose line citing it, or another
+    note's entry that also links it, is no match). note is resolved; by inode when both exist (a case-insensitive
+    filesystem's other spelling), else by resolved path (a deleted note's line, symlinked dirs resolved alike)."""
+    m = INDEX_LINK.search(ln) if ln.startswith("- ") else None
+    if not m or "://" in (t := unquote(m.group(1) or m.group(2))):
+        return False
+    p = d / t
     if p.exists() and note.exists():
         return os.path.samefile(p, note)
-    return os.path.normpath(unquote(target)) == os.path.normpath(rel)
+    return p.resolve() == note
 
 
-def _links(d: Path, ln: str, note: Path, rel: str) -> bool:
-    return any("://" not in (t := a or b) and _same(d, t, note, rel) for a, b in INDEX_LINK.findall(ln))
+def _write(index: Path, data: bytes) -> None:
+    """Atomic: a temp file next to the real file (a symlinked MEMORY.md is written through, stays a symlink), removed
+    on any failure, then os.replace."""
+    target = index.resolve()
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        with open(fd, "wb") as f:
+            f.write(data)
+        if target.exists():
+            os.chmod(tmp, target.stat().st_mode & 0o7777)
+        os.replace(tmp, target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def index_line(d, rel: str, line: str | None = None) -> str:
@@ -50,8 +68,8 @@ def index_line(d, rel: str, line: str | None = None) -> str:
             raise IndexLineError("--line must start with '- '")
         if not note.is_file():
             raise IndexLineError(f"{rel}: no such note")
-        if not _links(d, line, note, rel):
-            raise IndexLineError(f"--line holds no [..]({rel}) link to the note")
+        if not _entry(d, line, note):
+            raise IndexLineError(f"--line must start '- [..]({rel})': its first link must be the note")
         if why := core.secret_error(line, index):
             raise IndexLineError(why)
     with journal.store_lock(d, STORE_LOCK_WAIT_S) as held:  # never interleaves with a journal or curate commit
@@ -60,11 +78,14 @@ def index_line(d, rel: str, line: str | None = None) -> str:
                                f"after {STORE_LOCK_WAIT_S:g} s — nothing written, re-run")
         text = index.read_bytes().decode("utf-8") if index.exists() else ""  # no newline translation
         chunks = re.findall(r"[^\n]*\n|[^\n]+$", text)  # each line with its own ending
-        hits = [i for i, c in enumerate(chunks) if _links(d, c.rstrip("\r\n"), note, rel)]
+        hits = [i for i, c in enumerate(chunks) if _entry(d, c.rstrip("\r\n"), note)]
         if line is None:
             if not hits:
                 return f"no index line for {rel}"
-            chunks = [c for i, c in enumerate(chunks) if i not in hits]
+            kept = [c for i, c in enumerate(chunks) if i not in hits]
+            if kept and hits[-1] == len(chunks) - 1 and not chunks[-1].endswith("\n"):  # dropped an unterminated end
+                kept[-1] = kept[-1].rstrip("\r\n")
+            chunks = kept
             verb, n = "dropped", len(hits)
         elif len(hits) > 1:
             raise IndexLineError(f"{core.INDEX_FILE} has {len(hits)} lines for {rel} (lines "
@@ -80,5 +101,5 @@ def index_line(d, rel: str, line: str | None = None) -> str:
             chunks.append(line + eol)
             verb, n = "added", 1
         data = "".join(chunks).encode("utf-8")
-        _atomic_write(index, lambda f: f.write(data))
+        _write(index, data)
     return f"index-line: {verb} {n} line(s) for {rel}"

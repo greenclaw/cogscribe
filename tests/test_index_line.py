@@ -109,3 +109,56 @@ def test_busy_store_lock_exits_1_and_writes_nothing(store, monkeypatch):
         assert held
         assert run(store, "a.md", "--line", "- [A](a.md) - a") == 1
     assert not (store / "MEMORY.md").exists()
+
+
+def test_only_an_entry_whose_first_link_is_the_note_matches(store):
+    (store / "MEMORY.md").write_text("# t\nSee [A](a.md) for the overview.\n- [B](b.md) - like [A](a.md)\n- [A](a.md) - old\n")
+    assert run(store, "a.md", "--line", "- [A](a.md) - new") == 0
+    assert idx(store) == b"# t\nSee [A](a.md) for the overview.\n- [B](b.md) - like [A](a.md)\n- [A](a.md) - new\n"
+    assert run(store, "a.md", "--line", "- [B](b.md) - then [A](a.md)") == 2  # the note's link must come first
+
+
+def test_drop_of_an_unterminated_last_line_keeps_the_missing_final_newline(store):
+    (store / "MEMORY.md").write_bytes(b"# t\r\n- [A](a.md) - a\r\n- [B](b.md) - b")
+    assert run(store, "b.md", "--drop") == 0
+    assert idx(store) == b"# t\r\n- [A](a.md) - a"
+
+
+def test_symlinked_index_is_written_through_and_no_temp_file_is_left(store, tmp_path):
+    real = tmp_path / "real-index.md"
+    real.write_text("- [A](a.md) - old\n")
+    (store / "MEMORY.md").symlink_to(real)
+    assert run(store, "a.md", "--line", "- [A](a.md) - new") == 0
+    assert (store / "MEMORY.md").is_symlink() and real.read_text() == "- [A](a.md) - new\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["memory", "real-index.md"]
+
+
+def test_failed_write_removes_its_temp_file(store, monkeypatch):
+    import os
+
+    from engram import indexline
+
+    (store / "MEMORY.md").write_text("- [A](a.md) - old\n")
+
+    def boom(*a):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(indexline.os, "replace", boom)
+    assert run(store, "a.md", "--line", "- [A](a.md) - new") == 1
+    assert sorted(os.listdir(store)) == [".engram", "MEMORY.md", "a.md", "b.md", "c.md"]  # .engram: the store lock
+    assert idx(store) == b"- [A](a.md) - old\n"
+
+
+def test_symlinked_dir_spelling_matches_by_resolved_path(store):
+    (store / "sub").mkdir()
+    (store / "alias").symlink_to(store / "sub")
+    (store / "sub" / "n.md").write_text("---\nname: n\ndescription: n\ntype: project\n---\n")
+    (store / "MEMORY.md").write_text("- [N](alias/n.md) - old\n- [G](alias/gone.md) - gone\n")
+    assert run(store, "sub/n.md", "--line", "- [N](sub/n.md) - new") == 0  # replaced, not appended
+    assert run(store, "sub/gone.md", "--drop") == 0  # a deleted note's line, other spelling of the same dir
+    assert idx(store) == b"- [N](sub/n.md) - new\n"
+
+
+def test_apostrophe_and_backticks_survive_argv(store):
+    assert run(store, "a.md", "--line", "- [A](a.md) - the user's `engram` note") == 0
+    assert idx(store) == b"- [A](a.md) - the user's `engram` note\n"
