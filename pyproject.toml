@@ -9,7 +9,7 @@ dependencies = [
     "tokenizers>=1.0",
     "numpy>=1.26",
     "pyyaml>=6.0.4",
-    "huggingface-hub>=2.6.0",
+    "huggingface-hub>=2.7.0",
 ]
 
 [project.scripts]
