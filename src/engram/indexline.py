@@ -29,9 +29,12 @@ def _entry(d: Path, ln: str, note: Path) -> bool:
     if not m or "://" in (t := unquote(m.group(1) or m.group(2))):
         return False
     p = d / t
-    if p.exists() and note.exists():
-        return os.path.samefile(p, note)
-    return p.resolve() == note
+    try:
+        if p.exists() and note.exists():
+            return os.path.samefile(p, note)
+        return p.resolve() == note
+    except (OSError, ValueError):  # a target no path can be (an embedded NUL from %00): not this note's entry
+        return False
 
 
 def _write(index: Path, data: bytes) -> None:
@@ -43,7 +46,12 @@ def _write(index: Path, data: bytes) -> None:
         with open(fd, "wb") as f:
             f.write(data)
         if target.exists():
-            os.chmod(tmp, target.stat().st_mode & 0o7777)
+            mode = target.stat().st_mode & 0o7777
+        else:  # what an Edit/Write would create, not mkstemp's 0600
+            umask = os.umask(0)
+            os.umask(umask)
+            mode = 0o666 & ~umask
+        os.chmod(tmp, mode)
         os.replace(tmp, target)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -76,7 +84,11 @@ def index_line(d, rel: str, line: str | None = None) -> str:
         if not held:
             raise TimeoutError(f"the store lock {d / journal.STORE_LOCK} is held (a journal or curate commit) "
                                f"after {STORE_LOCK_WAIT_S:g} s — nothing written, re-run")
-        text = index.read_bytes().decode("utf-8") if index.exists() else ""  # no newline translation
+        try:
+            text = index.read_bytes().decode("utf-8") if index.exists() else ""  # no newline translation
+        except UnicodeDecodeError as e:
+            raise IndexLineError(f"{core.INDEX_FILE} is not valid UTF-8 ({e.reason} at byte {e.start}); "
+                                 "nothing written") from None
         chunks = re.findall(r"[^\n]*\n|[^\n]+$", text)  # each line with its own ending
         hits = [i for i, c in enumerate(chunks) if _entry(d, c.rstrip("\r\n"), note)]
         if line is None:
@@ -89,7 +101,7 @@ def index_line(d, rel: str, line: str | None = None) -> str:
             verb, n = "dropped", len(hits)
         elif len(hits) > 1:
             raise IndexLineError(f"{core.INDEX_FILE} has {len(hits)} lines for {rel} (lines "
-                                 f"{', '.join(str(i + 1) for i in hits)}); nothing written")
+                                 f"{', '.join(str(i + 1) for i in hits)}); nothing written. Run --drop for {rel}, then --line")
         elif hits:
             c = chunks[hits[0]]
             chunks[hits[0]] = line + c[len(c.rstrip("\r\n")):]

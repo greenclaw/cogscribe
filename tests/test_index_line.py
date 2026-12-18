@@ -61,7 +61,8 @@ def test_two_matching_lines_refused_naming_line_numbers(store, capsys):
     text = "# t\n- [A](a.md) - one\n- [A again](a.md) - two\n"
     (store / "MEMORY.md").write_text(text)
     assert run(store, "a.md", "--line", "- [A](a.md) - three") == 2
-    assert "lines 2, 3" in capsys.readouterr().err
+    e = capsys.readouterr().err
+    assert "lines 2, 3" in e and "Run --drop for a.md, then --line" in e
     assert idx(store) == text.encode()
 
 
@@ -162,3 +163,40 @@ def test_symlinked_dir_spelling_matches_by_resolved_path(store):
 def test_apostrophe_and_backticks_survive_argv(store):
     assert run(store, "a.md", "--line", "- [A](a.md) - the user's `engram` note") == 0
     assert idx(store) == b"- [A](a.md) - the user's `engram` note\n"
+
+
+def test_append_to_crlf_file_without_final_newline_uses_crlf(store):
+    (store / "MEMORY.md").write_bytes(b"# t\r\n- [A](a.md) - a")
+    assert run(store, "b.md", "--line", "- [B](b.md) - b") == 0
+    assert idx(store) == b"# t\r\n- [A](a.md) - a\r\n- [B](b.md) - b\r\n"
+
+
+def test_non_utf8_index_is_a_one_line_refusal(store, capsys):
+    (store / "MEMORY.md").write_bytes(b"- [A](a.md) - caf\xe9\n")
+    assert run(store, "a.md", "--line", "- [A](a.md) - new") == 2
+    err = capsys.readouterr().err
+    assert err.startswith("engram index-line: MEMORY.md is not valid UTF-8") and "Traceback" not in err
+    assert idx(store) == b"- [A](a.md) - caf\xe9\n"
+
+
+def test_nul_link_target_is_no_entry_not_a_crash(store):
+    (store / "MEMORY.md").write_text("- [x](a%00b.md) - odd\n- [A](a.md) - old\n")
+    assert run(store, "a.md", "--line", "- [A](a.md) - new") == 0
+    assert idx(store) == b"- [x](a%00b.md) - odd\n- [A](a.md) - new\n"
+
+
+def test_created_index_gets_the_umask_mode(store):
+    import os
+
+    old = os.umask(0o022)
+    try:
+        assert run(store, "a.md", "--line", "- [A](a.md) - a") == 0
+    finally:
+        os.umask(old)
+    assert (store / "MEMORY.md").stat().st_mode & 0o777 == 0o644
+
+
+def test_other_bullet_styles_are_not_entries(store):
+    (store / "MEMORY.md").write_text("* [A](a.md) - star\n  - [A](a.md) - indented\n")
+    assert run(store, "a.md", "--drop") == 0  # documented: only column-0 "- " lines are entries
+    assert idx(store) == b"* [A](a.md) - star\n  - [A](a.md) - indented\n"
