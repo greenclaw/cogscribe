@@ -194,14 +194,24 @@ def _auto_off(mem_dir) -> None:
 
 
 def _index_error(mem_dir) -> str | None:
-    """The recorded failure of the last detached index build, or None. Read before recall: a build that completes
-    removes it, and the failure must show once. The path is store.ERROR_FILE (not imported: numpy). Never raises."""
+    """Why the last detached index build failed, or None: its recorded error, or its pid file left behind by a dead
+    process (killed, or it never started properly). Read before recall: a build that completes removes both, and the
+    failure must show once. The paths are store.ERROR_FILE and BUILD_FILE (not imported: numpy). Never raises."""
     try:
         from engram.journal import read_error
 
-        return read_error(Path(mem_dir) / ".engram" / "index-error")
-    except Exception:  # noqa: BLE001 — an extra line, never the hook's failure
-        return None
+        d = Path(mem_dir) / ".engram"
+        if why := read_error(d / "index-error"):
+            return why
+        pid = int((d / "index-build").read_text())
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            (d / "index-build").unlink(missing_ok=True)
+            return f"the background build (pid {pid}) ended without finishing"
+    except Exception:  # noqa: BLE001 — an extra line, never the hook's failure; usually neither file exists
+        pass
+    return None
 
 
 def check_note() -> int:

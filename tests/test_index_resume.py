@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -48,8 +49,14 @@ def fake(monkeypatch):
 @pytest.fixture
 def spawned(monkeypatch):
     calls, real = [], subprocess.Popen  # only the index build is faked: the journal line's git runs
-    monkeypatch.setattr(subprocess, "Popen",
-                        lambda cmd, **k: calls.append((cmd, k)) if cmd[0] == sys.executable else real(cmd, **k))
+
+    def popen(cmd, **k):
+        if cmd[0] != sys.executable:
+            return real(cmd, **k)
+        calls.append((cmd, k))
+        return SimpleNamespace(pid=os.getpid())
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
     return calls
 
 
@@ -212,3 +219,54 @@ def test_the_detached_process_really_finishes_the_index(tmp_path):
         time.sleep(0.05)
     assert_complete(mem, 2)
     assert not os.path.exists(mem / store.ERROR_FILE)
+
+
+def test_a_model_that_loads_past_the_budget_still_hands_over_and_exits_zero(tmp_path):
+    mem = notes(tmp_path, 3)
+    code = ("import sys, time\nfrom engram import store\nfrom engram.cli import main\n"
+            "class Slow:\n    def __init__(self): time.sleep(60)\n"
+            "store.Embedder = Slow\nstore._spawn_finish = lambda d: print('handed over')\n"
+            "raise SystemExit(main(['hook', '--dir', sys.argv[1]]))")
+    t0 = time.monotonic()
+    p = subprocess.run([sys.executable, "-c", code, str(mem)], input=json.dumps({"prompt": PROMPT}), text=True,
+                       capture_output=True, env={**os.environ, "ENGRAM_HOOK_BUDGET_S": "1"}, timeout=30)
+    assert time.monotonic() - t0 < 10 and p.returncode == 0, p.stderr
+    assert p.stdout == "handed over\nengram: index is still building (0/3 notes)\n"
+
+
+def test_a_model_that_fails_to_load_in_the_hook_is_one_line(tmp_path, monkeypatch, capsys, spawned):
+    def boom():
+        raise RuntimeError("no model")
+
+    monkeypatch.setattr(store, "Embedder", boom)
+    assert hook(monkeypatch, capsys, notes(tmp_path, 2)) == "engram: semantic recall is OFF - RuntimeError: no model\n"
+
+
+def test_a_killed_background_build_shows_on_the_next_prompt(tmp_path, monkeypatch, capsys, spawned):
+    mem = notes(tmp_path, 3 * store.BATCH)
+    monkeypatch.setenv("ENGRAM_HOOK_BUDGET_S", "0")
+    line = "engram: index build failed - the background build (pid "
+    assert line not in hook(monkeypatch, capsys, mem)
+    assert line not in hook(monkeypatch, capsys, mem, "hi")  # its pid (here: ours) is alive
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    (mem / store.BUILD_FILE).write_text(str(dead.pid))
+    assert line in hook(monkeypatch, capsys, mem, "hi") and line not in hook(monkeypatch, capsys, mem, "hi")
+    (mem / store.BUILD_FILE).write_text(str(dead.pid))
+    assert store.resume_index(mem) == 0 and line not in hook(monkeypatch, capsys, mem, "hi")
+
+
+@pytest.mark.parametrize("added", [0, 1])
+def test_a_killed_full_rebuild_keeps_the_old_vectors(tmp_path, added):
+    n = 3 * store.BATCH
+    mem = notes(tmp_path, n)
+    store.build_index(mem)
+    if added:
+        (mem / "zz.md").write_text("---\nname: zz\ndescription: d\ntype: project\n---\nbody\n")
+    Fake.seen, Fake.fail_after = [], store.BATCH
+    with pytest.raises(RuntimeError):
+        store.build_index(mem)
+    assert len(store._load(mem)[1]) == n and store._is_stale(mem) == bool(added)
+    Fake.fail_after = None
+    store.build_index(mem)
+    assert_complete(mem, n + added)

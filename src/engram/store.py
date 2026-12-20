@@ -5,12 +5,14 @@ few-hundred-note store a dense matrix + one matmul is plenty — no sqlite-vec, 
 """
 from __future__ import annotations
 
+import atexit
 import fcntl
 import hashlib
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -33,6 +35,7 @@ PARTIAL = f"{INDEX_STAMP}:partial"  # the stamp of an unfinished build's rows: r
 BATCH = 4  # texts embedded between two saves: what a killed build loses, and how far a budget can overrun
 # (4 texts of the maximum length take ~1.7 s on a loaded laptop; batches of 8 are only ~5% faster per note)
 ERROR_FILE = ".engram/index-error"  # the last detached build's failure; removed by the next complete build
+BUILD_FILE = ".engram/index-build"  # the detached build's pid, until it ends by itself; a dead pid = it was killed
 HOOK_BUDGET = "10"  # seconds; Claude Code cancels a UserPromptSubmit hook at 30 s and discards its output
 
 # Abstention floor on RAW cosine: drop hits below it so an unrelated query returns nothing rather than
@@ -150,9 +153,10 @@ def _spawn_finish(mem_dir: Path) -> None:
     d = os.path.abspath(mem_dir)  # not resolved: index rows carry the path as the hook spells it
     try:
         # -P as in auto.maybe_spawn: the hook's cwd (the session's project) never lands on sys.path
-        subprocess.Popen([sys.executable, "-P", "-m", "engram.cli", "index", "--resume", "--dir", d],
-                         start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, close_fds=True)
+        p = subprocess.Popen([sys.executable, "-P", "-m", "engram.cli", "index", "--resume", "--dir", d],
+                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, close_fds=True)
+        (Path(mem_dir) / BUILD_FILE).write_text(str(p.pid), encoding="utf-8")
     except Exception as e:  # noqa: BLE001 — the hook still prints its hits; the failure shows on the next prompt
         _record_failure(mem_dir, "spawn: ", e)
 
@@ -164,14 +168,17 @@ def _record_failure(mem_dir: Path, what: str, e: BaseException) -> None:
 
 def resume_index(mem_dir) -> int:
     """`engram index --resume`: finish or refresh the index, embedding only what is missing (the hook starts it
-    detached). A failure is recorded in ERROR_FILE, which `engram hook` shows; returns the exit code."""
+    detached). A failure is recorded in ERROR_FILE, which `engram hook` shows; returns the exit code. BUILD_FILE goes
+    in both cases: one left behind with a dead pid is a build that was killed or never got here."""
     mem_dir = Path(mem_dir)
     try:
         _ensure_fresh(mem_dir)
+        (mem_dir / BUILD_FILE).unlink(missing_ok=True)
         return 0
     except BaseException as e:  # a Rust panic from the embedder is a BaseException
         if mem_dir.is_dir():  # a missing store gets no ghost .engram/
             _record_failure(mem_dir, "", e)
+            (mem_dir / BUILD_FILE).unlink(missing_ok=True)
         else:
             print(f"engram index: {e}", file=sys.stderr)
         if isinstance(e, (KeyboardInterrupt, SystemExit)):
@@ -220,19 +227,23 @@ def _build(mem_dir: Path, reuse: bool = True, deadline: float | None = None) -> 
     (Path(mem_dir) / INDEX_DIR).mkdir(parents=True, exist_ok=True)
 
     # Incremental: embed only new/changed notes (a full ~300-note embed takes ~40 s).
-    vecs = _old_vectors(mem_dir) if reuse else {}
+    old = _old_vectors(mem_dir)
+    vecs = dict(old) if reuse else {}
+    # A full re-embed of an index that has every row leaves it in place until the end, and one that lacks some keeps
+    # the old rows in its partial saves: killed or failing, it must not cost recall the vectors it had.
+    whole = all(k in old for k in keys)
     todo = list({k: t for k, (_, _, t, _) in zip(keys, rows_src) if k not in vecs}.items())
     took = 0.0  # the last batch's time: the next one starts only if it should end before the deadline
     for i in range(0, len(todo), BATCH):
         t0 = time.monotonic()
         if deadline is not None and t0 + took >= deadline:
-            _save(mem_dir, rows_src, keys, vecs, PARTIAL)
+            _save(mem_dir, rows_src, keys, {**old, **vecs}, PARTIAL)
             return False
         batch = todo[i:i + BATCH]
         vecs.update(zip([k for k, _ in batch], Embedder().encode([t for _, t in batch])))
         took = time.monotonic() - t0
-        if i + BATCH < len(todo):
-            _save(mem_dir, rows_src, keys, vecs, PARTIAL)
+        if i + BATCH < len(todo) and not whole:
+            _save(mem_dir, rows_src, keys, {**old, **vecs}, PARTIAL)
     _save(mem_dir, rows_src, keys, vecs, INDEX_STAMP)
     (Path(mem_dir) / ERROR_FILE).unlink(missing_ok=True)
     return True
@@ -331,6 +342,36 @@ class Hits(list):
         return [(float(self.cos[i]), m) for i, m in enumerate(self.meta) if m.get("kind") == "rejection"]
 
 
+def _encode_by(query: str, deadline: float):
+    """The query's vector, or None when the model has not loaded by `deadline`: a cold load can take longer than
+    Claude Code lets a prompt hook run. Loading releases the GIL, so this thread keeps the time."""
+    box = []
+
+    def work():
+        try:
+            box.append(Embedder().encode([query])[0])
+        except BaseException as e:  # noqa: BLE001 — raised again below, in the caller's thread
+            box.append(e)
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(max(0.0, deadline - time.monotonic()))
+    if not box:
+        atexit.register(_leave, t)
+        return None
+    if isinstance(box[0], BaseException):
+        raise box[0]
+    return box[0]
+
+
+def _leave(t: threading.Thread) -> None:
+    """End the process without tearing down a model that is still loading in t (native code; a crash would turn the
+    hook's exit 0 into a failure)."""
+    if t.is_alive():
+        sys.stdout.flush()
+        os._exit(0)
+
+
 def recall(mem_dir, query: str, k: int = 5, now: date | None = None, floor: float | None = None,
            deadline: float | None = None) -> Hits:
     """Return top-k L2 hits (id + description, NOT bodies) ranked by recency×importance×relevance.
@@ -342,10 +383,17 @@ def recall(mem_dir, query: str, k: int = 5, now: date | None = None, floor: floa
     now = now or date.today()
     floor = _env_floor() if floor is None else floor
     mem_dir = Path(mem_dir)
-    q = None
+    q, loaded = None, True
     if deadline is not None and _is_stale(mem_dir) and any(_iter_notes(mem_dir)):
-        q = Embedder().encode([query])[0]  # first: the model load counts against the budget, not after it
-    fresh = _ensure_fresh(mem_dir, deadline)  # raises FileNotFoundError on a nonexistent dir — no ghost store
+        q = _encode_by(query, deadline)  # first: the model load counts against the budget, not after it
+        loaded = q is not None
+    if loaded:
+        fresh = _ensure_fresh(mem_dir, deadline)  # raises FileNotFoundError on a nonexistent dir — no ghost store
+    else:
+        with _lock(mem_dir, 0.0) as held:
+            fresh = False
+        if held:  # nobody is building: hand it over
+            _spawn_finish(mem_dir)
     mat, meta = _load_matching(mem_dir)
     building = None
     if not fresh:  # rows of notes deleted or edited since (an invalidated one, say) are not served
@@ -353,7 +401,7 @@ def recall(mem_dir, query: str, k: int = 5, now: date | None = None, floor: floa
         keep = [i for i, m in enumerate(meta) if fp.get(m["path"]) == [m["mtime_ns"], m["size"]]]
         mat, meta = mat[keep], [meta[i] for i in keep]
         building = (sum(1 for m in meta if m.get("kind") != "rejection"), len(fp))
-    if not meta:
+    if not meta or not loaded:
         return Hits(building=building)
 
     if q is None:
