@@ -3,7 +3,7 @@ name = "engram"
 version = "0.1.0"
 description = "Curated git-native agent memory: service-less semantic recall + gated LLM curator"
 license = "Apache-2.0"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"  # onnxruntime has no 3.15 wheels yet; uv then picks a supported Python itself
 dependencies = [
     # The next major is capped: `uv tool install` resolves afresh and ignores uv.lock, and an untested major turned
     # recall off in every install (tokenizers 1.0, 2026-12-17). Raise a cap once CI passes on that major.

@@ -74,7 +74,7 @@ def test_missing_model_names_engram_setup(tmp_path, monkeypatch, capsys):
 def test_download_uses_the_resumable_transfer(monkeypatch):
     import huggingface_hub
     from huggingface_hub import constants
-    from huggingface_hub.utils import is_xet_available
+    from huggingface_hub.utils._runtime import is_xet_available
 
     seen = []
     monkeypatch.setattr(constants, "HF_HUB_DISABLE_XET", False)
