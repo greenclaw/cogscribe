@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 5 * * 1" # weekly: `uv tool install` resolves afresh, so a new dependency release can break new installs
 
 jobs:
   lint:
@@ -24,8 +26,8 @@ jobs:
       - run: uv run pytest -q
 
   test-model:
-    # Full suite including semantic tests: bge-m3 ONNX (~2.3GB) is cached across runs; the embedder
-    # itself never downloads (local_files_only), so the cache is seeded here with `hf download`.
+    # Full suite including semantic tests. `engram setup` seeds the model cache; src/engram/embed.py names the model, so
+    # the cache key is that file's hash (a changed file restores the old cache and downloads only what is missing).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,9 +37,37 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/huggingface
-          key: hf-bge-m3-onnx-v1
+          key: hf-model-${{ hashFiles('src/engram/embed.py') }}
+          restore-keys: hf-model-
       - run: uv sync --locked
-      - run: uv run hf download BAAI/bge-m3 onnx/model.onnx onnx/model.onnx_data tokenizer.json
+      - run: uv run engram setup --no-plugin
       # Fail here, not by skipping: every semantic test skips when the model can't be resolved.
       - run: uv run python -c "from engram.embed import _resolve; _resolve()"
       - run: uv run pytest -q
+      # What a user gets: the newest allowed dependencies, not uv.lock's.
+      - run: uv tool install .
+      - run: PATH="$(uv tool dir --bin):$PATH" engram setup --no-plugin
+
+  install-macos:
+    # The two-command install on macOS with the marketplace of this checkout (added first, so setup refreshes it instead
+    # of adding greenclaw/engram), then the plugin wrapper's cases. No session runs here: hooks firing is not covered.
+    runs-on: macos-15
+    steps:
+      - run: echo "CLAUDE_CONFIG_DIR=$RUNNER_TEMP/claude" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/huggingface
+          key: hf-model-${{ hashFiles('src/engram/embed.py') }}
+          restore-keys: hf-model-
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: uv tool install . && uv tool dir --bin >> "$GITHUB_PATH"
+      - run: claude plugin validate .
+      - run: claude plugin marketplace add "$GITHUB_WORKSPACE"
+      - run: engram setup
+      - run: engram setup --check
+      - run: claude plugin list --json | grep -F '"engram@engram"'
+      - run: uv run pytest -q tests/test_plugin.py tests/test_setup.py tests/test_download.py

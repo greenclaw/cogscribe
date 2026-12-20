@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -21,12 +22,20 @@ class Hub(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
         self.files = {f: (f * 9).encode() for f in MODEL_FILES} | {BIG: os.urandom(1_000_000) * 25}
-        self.stall, self.stalled, self.gets = False, threading.Event(), []
+        self.stall, self.stalled, self.gets, self.paths = False, threading.Event(), [], []
 
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def parse_request(self):
+        ok = super().parse_request()
+        self.server.paths += [self.path] if ok else []
+        if ok and "/resolve/" not in self.path:  # the hub client's own calls
+            self.send_error(404)
+            return False
+        return ok
 
     def _start(self):
         name = re.fullmatch(r"/BAAI/bge-m3/resolve/[^/]+/(.+)", self.path)[1]
@@ -108,3 +117,16 @@ def test_a_damaged_part_is_dropped_and_the_next_run_starts_over(hub, cmd, tmp_pa
     r = subprocess.run(**cmd)
     assert r.returncode and "arrived damaged" in r.stderr and not _parts(tmp_path)
     assert subprocess.run(**cmd).returncode == 0
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_looking_for_the_model_never_goes_online(hub, cmd, cached):
+    # hf_hub_download(local_files_only=True) still fetches the hub's list of agent names once a day
+    if cached:
+        assert subprocess.run(**cmd).returncode == 0
+        for f in Path(cmd["env"]["HF_HOME"]).glob(".agent*"):
+            f.unlink()
+    hub.paths.clear()
+    code = "from engram import embed; print(embed.model_available())"
+    r = subprocess.run(**{**cmd, "args": [sys.executable, "-c", code]})
+    assert r.stdout == f"{cached}\n" and hub.paths == []

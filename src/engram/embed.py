@@ -2,7 +2,7 @@
 
 Decision #1: local ONNX bge-m3, no service, no torch. The ONNX graph already bakes in CLS pooling
 (output `sentence_embedding`), so we only tokenize → run → L2-normalize. Model is resolved from the
-HF cache with `local_files_only`; only `engram setup` (download() below) ever fetches it.
+HF cache without going online; only `engram setup` (download() below) ever fetches it.
 """
 from __future__ import annotations
 
@@ -36,22 +36,16 @@ def model_key() -> str:
     return model_repo() if MODEL_FILES[0] == "onnx/model.onnx" else f"{model_repo()}/{MODEL_FILES[0]}"
 
 
-def _files(local_files_only: bool) -> tuple[str, str]:
-    from huggingface_hub import hf_hub_download
-
-    paths = [hf_hub_download(model_repo(), f, local_files_only=local_files_only) for f in MODEL_FILES]
-    return paths[0], paths[-1]
-
-
 def _resolve() -> tuple[str, str]:
-    """Return (onnx_path, tokenizer_path) from the local HF cache, or raise ModelMissing."""
-    from huggingface_hub.errors import LocalEntryNotFoundError
+    """Return (onnx_path, tokenizer_path) from the local HF cache, or raise ModelMissing. Never online: unlike this
+    lookup, hf_hub_download(local_files_only=True) still fetches the hub's list of agent names once a day."""
+    from huggingface_hub import try_to_load_from_cache
 
-    try:
-        return _files(local_files_only=True)
-    except LocalEntryNotFoundError as e:
+    paths = [try_to_load_from_cache(model_repo(), f) for f in MODEL_FILES]
+    if not all(isinstance(p, str) for p in paths):  # None, or the hub's "known not to exist" marker
         raise ModelMissing(f"the embedding model {model_repo()} is not in the local Hugging Face cache - "
-                           "run: engram setup") from e
+                           "run: engram setup")
+    return paths[0], paths[-1]
 
 
 def download() -> None:
@@ -60,7 +54,12 @@ def download() -> None:
     huggingface_hub 2.x deletes an unfinished file and starts it over (2026-12-20: 704 MB thrown away), so each blob is
     fetched here into <etag>.engram-part, which the next run continues; hf_hub_download then finds the blob in place and
     only links it into the snapshot."""
-    from huggingface_hub import constants, get_hf_file_metadata, hf_hub_url
+    from huggingface_hub import (
+        constants,
+        get_hf_file_metadata,
+        hf_hub_download,
+        hf_hub_url,
+    )
     from huggingface_hub.file_download import repo_folder_name
 
     repo = model_repo()
@@ -71,7 +70,7 @@ def download() -> None:
         meta = get_hf_file_metadata(url)
         if not (blobs / meta.etag).exists():
             _fetch(url, blobs / meta.etag, meta.size, f)
-    _files(local_files_only=False)
+        hf_hub_download(repo, f)
 
 
 def _fetch(url: str, blob: Path, size: int, name: str) -> None:
