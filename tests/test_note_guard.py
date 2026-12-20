@@ -569,3 +569,10 @@ def test_index_with_an_out_of_range_yaml_escape_is_still_checked(tmp_path, monke
     idx = tmp_path / "memory" / "MEMORY.md"
     rc, _, err = _check(monkeypatch, capsys, _write(idx, f'---\nx: "{esc}"\n---\n- [k](k.md) — fixed in #7\n'))
     assert rc == 2 and "#7" in err and "internal error" not in err
+
+
+@pytest.mark.parametrize("line", ['description: "\\U00110000"', 'description: "\\UFFFFFFFF"', "description: d\nupdated: 2026-02-30"])
+def test_note_yaml_cannot_build_is_refused_not_passed_unchecked(tmp_path, monkeypatch, capsys, line):
+    content = GOOD.replace("description: postgres pool size is 20", line)
+    rc, _, err = _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", content))
+    assert rc == 2 and "x.md" in err and "internal error" not in err

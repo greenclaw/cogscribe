@@ -92,6 +92,10 @@ SECRET = re.compile(
 )
 
 
+# yaml's own errors, plus what it lets through: chr() on an out-of-range "\U00110000" escape, an impossible date
+YAML_ERRORS = (yaml.YAMLError, ValueError, OverflowError)
+
+
 def secret_error(text: str, path) -> str | None:
     """Why a note can't hold this text (it carries a credential), or None. Names the rule, never the value.
     Frontmatter scalars are searched decoded too: a YAML escape (`"\\tAKIA..."`) or a folded line hides a key."""
@@ -110,7 +114,7 @@ def _frontmatter_secret(text: str) -> re.Match | None:
         for t in yaml.scan(front.group(1)):
             if isinstance(t, yaml.ScalarToken) and (m := SECRET.search(t.value)):
                 return m
-    except (yaml.YAMLError, ValueError, OverflowError):  # the last two: chr() on an out-of-range \\U escape
+    except YAML_ERRORS:
         pass  # unreadable frontmatter is frontmatter_error's to refuse
     return None
 
@@ -177,7 +181,7 @@ def _split_frontmatter(text: str, path: Path) -> tuple[dict, str]:
         return {}, text
     try:
         meta = yaml.safe_load(m.group(1))
-    except yaml.YAMLError as e:
+    except YAML_ERRORS as e:
         raise MemoryNoteError(f"{path.name}: invalid YAML frontmatter — {str(e).splitlines()[0]}") from e
     if not isinstance(meta, dict):
         return {}, text
@@ -316,7 +320,7 @@ def _front_end(text: str) -> int:
     m = _FRONTMATTER.match(text)
     try:  # as core._split_frontmatter: a block that is not a YAML mapping (a --- rule) is body
         front = m and isinstance(yaml.safe_load(m.group(1)), dict)
-    except yaml.YAMLError:
+    except YAML_ERRORS:
         front = False
     return m.group(1).count("\n") + 3 if front else 0  # opening ---, frontmatter lines, closing ---
 
@@ -375,7 +379,7 @@ def note_header(text: str, path) -> tuple[str, bool]:
         return Path(path).stem, False
     try:
         meta = yaml.load(m.group(1), Loader=_LOADER)
-    except (yaml.YAMLError, ValueError):  # ValueError: a date YAML recognizes but cannot build (2026-02-30)
+    except YAML_ERRORS:
         name, inv = _NAME_LINE.search(m.group(1)), _INVALID_LINE.search(m.group(1))
         unq = (name.group(1).strip("'\"") if name else "") or Path(path).stem
         return unq, bool(inv and inv.group(1) not in ("", "~", "null", "Null", "NULL"))
