@@ -71,7 +71,18 @@ def _require(ch: dict, field: str) -> str:
 
 
 def _who(ch: dict) -> str:
-    return " ".join(str(x) for x in (ch.get("op", "?"), ch.get("name") or ch.get("target")) if x)
+    op = ch.get("op", "?")
+    return " ".join(str(x) for x in (op, ch.get("name" if op == "ADD" else "target")) if x)
+
+
+def _holds_key(value) -> bool:
+    """A key anywhere in a raw change-set value. Checked before repr: an escaped newline or a cut-off repr
+    gets past the redaction in CurateError."""
+    if isinstance(value, dict):
+        value = [*value, *value.values()]
+    if isinstance(value, list):
+        return any(map(_holds_key, value))
+    return isinstance(value, str) and bool(core.SECRET.search(value))
 
 
 def _note_path(mem_dir: Path, name: str, op: str) -> Path:
@@ -114,7 +125,9 @@ def _text(ch: dict, field: str) -> str:
 
 def _as_retires(ch: dict) -> list:
     if err := core.retires_error(ch["retires"]):
-        raise CurateError(f"{ch.get('op')} {ch.get('name') or ch.get('target')}: {err}")
+        if _holds_key(ch["retires"]):
+            err = "'retires' is invalid and holds what looks like a secret (value not shown)"
+        raise CurateError(f"{_who(ch)}: {err}")
     return [s.strip() for s in ch["retires"]]
 
 
@@ -157,7 +170,7 @@ def _edit_for(mem_dir: Path, ch, today: date):
         else:  # INVALIDATE — mark superseded, keep note+body, do NOT refresh recency (Zep)
             meta["invalidated_by"] = _require(ch, "invalidated_by")
         return path, _serialize(meta, body)
-    raise CurateError(f"unknown op {op!r}")
+    raise CurateError("unknown op (holds what looks like a secret)" if _holds_key(op) else f"unknown op {op!r}")
 
 
 def _diff(edits, mem_dir: Path) -> str:
@@ -283,7 +296,7 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
         old = path.read_text(encoding="utf-8") if path.exists() else None
         # every resulting note: INVALIDATE writes free-text invalidated_by (bare_refs scans it); only new bare #N refs count
         if err := core.secret_error(new, path) or core.bare_ref_error(new, path, old):
-            raise CurateError(f"{ch['op']} {ch.get('name') or ch.get('target')}: {err}")
+            raise CurateError(f"{_who(ch)}: {err}")
         if path in seen:  # edits are computed against the original text — a second op would silently win
             raise CurateError(f"multiple ops target {path.name}; merge them into one change")
         seen.add(path)

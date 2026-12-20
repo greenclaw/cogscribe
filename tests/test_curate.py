@@ -816,3 +816,24 @@ def test_error_does_not_echo_a_key_shaped_or_multiline_name(tmp_path, extra):
         with pytest.raises(CurateError) as e:
             apply(mem, {"changes": [ch]})
         assert leak not in str(e.value)
+
+
+@pytest.mark.parametrize("change", [{"body": ""}, {"retires": "x"}, {"body": "fixed in #7"}])
+def test_update_error_names_the_target_not_a_stray_name(tmp_path, change):
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    with pytest.raises(CurateError, match=r"^UPDATE a: "):
+        apply(mem, {"changes": [{"op": "UPDATE", "target": "a", "name": "new-slug", **change}]})
+
+
+_KEY = "AKIA" + "EXAMPLE0" * 2
+
+
+@pytest.mark.parametrize("change", [{"op": "x\n" + _KEY}, {"retires": "x\n" + _KEY}, {"retires": ["a\n" + _KEY, 1]},
+                                    {"retires": {"k": ["\t" + _KEY]}}, {"retires": "y" * 45 + " " + _KEY}])
+def test_error_does_not_echo_a_key_from_a_repr_value(tmp_path, change):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    with pytest.raises(CurateError) as e:
+        apply(mem, {"changes": [{**_GOOD, **change}]})
+    assert "AKIA" not in str(e.value)
