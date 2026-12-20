@@ -98,12 +98,13 @@ def test_a_held_lock_is_busy_exit_zero_and_no_error(env, which, capsys):
     assert env.calls() == [] and err(env) is None and not (env.mem / auto.LAST_FILE).exists()
 
 
-@pytest.mark.parametrize("mode,reason", [
-    ("exit", "exit 3: boom; not cleared: s1"), ("is_error", "error_max_turns: "),
-    ("noclear", "uncleared: curator says done; not cleared: s1"),
-    ("sleep", "timeout: claude killed after 1 s; not cleared: s1"),
+@pytest.mark.parametrize("mode,reason,counted", [
+    ("exit", "exit 3: boom; not cleared: s1", False), ("is_error", "exit 1: ", True),
+    ("api_error", "exit 1: curator says done; not cleared: s1", False), ("too_long", "exit 1: ", True),
+    ("noclear", "uncleared: curator says done; not cleared: s1", True),
+    ("sleep", "timeout: claude killed after 1 s; not cleared: s1", True),
 ])
-def test_a_failed_curator_run_is_recorded_and_shown_until_a_success(env, monkeypatch, capsys, mode, reason):
+def test_a_failed_curator_run_is_recorded_and_shown_until_a_success(env, monkeypatch, capsys, mode, reason, counted):
     monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
     monkeypatch.setenv("ENGRAM_AUTO_TIMEOUT_S", "1")
     queue(env, "s1")
@@ -114,7 +115,7 @@ def test_a_failed_curator_run_is_recorded_and_shown_until_a_success(env, monkeyp
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ " + re.escape(reason) + r".*\n", e), e
     out = hook_out(monkeypatch, capsys, env.mem)
     assert out == f"engram: auto-curation is OFF - {' '.join(e.split())}\n"
-    assert pending.progress(env.mem)["s1"]["fails"] == 1 and "s1" in pending.load(env.mem)
+    assert pending.progress(env.mem)["s1"].get("fails", 0) == counted and "s1" in pending.load(env.mem)
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "ok")
     assert auto.run(env.mem) == 0
     assert err(env) is None and hook_out(monkeypatch, capsys, env.mem) == ""
@@ -185,21 +186,8 @@ def test_engram_curator_0_is_not_curator_mode(env, monkeypatch, spawns):
 def test_the_cause_survives_the_cut_with_five_uuid_ids(env, monkeypatch):
     import uuid
 
-    monkeypatch.setenv("FAKE_CLAUDE_MODE", "exit")
-    ids = [str(uuid.uuid4()) for _ in range(5)]
-    for i, sid in enumerate(ids):
-        queue(env, sid, idle_s=9000 - i)
-    auto.run(env.mem)
-    assert auto.run(env.mem) == 1
-    e = err(env)
-    assert len(e) <= 301 and " exit 3: boom; gave up on " in e and "more, see auto.log)" in e and f"{ids[0]} bytes 0-" in e
-
-
-def test_a_long_cause_never_cuts_the_id_counts_and_the_log_names_every_id(env, monkeypatch):
-    import uuid
-
-    monkeypatch.setenv("FAKE_CLAUDE_MODE", "exit")
-    monkeypatch.setenv("FAKE_CLAUDE_ERR", "E" * 200)
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "noclear")
+    monkeypatch.setenv("FAKE_CLAUDE_RESULT", "E" * 200)
     ids = [str(uuid.uuid4()) for _ in range(5)]
     for i, sid in enumerate(ids):
         queue(env, sid, idle_s=9000 - i)
@@ -207,8 +195,8 @@ def test_a_long_cause_never_cuts_the_id_counts_and_the_log_names_every_id(env, m
     first = err(env)
     assert len(first) <= 301 and first.rstrip().endswith("(+2 more, see auto.log)") and "; not cleared: " in first
     assert auto.run(env.mem) == 1
-    e = err(env)
-    assert len(e) <= 301 and e.rstrip().endswith("more, see auto.log)") and f"; gave up on {ids[0]} bytes 0-" in e
+    e = err(env)  # parts given up are lost text: each is named, with its range
+    assert len(e) <= 301 and "E" * 60 in e and all(re.search(rf"{i[:8]}\S* bytes 0-\d+", e) for i in ids), e
     log = (env.mem / auto.LOG_FILE).read_text()
     assert f"not cleared: {' '.join(ids)}" in log
     assert re.search("gave up on " + " ".join(rf"{i} bytes 0-\d+" for i in ids), log)

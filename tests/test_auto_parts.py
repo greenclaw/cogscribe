@@ -65,7 +65,7 @@ def test_two_failures_on_a_part_move_past_it_and_name_the_range(env, three, monk
 
 
 def test_the_failures_of_one_part_do_not_count_for_the_next(env, three, monkeypatch):
-    for mode, rc in (("exit", 1), ("ok", 0), ("exit", 1)):
+    for mode, rc in (("noclear", 1), ("ok", 0), ("noclear", 1)):
         monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
         assert auto.run(env.mem) == rc
     assert "not cleared: s1" in err(env) and "gave up" not in err(env)
@@ -222,3 +222,32 @@ def test_triage_of_a_huge_transcript_is_quick(env):
     t0 = time.perf_counter()
     *_, ready, unreadable = auto.triage(q, at, time.time())
     assert time.perf_counter() - t0 < 0.05 and ready == [] and unreadable == []
+
+
+def test_a_resumed_session_with_a_small_failed_part_does_not_stall(env, monkeypatch):
+    t = queue(env, "s1", records=words(2))  # idle, far under ENGRAM_AUTO_MIN_CHARS
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "noclear")
+    assert auto.run(env.mem) == 1
+    write(t, [*words(82), rec("fresh", 5)], idle_s=0)  # in use again, for good
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "ok")
+    assert auto.run(env.mem) == 0 and auto.run(env.mem) == 0
+    assert given(env) == [["w0", "w1"], ["w0", "w1"], [f"w{i}" for i in range(2, 82)]]
+
+
+def test_a_run_that_could_not_finish_leaves_no_mark_on_the_session(env, monkeypatch):
+    queue(env, "s1")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")  # no claude
+    assert auto.run(env.mem) == 1 and "FileNotFoundError" in err(env)
+    assert "run" not in pending.progress(env.mem)["s1"] and "fails" not in pending.progress(env.mem)["s1"]
+    assert pending.clear(env.mem, ["s1"], time.time()) == 1 and pending.load(env.mem) == {}
+
+
+@pytest.mark.parametrize("outage", ["api_error", "exit"])
+def test_an_outage_never_costs_text(env, three, monkeypatch, outage):
+    modes = ["noclear", outage, outage, outage, "ok", "noclear", outage, "noclear", "ok"]
+    for mode in modes:
+        monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
+        assert auto.run(env.mem) == (mode != "ok")
+        assert ("gave up on s1" in (err(env) or "")) == (len(env.calls()) == 8)  # the second real failure of part 2
+    assert given(env) == [["w0", "w1", "w2"]] * 5 + [["w3", "w4", "w5"]] * 3 + [["w6", "w7", "w8"]]
+    assert "not counted against the part" in (env.mem / auto.LOG_FILE).read_text()

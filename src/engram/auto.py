@@ -63,6 +63,7 @@ KEEP = re.compile(r"CLAUDE_CODE_(USE_|SKIP_\w*AUTH|OAUTH_|API_KEY_|CLIENT_(CERT|
 ERR_MAX = 300  # chars of the auto-error line
 CAUSE_MIN = 60  # the cause keeps at least this much; the id lists fall back to counts before it shrinks further
 IDS_SHOWN = 3  # ids named per list in auto-error (auto.log names them all)
+GAVE_UP = "gave up on"  # the list of parts skipped for good, named in full as long as it fits
 TOOLS = "Read,Grep,Glob,Edit,Write,Bash"
 ALLOWED = ["Read", "Grep", "Glob", "Edit", "Write", "Bash(engram:*)"]
 
@@ -121,7 +122,9 @@ def triage(q: dict, progress: dict, now: float):
             # an idle one ends at its size now: what a resumed session appends from here on is not settled
             c = Candidate(sid, e["transcript_path"], offset, None if idle else now - idle_s,
                           end or (st.st_size if idle else None), st.st_size)
-            enough, first = transcript.unread(c.path, offset, c.cutoff, c.end, 1 if idle else min_chars)
+            # not up to c.end: a small part that failed must not hide the text a resumed session adds after it
+            enough, first = transcript.unread(c.path, offset, c.cutoff, st.st_size if idle else None,
+                                              1 if idle else min_chars)
         except (FileNotFoundError, NotADirectoryError):
             missing.append(sid)
             continue
@@ -376,10 +379,18 @@ def _run_locked(d: Path, log: list[str]) -> bool:
         for g in parts:
             e = at.get(g.c.sid, {})
             at[g.c.sid] = (e if e.get("offset") == g.c.offset else {}) | _at(g.c, g.c.offset) | {"run": before}
-    rc, out, err, res = _claude(d, parts, before)
+    try:
+        rc, out, err, res = _claude(d, parts, before)
+    except BaseException:  # claude missing, or the run is being stopped: no failure of the parts
+        with contextlib.suppress(OSError):  # the next run removes the marks too; the cause must reach auto-error
+            _advance(d, [], before)
+        raise
     log.append(f"claude: exit {rc}, " + (f"{res.get('subtype')}, {res.get('num_turns')} turns" if res else "no result")
                + f"\n{(out + err)[-LOG_TAIL:]}")
-    left, gave_up = _advance(d, parts, before)
+    worked = _worked(rc, res)
+    left, gave_up = _advance(d, parts, before, worked)
+    if left and not worked:
+        log.append("claude gave no working reply: not counted against the part(s)")
     if rc is None:
         reason = "timeout"
     elif rc != 0:
@@ -390,7 +401,7 @@ def _run_locked(d: Path, log: list[str]) -> bool:
         reason = str(res.get("subtype") or "is_error")
     else:
         reason = "uncleared" if left or gave_up else ""
-    lists = [(label, x) for label, x in (("gave up on", gave_up), ("not cleared:", left)) if x]
+    lists = [(label, x) for label, x in ((GAVE_UP, gave_up), ("not cleared:", left)) if x]
     log.extend(f"{label} {' '.join(x)}" for label, x in lists)  # every id; auto-error names at most IDS_SHOWN
     if reason:
         cause = (f"claude killed after {knob('ENGRAM_AUTO_TIMEOUT_S')} s" if rc is None
@@ -448,15 +459,34 @@ def _parts(d: Path, ready: list[Candidate], log: list[str], unreadable: list[str
     return parts
 
 
-def _advance(d: Path, parts: list[Given], before: float) -> tuple[list[str], list[str]]:
+def _worked(rc: int | None, res: dict | None) -> bool:
+    """Whether the curator worked on its parts, so that one it did not clear counts as failed: it finished, hit the
+    timeout or the turn limit, or the parts did not fit its context. Anything else is an outage (usage limit, sign-in,
+    overload, no network: `terminal_reason` "api_error") or cannot be told from one, and costs no text. Shapes probed on
+    claude 2.1.353 against a stub API, 2026-12-20; a 400 is no proof of a bad part (a spent credit balance is one too)."""
+    return rc is None or (res is not None and (
+        not res.get("is_error") or res.get("subtype") == "error_max_turns"
+        or res.get("terminal_reason") == "prompt_too_long"))
+
+
+def _advance(d: Path, parts: list[Given], before: float, worked: bool = True) -> tuple[list[str], list[str]]:
     """After the curator: move the offset past each part it acknowledged and drop the idle sessions read to their end
-    from the queue; count a failure on every other part, and at GIVE_UP move past it too (the session stays queued).
+    from the queue; when it `worked`, count a failure on every other part, and at GIVE_UP move past it too (the session
+    stays queued). Removes this run's marks from every session.
     Returns (ids left for another try, "<id> bytes <from>-<to>" given up)."""
     left, gave_up, read = [], [], []
     with pending.progress_update(d) as at:
+        acked = {sid for sid, e in at.items() if e.get("run") == before and e.get("ack")}
+        for e in at.values():
+            if e.get("run") == before:
+                e.pop("run")
+                e.pop("ack", None)
         for g in parts:
             sid, e = g.c.sid, at.get(g.c.sid, {})
-            fails = 0 if e.get("ack") and e.get("run") == before else int(e.get("fails") or 0) + 1
+            if sid not in acked and not worked:
+                left.append(sid)
+                continue
+            fails = 0 if sid in acked else int(e.get("fails") or 0) + 1
             at[sid] = _at(g.c, g.c.offset if 0 < fails < GIVE_UP else g.end)
             if not fails:
                 if g.c.cutoff is None and g.end >= g.c.size:
@@ -483,22 +513,24 @@ def _unreadable_fails(unreadable: list[str]) -> None:
 
 
 def _message(reason: str, cause: str, lists) -> str:
-    """The auto-error message within ERR_MAX: the cause, then each id list (IDS_SHOWN ids, then '(+N more, see
-    auto.log)'); lists that would leave the cause under CAUSE_MIN name fewer ids, then only their number; the cause
-    takes what is left."""
+    """The auto-error message within ERR_MAX: the cause, then each id list: every part given up, IDS_SHOWN ids of the
+    others, then '(+N more, see auto.log)'. Lists that would leave the cause under CAUSE_MIN cut the ids to 8 chars,
+    then name fewer, then only give their number; the cause takes what is left."""
     room = ERR_MAX - len(f"{journal.utc_now()} {reason}: ")
-    for shown in range(IDS_SHOWN, -1, -1):
-        tail = "".join(f"; {label} {_ids(x, shown)}" for label, x in lists)
+    for shown, short in ((IDS_SHOWN, False), *((n, True) for n in range(IDS_SHOWN, -1, -1))):
+        tail = "".join(f"; {label} " + _ids(x, len(x) if shown == IDS_SHOWN and label == GAVE_UP else shown, short)
+                       for label, x in lists)
         if room - len(tail) >= CAUSE_MIN:
             break
     return cause[:max(room - len(tail), 0)] + tail
 
 
-def _ids(ids: list[str], shown: int) -> str:
+def _ids(ids: list[str], shown: int, short: bool) -> str:
     if not shown:
         return f"{len(ids)} session(s) (see auto.log)"
     more = len(ids) - shown
-    return " ".join(ids[:shown]) + (f" (+{more} more, see auto.log)" if more > 0 else "")
+    return " ".join(re.sub(r"^(\S{8})\S+", r"\1", i) if short else i for i in ids[:shown]) \
+        + (f" (+{more} more, see auto.log)" if more > 0 else "")
 
 
 def _log(d: Path, started: str, lines: list[str]) -> None:

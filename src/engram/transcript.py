@@ -108,7 +108,7 @@ def _settled(f, offset: int, cutoff: float | None, end: int | None, cap: int | N
     """(line start, line end, record, its time, its text) of each settled line of `f` from `offset` (to `end`); the
     record is None for a line that is no JSON. `cutoff` None: every line is settled. Raises _Capped after `cap` bytes."""
     f.seek(offset)
-    pos = offset
+    pos, held = offset, []
     while end is None or pos < end:
         left = -1 if cap is None else offset + cap - pos
         if left == 0:
@@ -125,10 +125,13 @@ def _settled(f, offset: int, cutoff: float | None, end: int | None, cap: int | N
                 return
             r = None
         ts, text = _time(r), render(r)
-        if cutoff is not None and (ts > cutoff if ts is not None else text):  # a text of unknown age is not settled
+        if cutoff is not None and ts is not None and ts > cutoff:
             return
         start, pos = pos, pos + len(line)
-        yield start, pos, r, ts, text
+        held.append((start, pos, r, ts, text))
+        if cutoff is None or ts is not None or not (text or held[1:]):  # a text of unknown age waits for a later
+            yield from held  # settled record: the file is written in order
+            held = []
 
 
 def unread(path, offset: int, cutoff: float | None, end: int | None, enough: int) -> tuple[bool, float | None]:

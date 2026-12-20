@@ -54,9 +54,13 @@ if mode == "firstnote":  # the curator writes its first note with bare `engram`,
 if mode == "ok":  # the run's own clear command: the last one in the prompt (the skill text names a generic one)
     from engram.cli import main
     main(shlex.split(re.findall(r"`(engram pending clear [^`]*)`", prompt)[-1])[1:])
+# the failure shapes of claude 2.1.353 (probed): an outage, and parts that do not fit the context
+reasons = {{"api_error": "api_error", "too_long": "prompt_too_long", "is_error": "max_turns"}}
 print("a warning line before the JSON")
 print(json.dumps({{"type": "result", "subtype": "error_max_turns" if mode == "is_error" else "success",
-                  "is_error": mode == "is_error", "num_turns": 4, "result": "curator says done"}}))
+                  "is_error": mode in reasons, "terminal_reason": reasons.get(mode, "completed"), "num_turns": 4,
+                  "result": os.environ.get("FAKE_CLAUDE_RESULT", "curator says done")}}))
+sys.exit(1 if mode in reasons else 0)
 """
 
 

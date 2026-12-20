@@ -120,6 +120,16 @@ def test_settled_text_ends_at_the_first_younger_record(tmp_path):
     assert p.end == len(t.read_bytes().splitlines(keepends=True)[0])
 
 
+def test_a_text_without_a_time_is_settled_once_a_later_settled_record_follows(tmp_path):
+    import time
+
+    untimed = {**rec("untimed"), "timestamp": None}
+    t = write(tmp_path / "t.jsonl", [rec("old", 9000), untimed, rec("later", 8000), untimed, rec("young", 5)])
+    text = transcript.part(t, 0, time.time() - 1800, None, 999, True).text
+    assert text.count("untimed") == 1 and text.index("old") < text.index("untimed") < text.index("later")
+    assert "young" not in text
+
+
 @pytest.mark.parametrize("enough,answer", [(1, True), (10**6, False)])
 def test_unread_says_whether_there_is_enough(tmp_path, enough, answer):
     t = write(tmp_path / "t.jsonl", [rec("a"), rec("b")])
