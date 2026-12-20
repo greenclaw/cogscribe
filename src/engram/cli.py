@@ -87,7 +87,7 @@ def default_memory_dir(start=None) -> Path | None:
 
 
 def _start_dir(payload=None) -> str | None:
-    """The directory the session started in, from a hook's JSON: CLAUDE_PROJECT_DIR (Claude Code sets it for hooks and keeps it when
+    """The directory the session started in: CLAUDE_PROJECT_DIR (Claude Code sets it for hooks and keeps it when
     Claude changes directory), else the hook JSON's cwd, else the working directory; None when that one is gone."""
     cwd = payload.get("cwd") if isinstance(payload, dict) else None
     if start := os.environ.get("CLAUDE_PROJECT_DIR") or (cwd if isinstance(cwd, str) else None):
