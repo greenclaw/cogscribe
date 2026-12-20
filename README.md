@@ -52,8 +52,8 @@ You need:
 - 0.6 GB of disk space for the embedding model (an int8 export of bge-m3) in the Hugging Face cache,
   `~/.cache/huggingface`. An interrupted download continues when you run `engram setup` again. If the full
   `BAAI/bge-m3` ONNX model (2.3 GB) is already cached there, Engram uses that one and downloads nothing.
-- About 1.7 GB of free memory for a moment on each prompt, and the time to load the model: PERF_DELAY. The model is
-  loaded afresh each time because nothing keeps running in between.
+- About 1.7 GB of free memory for a moment on each prompt, and about one second to load the model (measured on an Apple
+  silicon Mac; more on a busy machine). The model is loaded afresh each time because nothing keeps running in between.
 
 What happens next: in a project that has notes, every prompt brings the related ones into context. Notes are markdown
 files in `~/.claude/projects/<project>/memory`. After a session has been idle for half an hour, a later one starts a
