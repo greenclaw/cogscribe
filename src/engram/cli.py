@@ -2,18 +2,100 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 from pathlib import Path
 
 
-def default_memory_dir(cwd=None) -> Path | None:
-    """The Claude Code auto-memory store for the project at cwd, or None if it doesn't exist.
-    Slug = path with non-alphanumerics replaced by '-'; worktree sessions map to the MAIN
-    project's store (cut at /.worktrees/)."""
-    base = str(Path(cwd) if cwd else Path.cwd()).split("/.worktrees/")[0]
-    slug = re.sub(r"[^A-Za-z0-9]", "-", base)
-    d = Path.home() / ".claude" / "projects" / slug / "memory"
-    return d if d.is_dir() else None
+def _projects_dir() -> Path:
+    """Claude Code's projects/ directory: under CLAUDE_CONFIG_DIR when set, else ~/.claude."""
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(cfg) if cfg else Path.home() / ".claude") / "projects"
+
+
+def _slug(path: str) -> str:
+    """Claude Code's directory name for a project path (probed on 2.1.353): NFC, every UTF-16 unit outside
+    [A-Za-z0-9] becomes '-'; over 200 units, the first 200 plus '-' and a base-36 hash of the path."""
+    import unicodedata
+
+    path = unicodedata.normalize("NFC", path)
+    name = re.sub(r"[^A-Za-z0-9]", lambda m: "--" if m[0] > "\uffff" else "-", path)
+    if len(name) <= 200:
+        return name
+    h, raw = 0, path.encode("utf-16-le", "surrogatepass")
+    for i in range(0, len(raw), 2):
+        h = (h * 31 + int.from_bytes(raw[i:i + 2], "little")) & 0xFFFFFFFF
+    h = min(h, 2**32 - h)  # JS: Math.abs of the signed 32-bit value
+    digits = ""
+    while h:
+        h, r = divmod(h, 36)
+        digits = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + digits
+    return f"{name[:200]}-{digits or '0'}"
+
+
+def _main_root(start: str) -> str:
+    """The main repository root of a directory, as Claude Code names a project's memory: all worktrees and
+    subdirectories of one repository share it; a submodule or nested repository is its own root; outside a
+    repository it is the directory itself. Reads git's files, starts no process (the hooks' hot path). The
+    directory may be gone (a removed worktree): its parents still lead to the root."""
+    start = os.path.realpath(start)
+    d = start
+    while True:
+        git = os.path.join(d, ".git")
+        if os.path.isdir(git):
+            return d
+        if os.path.isfile(git):
+            return _worktree_main(d, git) or d
+        if d == os.path.dirname(d):
+            return start
+        d = os.path.dirname(d)
+
+
+def _worktree_main(d: str, git: str) -> str | None:
+    """The main root behind a linked worktree's .git file; None for a submodule, --separate-git-dir or anything
+    git itself did not link. Both directions are checked (the worktree is registered in the repository it names):
+    an unpacked archive with a forged .git file must not read another project's memory."""
+    def read(*p) -> str:
+        with open(os.path.join(*p), encoding="utf-8", errors="surrogateescape") as f:
+            return f.read().strip()
+
+    try:
+        gitdir = os.path.realpath(os.path.join(d, read(git).removeprefix("gitdir:").strip()))
+        common = os.path.realpath(os.path.join(gitdir, read(gitdir, "commondir")))
+        back = os.path.realpath(os.path.join(gitdir, read(gitdir, "gitdir")))
+    except (OSError, ValueError):  # no commondir: not a linked worktree
+        return None
+    if os.path.dirname(gitdir) != os.path.join(common, "worktrees") or back != os.path.realpath(git):
+        return None
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else common  # a bare repository: itself
+
+
+def _store_candidates(start: str) -> list[Path]:
+    """Where the memory store of a session started in `start` can be, best first: the main repository root's, then
+    the raw directory's (cut at /.worktrees/), which engram used before it read git's files."""
+    projects, name = _projects_dir(), os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME", "")
+    if os.environ.get("CLAUDE_CONFIG_DIR") and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
+        return [projects / name / "memory"]  # Claude Code ignores the name without CLAUDE_CONFIG_DIR
+    return [projects / _slug(p) / "memory" for p in (_main_root(start), start.split("/.worktrees/")[0])]
+
+
+def default_memory_dir(start=None) -> Path | None:
+    """The Claude Code auto-memory store of a session started in `start` (default: this process's
+    CLAUDE_PROJECT_DIR or working directory), or None when none exists."""
+    start = str(start) if start else _start_dir()
+    return next((d for d in _store_candidates(start) if d.is_dir()), None) if start else None
+
+
+def _start_dir(payload=None) -> str | None:
+    """The directory the session started in: CLAUDE_PROJECT_DIR (Claude Code sets it for hooks and keeps it when
+    Claude changes directory), else the hook JSON's cwd, else the working directory; None when that one is gone."""
+    cwd = payload.get("cwd") if isinstance(payload, dict) else None
+    if start := os.environ.get("CLAUDE_PROJECT_DIR") or (cwd if isinstance(cwd, str) else None):
+        return start
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
 
 
 _STRAIGHT = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
@@ -21,10 +103,10 @@ _STRAIGHT = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d"
 
 def _store_of(path: Path) -> Path | None:
     """The engram store a note belongs to: a `memory` dir that holds a MEMORY.md index, or a Claude auto-memory
-    store (~/.claude/projects/<slug>/memory) — guarded before its index exists. None otherwise."""
+    store (<config dir>/projects/<slug>/memory) — guarded before its index exists. None otherwise."""
     for d in path.parents:
         if d.name == "memory":
-            ok = (d / "MEMORY.md").exists() or d.parent.parent == Path.home() / ".claude" / "projects"
+            ok = (d / "MEMORY.md").exists() or d.parent.parent == _projects_dir()
             return d if ok else None
     return None
 
@@ -109,6 +191,27 @@ def _auto_off(mem_dir) -> None:
             print(f"engram: auto-curation is OFF - {why}")
     except Exception:  # noqa: BLE001 — an extra line, never the hook's failure
         pass
+
+
+def _index_error(mem_dir) -> str | None:
+    """Why the last detached index build failed, or None: its recorded error, or its pid file left behind by a dead
+    process (killed, or it never started properly). Read before recall: a build that completes removes both, and the
+    failure must show once. The paths are store.ERROR_FILE and BUILD_FILE (not imported: numpy). Never raises."""
+    try:
+        from engram.journal import read_error
+
+        d = Path(mem_dir) / ".engram"
+        if why := read_error(d / "index-error"):
+            return why
+        pid = int((d / "index-build").read_text())
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            (d / "index-build").unlink(missing_ok=True)
+            return f"the background build (pid {pid}) ended without finishing"
+    except Exception:  # noqa: BLE001 — an extra line, never the hook's failure; usually neither file exists
+        pass
+    return None
 
 
 def check_note() -> int:
@@ -213,6 +316,9 @@ def main(argv=None) -> int:
     pi = sub.add_parser("index", help="(re)build the recall index over a memory dir")
     pi.add_argument("--dir", default=None,
                     help="path to a memory/ dir of *.md notes (default: this project's Claude auto-memory store)")
+    pi.add_argument("--resume", action="store_true",
+                    help="embed only what is missing or changed (what the prompt hook starts detached when a build "
+                         "outlasts ENGRAM_HOOK_BUDGET_S, default 10); a failure is recorded in .engram/index-error")
 
     pr = sub.add_parser("recall", help="semantic recall over a memory dir")
     pr.add_argument("query")
@@ -284,14 +390,19 @@ def main(argv=None) -> int:
     # Stop-hook enqueue + journal commit) — instant rollback without editing settings or restarting sessions.
     # Explicit commands (index/recall/curate/pending list|clear) stay live. Env read at use.
     ambient = args.cmd == "hook" or (args.cmd == "pending" and args.pending_cmd == "add")
+    payload, bad_payload = {}, None
     if ambient:
-        import os
-
         if os.environ.get("ENGRAM_DISABLE", "") not in ("", "0"):
             return 0
+        import json
+
+        try:
+            payload = json.load(sys.stdin)
+        except Exception as e:  # noqa: BLE001 — reported by the command below, once its store is known
+            bad_payload = e
 
     if args.dir is None:  # global-hook mode: one registration serves every project with a store
-        args.dir = default_memory_dir()
+        args.dir = default_memory_dir(_start_dir(payload)) if ambient else default_memory_dir()
         if args.dir is None:
             if ambient:
                 return 0  # no store for this project — the hook stays silent, never blocks
@@ -304,8 +415,10 @@ def main(argv=None) -> int:
         import sys
 
         from engram.core import MemoryNoteError
-        from engram.store import build_index
+        from engram.store import build_index, resume_index
 
+        if args.resume:
+            return resume_index(args.dir)
         try:
             n = build_index(args.dir)
         except (FileNotFoundError, ValueError, MemoryNoteError) as e:  # missing dir / bad env knob → clean error, not traceback
@@ -335,18 +448,24 @@ def main(argv=None) -> int:
     elif args.cmd == "hook":
         # A recall failure must NEVER block the user's prompt (exit 0, no traceback), and must never
         # vanish either: a stderr warning at exit 0 is invisible, so the reason goes to stdout (context).
-        import json
         import sys
+        import time
 
+        # absolute: the detached build runs elsewhere, and index rows carry the path as given
+        args.dir = os.path.abspath(args.dir)
+        started, index_error = time.monotonic(), _index_error(args.dir)
         try:  # finally: the journal OFF line shows on every run with a store, skipped prompts included
-            prompt = (json.load(sys.stdin).get("prompt") or "").strip()
+            if bad_payload:
+                raise bad_payload
+            prompt = (payload.get("prompt") or "").strip()
             if len(prompt) < 15 or prompt.startswith("/"):
                 return 0
             if not Path(args.dir).is_dir():
                 return 0  # no store: silent, like the global-hook mode without one
-            from engram.store import recall
+            from engram.store import hook_budget, recall
 
-            found = recall(args.dir, prompt, k=args.k)
+            # a tenth of the budget stays for the interpreter's start, the search and the lines below
+            found = recall(args.dir, prompt, k=args.k, deadline=started + 0.9 * hook_budget())
             out, meta = [], getattr(found, "meta", ())  # recall's Hits; a plain list (stub) has no rows
             for h in found:
                 # collapse whitespace/newlines: a note's text is untrusted, and a raw newline would
@@ -366,6 +485,10 @@ def main(argv=None) -> int:
                 print("\n".join(out))
             if off:
                 print(off)
+            if building := getattr(found, "building", None):
+                print("engram: index is still building ({}/{} notes)".format(*building))
+            if getattr(found, "skipped", False):
+                print("engram: no recall for this prompt - the embedding model did not load in time")
         except BaseException as e:  # model/tokenizer load, index, a bad note, a Rust panic (PanicException is a BaseException)
             if isinstance(e, (KeyboardInterrupt, SystemExit)):
                 raise
@@ -375,6 +498,8 @@ def main(argv=None) -> int:
                 hint = f" Fix its frontmatter ({core.QUOTE_HINT})."
             print(_recall_off("semantic", e) + hint)
         finally:
+            if index_error:
+                print(f"engram: index build failed - {index_error}")
             _journal_off(args.dir)
             _auto_off(args.dir)
         return 0
@@ -386,13 +511,12 @@ def main(argv=None) -> int:
 
         if args.pending_cmd == "add":
             # Stop-hook semantics (like `hook`): any failure → warn on stderr, exit 0, never block
-            import os
-
             # the auto curator's own session: no enqueue, no trigger ("0" is off, as for ENGRAM_DISABLE)
             curator = os.environ.get("ENGRAM_CURATOR", "") not in ("", "0")
-            data = {}
+            data = payload
             try:
-                data = json.load(sys.stdin)
+                if bad_payload:
+                    raise bad_payload
                 sid, tp = data.get("session_id"), data.get("transcript_path")
                 if sid and tp and not curator:
                     pending.add(args.dir, sid, tp)
