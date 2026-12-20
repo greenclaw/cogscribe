@@ -352,3 +352,15 @@ def test_a_resolved_failure_is_shown_once_then_cleared(tmp_path, monkeypatch, ca
     bad.unlink()  # the index matches the store again: nothing is left to build
     line = "engram: index build failed - "
     assert line in hook(monkeypatch, capsys, mem) and line not in hook(monkeypatch, capsys, mem)
+
+
+def test_a_bad_note_is_named_before_the_model_is_touched(tmp_path, monkeypatch, capsys, spawned):
+    def boom():
+        raise AssertionError("the model was loaded")
+
+    monkeypatch.setattr(store, "Embedder", boom)
+    mem = notes(tmp_path, 2)
+    (mem / "clone.md").write_text("---\nname: clone\ndescription: a: b: c\n---\nb\n")
+    out = hook(monkeypatch, capsys, mem)
+    assert out.startswith("engram: semantic recall is OFF - MemoryNoteError: ") and "clone.md" in out
+    assert spawned == []

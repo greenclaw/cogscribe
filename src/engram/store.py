@@ -395,8 +395,10 @@ def recall(mem_dir, query: str, k: int = 5, now: date | None = None, floor: floa
     floor = _env_floor() if floor is None else floor
     mem_dir = Path(mem_dir)
     q, loaded = None, True
-    if deadline is not None and _is_stale(mem_dir) and any(_iter_notes(mem_dir)):
-        q = _encode_by(query, deadline)  # first: the model load counts against the budget, not after it
+    if deadline is not None and _is_stale(mem_dir) and [parse_note(p) for p in _iter_notes(mem_dir)]:
+        # The notes are parsed above, before the model loads: a bad one is named even when the model is missing or
+        # slow. Then the query: the model load counts against the budget, not after it.
+        q = _encode_by(query, deadline)
         loaded = q is not None
     if loaded:
         fresh = _ensure_fresh(mem_dir, deadline)  # raises FileNotFoundError on a nonexistent dir — no ghost store
