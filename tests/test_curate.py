@@ -571,7 +571,7 @@ def test_add_with_retires_writes_it(tmp_path):
 def test_bad_retires_is_rejected(tmp_path, bad):
     mem = tmp_path / "m"
     _note(mem, "host-off")
-    for ch in ({"op": "ADD", "name": "new", "retires": bad}, {"op": "UPDATE", "target": "host-off", "retires": bad}):
+    for ch in ({"op": "ADD", "name": "new", "description": "d", "body": "b", "retires": bad}, {"op": "UPDATE", "target": "host-off", "retires": bad}):
         with pytest.raises(CurateError, match="retires"):
             apply(mem, {"changes": [ch]})
 
@@ -614,10 +614,10 @@ def test_changeset_carrying_a_key_fails_whole(tmp_path, op):
     mem = tmp_path / "m"
     _note(mem, "a")
     key = "AKIA" + "EXAMPLE0" * 2
-    ch = {"ADD": {"op": op, "name": "b", "body": f"aws key {key}"},
+    ch = {"ADD": {"op": op, "name": "b", "description": "d", "body": f"aws key {key}"},
           "UPDATE": {"op": op, "target": "a", "body": f"aws key {key}"},
           "INVALIDATE": {"op": op, "target": "a", "invalidated_by": key}}[op]
-    cs = {"changes": [{"op": "ADD", "name": "ok", "body": "fine"}, ch]}
+    cs = {"changes": [{"op": "ADD", "name": "ok", "description": "d", "body": "fine"}, ch]}
     with pytest.raises(CurateError, match="aws access key id") as e:
         apply(mem, cs)
     assert key not in str(e.value) and not (mem / "ok.md").exists()
@@ -756,3 +756,33 @@ def test_invalidate_with_a_long_wrapped_reason_still_fails(tmp_path):
     why = "superseded by the consolidation of the pool notes after the long review that happened in PR #3"
     with pytest.raises(CurateError, match=r"bare #N reference\(s\) #3;"):
         apply(mem, {"changes": [{"op": "INVALIDATE", "target": "old", "invalidated_by": why}]})
+
+
+# --- ADD-1: description and body are required -------------------------------------------------------------
+
+_ABSENT = object()
+_GOOD = {"op": "ADD", "name": "good", "description": "d", "body": "b"}
+
+
+@pytest.mark.parametrize("value", [_ABSENT, "", " \n\t", None, 42, ["x"]])
+@pytest.mark.parametrize("field", ["description", "body"])
+@pytest.mark.parametrize("op", ["ADD", "UPDATE"])
+def test_blank_or_non_string_text_refuses_the_whole_changeset(tmp_path, capsys, op, field, value):
+    if op == "UPDATE" and value is _ABSENT:
+        pytest.skip("an absent field stays untouched on UPDATE")
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    _git(mem, "init", "-q")  # no commit yet: a refusal must not snapshot either
+    before = (mem / "a.md").read_bytes()
+    bad = {"op": "ADD", "name": "bad", "description": "d", "body": "b"} if op == "ADD" else {"op": "UPDATE", "target": "a"}
+    if value is _ABSENT:
+        del bad[field]
+    else:
+        bad[field] = value
+    cs = tmp_path / "cs.json"
+    cs.write_text(json.dumps({"changes": [_GOOD, bad]}))
+    assert main(["curate", "apply", str(cs), "--dir", str(mem)]) == 1
+    err = capsys.readouterr().err
+    assert f"{op} {'bad' if op == 'ADD' else 'a'}:" in err and f"'{field}'" in err
+    assert sorted(p.name for p in mem.iterdir()) == [".git", "a.md"] and (mem / "a.md").read_bytes() == before
+    assert subprocess.run(["git", "-C", str(mem), "rev-list", "--all"], capture_output=True, text=True).stdout == ""

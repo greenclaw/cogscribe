@@ -52,7 +52,7 @@ def test_non_dict_change_is_curate_error(tmp_path):
 
 def test_non_str_body_is_curate_error(tmp_path):
     with pytest.raises(CurateError):
-        apply(tmp_path, {"changes": [{"op": "ADD", "name": "x", "body": 42}]})
+        apply(tmp_path, {"changes": [{"op": "ADD", "name": "x", "description": "d", "body": 42}]})
 
 
 # --- target resolution: nested (#6) + MEMORY.md (#7) ------------------------

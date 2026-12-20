@@ -61,8 +61,12 @@ def _serialize(meta: dict, body: str) -> str:
 
 def _require(ch: dict, field: str) -> str:
     if field not in ch:
-        raise CurateError(f"{ch.get('op', '?')}: missing required field {field!r}")
+        raise CurateError(f"{_who(ch)}: missing required field {field!r}")
     return ch[field]
+
+
+def _who(ch: dict) -> str:
+    return " ".join(str(x) for x in (ch.get("op", "?"), ch.get("name") or ch.get("target")) if x)
 
 
 def _note_path(mem_dir: Path, name: str, op: str) -> Path:
@@ -90,10 +94,12 @@ def _resolve_target(mem_dir: Path, target: str, op: str) -> Path:
     raise CurateError(f"{op} {target}: no such note")
 
 
-def _as_body(body) -> str:
-    if not isinstance(body, str):
-        raise CurateError(f"'body' must be a string, got {type(body).__name__}")
-    return body
+def _text(ch: dict, field: str) -> str:
+    value = _require(ch, field)
+    if not isinstance(value, str) or not value.strip():
+        got = "blank" if isinstance(value, str) else type(value).__name__
+        raise CurateError(f"{_who(ch)}: {field!r} must be a non-blank string, got {got}")
+    return value
 
 
 def _as_retires(ch: dict) -> list:
@@ -114,18 +120,18 @@ def _edit_for(mem_dir: Path, ch, today: date):
         path = _note_path(mem_dir, name, op)
         if path.exists():
             raise CurateError(f"ADD {name}: note already exists (use UPDATE)")
-        meta = {"name": name, "description": str(ch.get("description", "")),
+        meta = {"name": name, "description": _text(ch, "description"),
                 "type": ch.get("type", "reference"), "updated": today}
         if "retires" in ch:
             meta["retires"] = _as_retires(ch)
-        return path, _serialize(meta, _as_body(ch.get("body", "")))
+        return path, _serialize(meta, _text(ch, "body"))
     if op in ("UPDATE", "INVALIDATE"):
         path = _resolve_target(mem_dir, _require(ch, "target"), op)
         meta, body = core._split_frontmatter(path.read_text(encoding="utf-8"), path)
         if op == "UPDATE":
             meta["updated"] = today  # content changed → refresh recency
             if "description" in ch:
-                meta["description"] = str(ch["description"])
+                meta["description"] = _text(ch, "description")
             if "type" in ch:
                 meta["type"] = ch["type"]
             if "importance" in ch:
@@ -135,7 +141,7 @@ def _edit_for(mem_dir: Path, ch, today: date):
                 where = nested if "retires" not in meta and isinstance(nested, dict) and "retires" in nested else meta
                 where["retires"] = _as_retires(ch)
             if "body" in ch:
-                body = _as_body(ch["body"])
+                body = _text(ch, "body")
         else:  # INVALIDATE — mark superseded, keep note+body, do NOT refresh recency (Zep)
             meta["invalidated_by"] = _require(ch, "invalidated_by")
         return path, _serialize(meta, body)
