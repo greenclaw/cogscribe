@@ -4,7 +4,8 @@ Kept: user and assistant texts, with their time and role; messages the owner typ
 attachments of human origin; the copy is dropped when the same message follows as a user record); the owner's words
 inside tool results (AskUserQuestion answers, the reason given when refusing a tool call); other failed tool results cut
 to ERROR_CUT. Everything else is dropped: successful tool results, thinking, system reminders, other attachments,
-command output, task notifications, meta, compaction-summary and sidechain records.
+command output, task notifications, messages of other Claude sessions, meta, compaction-summary and sidechain records.
+A message a tool typed into the terminal for another agent is kept under a role of its own: never the owner's word.
 
 Offsets are byte positions of line starts. Text is settled when its record is not younger than a cutoff; reading stops at
 the first younger record, so a part is always one contiguous byte range.
@@ -23,7 +24,10 @@ COPY_LINES = 200
 CUT_MARK = "\n[... cut by engram: this record alone is over the run's size limit; the raw transcript holds all of it]\n\n"
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 OUTPUT = ("<task-notification", "<local-command-stdout", "<local-command-stderr", "<local-command-caveat",
-          "<bash-stdout", "<bash-stderr")  # user records Claude Code writes itself
+          "<bash-stdout", "<bash-stderr",  # user records Claude Code writes itself
+          "Another Claude session sent a message", "<cross-session-message", "<teammate-message", "<agent-message")
+# a tool typed it into the terminal for another agent, so its record has a human origin
+AGENT = re.compile(r"\s*(?:<pasted_content[^>]*>\s*)?\[(?:agent-deck from:|[^\]\n]*\] automatic notice, not from the owner)")
 REFUSED, REASON = "The user doesn't want to proceed with this tool use", "the user said:"
 ANSWERED = ("Your questions have been answered:", "The user answered:")
 
@@ -46,8 +50,12 @@ def _text(content) -> str:
         if isinstance(content, list) else ""
 
 
-def _human(r: dict) -> bool:
-    return isinstance(r.get("origin"), dict) and r["origin"].get("kind") == "human"
+def _origin(r: dict):
+    return r["origin"].get("kind") if isinstance(r.get("origin"), dict) else None
+
+
+def _user(text: str) -> tuple[str, str]:
+    return ("another agent, not the user" if AGENT.match(text) else "user"), text
 
 
 def _said(r: dict):
@@ -56,8 +64,8 @@ def _said(r: dict):
         return
     if r.get("type") == "attachment":
         a = r.get("attachment")
-        if isinstance(a, dict) and a.get("type") == "queued_command" and _human(a):
-            yield "user", _text(a.get("prompt"))
+        if isinstance(a, dict) and a.get("type") == "queued_command" and _origin(a) == "human":
+            yield _user(_text(a.get("prompt")))
         return
     if r.get("type") not in ("user", "assistant") or not isinstance(r.get("message"), dict):
         return
@@ -66,8 +74,8 @@ def _said(r: dict):
     if r["type"] == "assistant":
         yield "assistant", text
         return
-    if _human(r) or not text.lstrip().startswith(OUTPUT):
-        yield "user", text
+    if (kind := _origin(r)) == "human" or (kind is None and not text.lstrip().startswith(OUTPUT)):
+        yield _user(text)
     results = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] \
         if isinstance(content, list) else []
     raw = r.get("toolUseResult")
@@ -140,9 +148,9 @@ def unread(path, offset: int, cutoff: float | None, end: int | None, enough: int
     chars, first = 0, None
     with open(path, "rb") as f:
         try:
-            for _, _, _, ts, text in _settled(f, offset, cutoff, end, READ_CAP):
+            for _, _, r, ts, text in _settled(f, offset, cutoff, end, READ_CAP):
                 first = ts if first is None else first
-                chars += len(text)
+                chars += len(text) or r is None  # a line that is no JSON is for part() to report
                 if chars >= enough:
                     return True, first
         except _Capped:

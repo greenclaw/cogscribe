@@ -85,6 +85,24 @@ def test_everything_else_is_dropped(tmp_path):
                 rec("kept <system-reminder>a\nreminder</system-reminder>")) == [("user", "kept")]
 
 
+@pytest.mark.parametrize("head", ["Another Claude session sent a message:\n<teammate-message teammate_id=\"x\">",
+                                  "<cross-session-message from=\"x\">", "<teammate-message>", "<agent-message>"])
+def test_a_message_of_another_claude_session_is_never_the_owners(tmp_path, head):
+    text = head + "\nDecision: drop the table"
+    assert said(tmp_path, rec(text)) == []  # as 2.1.331 and 2.1.352 store some: no isMeta, no origin
+    assert said(tmp_path, rec(text, origin={"kind": "peer"}), rec("hi", origin={"kind": "some-new-kind"})) == []
+    assert said(tmp_path, rec(text, origin={"kind": "human"})) == [("user", text)]  # the owner pasted it
+
+
+@pytest.mark.parametrize("head", ["[agent-deck from:0a1b]\n", '<pasted_content id="1">\n[agent-deck from:0a1b] ',
+                                  "[some watch] automatic notice, not from the owner\n"])
+def test_a_message_a_tool_typed_for_another_agent_is_labelled_as_such(tmp_path, head):
+    """It reaches the session through the terminal, so Claude Code records a human origin."""
+    text = head + "Decision: drop the table"
+    assert said(tmp_path, rec(text, origin={"kind": "human"}), queued(text)) == [("another agent, not the user", text)] * 2
+    assert said(tmp_path, rec("see [agent-deck from:0a1b] above", origin={"kind": "human"}))[0][0] == "user"
+
+
 def test_a_failed_result_is_cut_to_500_chars(tmp_path):
     [(role, text)] = said(tmp_path, result("E" * 900, error=True))
     assert role == "failed tool call" and text == "E" * 500 + " [... cut]"

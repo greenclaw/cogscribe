@@ -95,6 +95,7 @@ class Given(NamedTuple):
     c: Candidate
     end: int
     text: str
+    bad: int  # lines in it that are no JSON
 
 
 def triage(q: dict, progress: dict, now: float):
@@ -227,8 +228,10 @@ def prompt(store: Path, parts: list[tuple[Given, Path]], before: float) -> str:
             "- Curate only these queued sessions (session id: extract file); the live-session part of the skill "
             f"does not apply:\n{sessions}\n"
             "- The extract is the source: the session's user and assistant texts in order, each under a line with its "
-            "time and role. Read each extract to its end, in pages (Read with offset and limit). Never read a raw "
-            "transcript through, it can be hundreds of MB: only search it with Grep for a detail the extract lacks.\n"
+            "time and role. Only the `user` roles are the owner's words: what `another agent, not the user` says is "
+            "never an owner decision or correction. Read each extract to its end, in pages (Read with offset and limit). "
+            "Never read a raw transcript through, it can be hundreds of MB: only search it with Grep for a detail the "
+            "extract lacks.\n"
             "- An extract may be one part of a long session and start or end in the middle of a discussion: save what "
             "was decided in it. Earlier parts are curated already; a later part may UPDATE what you save now.\n"
             "- fix-links already ran for this store in this run.\n"
@@ -354,19 +357,22 @@ def _run_locked(d: Path, log: list[str]) -> bool:
             e.pop("run", None)
             e.pop("ack", None)
         progress = {sid: dict(e) for sid, e in at.items()}
-    missing, old, read, ready, unreadable = triage(pending.load(d), progress, before)
+    q = pending.load(d)
+    missing, old, read, ready, unreadable = triage(q, progress, before)
     for what, gone in (("a missing transcript", missing), ("queued over ENGRAM_AUTO_MAX_AGE_S ago", old),
                        ("idle and read to its end", read)):
         if gone:
-            pending.clear(d, gone, before)
             log.append(f"dropped {len(gone)} queued session(s): {what}")
-    parts = _parts(d, ready, log, unreadable, before)
+            if gone is old:
+                log.extend(_not_read(q[sid], sid, progress) for sid in gone)
+            pending.clear(d, gone, before)
+    parts, bad = _parts(d, ready, log, unreadable, before)
     if unreadable:  # kept in the queue (it ages out); the run curates the rest, then fails naming them
         log.append(f"skipped {len(unreadable)} unreadable transcript(s): {'; '.join(unreadable)}")
     if not parts:
         log.append("nothing to curate")
         print(log[-1])
-        _unreadable_fails(unreadable)
+        _unread_fails(unreadable, bad)
         return False
     ids = [g.c.sid for g in parts]
     log.append(f"selected {len(ids)}: {' '.join(ids)}")
@@ -378,7 +384,8 @@ def _run_locked(d: Path, log: list[str]) -> bool:
     with pending.progress_update(d) as at:
         for g in parts:
             e = at.get(g.c.sid, {})
-            at[g.c.sid] = (e if e.get("offset") == g.c.offset else {}) | _at(g.c, g.c.offset) | {"run": before}
+            failed = {k: e[k] for k in ("fails", "end") if k in e} if e.get("offset") == g.c.offset else {}
+            _set(at, g.c, g.c.offset, **failed, run=before)
     try:
         rc, out, err, res = _claude(d, parts, before)
     except BaseException:  # claude missing, or the run is being stopped: no failure of the parts
@@ -388,7 +395,8 @@ def _run_locked(d: Path, log: list[str]) -> bool:
     log.append(f"claude: exit {rc}, " + (f"{res.get('subtype')}, {res.get('num_turns')} turns" if res else "no result")
                + f"\n{(out + err)[-LOG_TAIL:]}")
     worked = _worked(rc, res)
-    left, gave_up = _advance(d, parts, before, worked)
+    left, gave_up, passed_bad = _advance(d, parts, before, worked)
+    bad += passed_bad
     if left and not worked:
         log.append("claude gave no working reply: not counted against the part(s)")
     if rc is None:
@@ -408,7 +416,7 @@ def _run_locked(d: Path, log: list[str]) -> bool:
                  else (res or {}).get("result") or err.strip() or out.strip())  # the head: CLI errors lead
         raise RunFailed(reason, _message(reason, " ".join(str(cause).split()), lists))
     print(f"curated {len(ids)} session(s): {' '.join(ids)}")
-    _unreadable_fails(unreadable)
+    _unread_fails(unreadable, bad)
     return True
 
 
@@ -422,19 +430,40 @@ def _gone(path) -> bool:
     return False
 
 
-def _at(c: Candidate, offset: int) -> dict:
-    return {"offset": offset, "ts": time.time(), "transcript_path": c.path}
+def _set(at: dict, c: Candidate, offset: int, skipped: str = "", **more) -> None:
+    """Write the session's curated.json entry. `skipped`: why text between its old offset and this one was never
+    curated; such ranges stay on record there when auto-error and auto.log have moved on."""
+    was = at.get(c.sid, {}).get("skipped", [])
+    if skipped:
+        was = [*was, {"from": c.offset, "to": offset, "why": skipped, "ts": time.time()}]
+    at[c.sid] = {"offset": offset, "ts": time.time(), "transcript_path": c.path, **({"skipped": was} if was else {}), **more}
+
+
+def _not_read(e: dict, sid: str, progress: dict) -> str:
+    """The log line of an entry dropped for its age: what of its transcript no run has read."""
+    try:
+        size = os.stat(e["transcript_path"]).st_size
+    except OSError as x:
+        return f"  {sid}: transcript not readable: {x.strerror or x}"
+    offset = progress.get(sid, {}).get("offset", 0)
+    return f"  {sid}: " + (f"bytes {offset}-{size} not read" if offset < size else "read to its end")
+
+
+def _bad(n: int) -> str:
+    return f"{n} line(s) are no JSON" if n else ""
 
 
 def _range(g: Given) -> str:
     return f"bytes {g.c.offset}-{g.end}"
 
 
-def _parts(d: Path, ready: list[Candidate], log: list[str], unreadable: list[str], before: float) -> list[Given]:
+def _parts(d: Path, ready: list[Candidate], log: list[str], unreadable: list[str],
+           before: float) -> tuple[list[Given], list[str]]:
     """The parts of this run: ENGRAM_AUTO_BATCH sessions and ENGRAM_AUTO_MAX_CHARS of text at most. A stretch without
-    text is passed here, with no Claude call; a transcript that cannot be read now joins `unreadable`."""
+    text is passed here, with no Claude call; a transcript that cannot be read now joins `unreadable`. Also returns
+    "<id> bytes <from>-<to>: <n> line(s) are no JSON" of each stretch passed with such lines."""
     limit, batch = knob("ENGRAM_AUTO_MAX_CHARS"), knob("ENGRAM_AUTO_BATCH")
-    parts, room = [], limit
+    parts, bad, room = [], [], limit
     for c in ready:
         if len(parts) == batch:
             break
@@ -443,20 +472,21 @@ def _parts(d: Path, ready: list[Candidate], log: list[str], unreadable: list[str
         except OSError as x:
             unreadable.append(_unreadable(c.sid, x))
             continue
-        if p.bad:
-            log.append(f"{c.sid}: {p.bad} line(s) are no JSON, not read")
         if p.text:
-            parts.append(Given(c, p.end, p.text))
+            parts.append(Given(c, p.end, p.text, p.bad))
             room -= len(p.text)
         elif not p.more:
             with pending.progress_update(d) as at:
-                at[c.sid] = _at(c, p.end)
+                _set(at, c, p.end, _bad(p.bad))
+            if p.bad:
+                bad.append(f"{c.sid} bytes {c.offset}-{p.end}: {_bad(p.bad)}")
             if c.cutoff is None and p.end >= c.size:
                 pending.clear(d, [c.sid], before)
             log.append(f"{c.sid}: bytes {c.offset}-{p.end} hold no text")
         if p.more:
             break
-    return parts
+    log.extend(bad)
+    return parts, bad
 
 
 def _worked(rc: int | None, res: dict | None) -> bool:
@@ -469,12 +499,13 @@ def _worked(rc: int | None, res: dict | None) -> bool:
         or res.get("terminal_reason") == "prompt_too_long"))
 
 
-def _advance(d: Path, parts: list[Given], before: float, worked: bool = True) -> tuple[list[str], list[str]]:
+def _advance(d: Path, parts: list[Given], before: float, worked: bool = True) -> tuple[list, list, list]:
     """After the curator: move the offset past each part it acknowledged and drop the idle sessions read to their end
     from the queue; when it `worked`, count a failure on every other part, and at GIVE_UP move past it too (the session
     stays queued). Removes this run's marks from every session.
-    Returns (ids left for another try, "<id> bytes <from>-<to>" given up)."""
-    left, gave_up, read = [], [], []
+    Returns (ids left for another try, "<id> bytes <from>-<to>" given up, the same with the number of lines that are no
+    JSON for a cleared part that held some)."""
+    left, gave_up, bad, read = [], [], [], []
     with pending.progress_update(d) as at:
         acked = {sid for sid, e in at.items() if e.get("run") == before and e.get("ack")}
         for e in at.values():
@@ -487,18 +518,21 @@ def _advance(d: Path, parts: list[Given], before: float, worked: bool = True) ->
                 left.append(sid)
                 continue
             fails = 0 if sid in acked else int(e.get("fails") or 0) + 1
-            at[sid] = _at(g.c, g.c.offset if 0 < fails < GIVE_UP else g.end)
             if not fails:
+                _set(at, g.c, g.end, _bad(g.bad))
+                if g.bad:
+                    bad.append(f"{sid} {_range(g)}: {_bad(g.bad)}")
                 if g.c.cutoff is None and g.end >= g.c.size:
                     read.append(sid)
             elif fails >= GIVE_UP:
+                _set(at, g.c, g.end, f"given up after {fails} failed runs")
                 gave_up.append(f"{sid} {_range(g)}")
-            else:
-                at[sid] |= {"fails": fails, "end": g.end}  # the next try gets this part again, not a longer one
+            else:  # the next try gets this part again, not a longer one
+                _set(at, g.c, g.c.offset, fails=fails, end=g.end)
                 left.append(sid)
     if read:
         pending.clear(d, read, before)
-    return left, gave_up
+    return left, gave_up, bad
 
 
 def _refuse_nested(d: Path) -> None:
@@ -507,9 +541,9 @@ def _refuse_nested(d: Path) -> None:
     _refuse_nested(d)
 
 
-def _unreadable_fails(unreadable: list[str]) -> None:
-    if unreadable:
-        raise RunFailed("unreadable", "; ".join(unreadable))
+def _unread_fails(unreadable: list[str], bad: list[str]) -> None:
+    if unreadable or bad:
+        raise RunFailed("unreadable" if unreadable else "not-json", "; ".join(unreadable + bad))
 
 
 def _message(reason: str, cause: str, lists) -> str:

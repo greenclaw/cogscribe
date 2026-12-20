@@ -251,3 +251,42 @@ def test_an_outage_never_costs_text(env, three, monkeypatch, outage):
         assert ("gave up on s1" in (err(env) or "")) == (len(env.calls()) == 8)  # the second real failure of part 2
     assert given(env) == [["w0", "w1", "w2"]] * 5 + [["w3", "w4", "w5"]] * 3 + [["w6", "w7", "w8"]]
     assert "not counted against the part" in (env.mem / auto.LOG_FILE).read_text()
+
+
+def test_a_dropped_over_age_session_names_what_was_not_read(env, three):
+    assert auto.run(env.mem) == 0
+    at = pending.progress(env.mem)["s1"]["offset"]
+    q = pending.load(env.mem)
+    q["s1"]["ts"] = time.time() - 3 * 86400
+    pending._save(env.mem, q)
+    queue(env, "s2", queued_s=3 * 86400).unlink()
+    assert auto.run(env.mem) == 0 and pending.load(env.mem) == {}
+    log = (env.mem / auto.LOG_FILE).read_text()
+    assert f"s1: bytes {at}-{size(three)} not read" in log and "s2: transcript not readable" in log
+
+
+def test_a_given_up_range_stays_on_record(env, three, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "noclear")
+    assert auto.run(env.mem) == 1 and auto.run(env.mem) == 1
+    end = pending.progress(env.mem)["s1"]["offset"]
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "ok")
+    assert auto.run(env.mem) == 0 and auto.run(env.mem) == 0 and err(env) is None
+    [s] = pending.progress(env.mem)["s1"]["skipped"]
+    assert (s["from"], s["to"], s["why"]) == (0, end, "given up after 2 failed runs")
+
+
+@pytest.mark.parametrize("text", [True, False])  # beside text the curator gets; in a session without any
+def test_lines_that_are_no_json_reach_auto_error_once_passed(env, monkeypatch, text):
+    t = queue(env, "s1", records=words(2) if text else [rec("meta", isMeta=True)])
+    with t.open("a") as f:
+        f.write("{broken\n" * 3)
+    os.utime(t, (time.time() - 7200,) * 2)
+    if text:
+        monkeypatch.setenv("FAKE_CLAUDE_MODE", "noclear")
+        assert auto.run(env.mem) == 1 and "no JSON" not in err(env)  # not passed: the part comes again
+        monkeypatch.setenv("FAKE_CLAUDE_MODE", "ok")
+    assert auto.run(env.mem) == 1
+    assert f" not-json: s1 bytes 0-{size(t)}: 3 line(s) are no JSON" in err(env)
+    [s] = pending.progress(env.mem)["s1"]["skipped"]
+    assert (s["from"], s["to"], s["why"]) == (0, size(t), "3 line(s) are no JSON")
+    assert pending.load(env.mem) == {} and len(env.calls()) == 2 * text
