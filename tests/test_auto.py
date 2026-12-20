@@ -51,6 +51,8 @@ def test_idle_sessions_one_call_oldest_first_within_the_batch_cap(env, monkeypat
     assert call["extracts"] == [f"[{json.loads((env.tmp / f'{s}.jsonl').read_text())['timestamp']} user]\nsaid in {s}\n\n"
                                 for s in ("s-old", "s-mid")]
     assert str(env.tmp / "s-old.jsonl") in prompt and "/session-1.txt (" in prompt  # the raw path is for look-ups
+    # a decision drafted elsewhere and pasted as the whole message has no words around it
+    assert "A message that is only a paste is the owner's own message, unless" in prompt
     assert set(pending.load(env.mem)) == {"s-new", "s-live"}
     assert err(env) is None and (env.mem / auto.LAST_FILE).exists()
     log = (env.mem / auto.LOG_FILE).read_text()
