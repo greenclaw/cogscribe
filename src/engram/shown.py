@@ -86,6 +86,8 @@ def seen(mem_dir, payload: dict) -> tuple[frozenset[str], State | None]:
             return frozenset(), None
         old = _load(f)
         try:
+            if old and os.path.getsize(payload["transcript_path"]) < old.offset:  # it shrank: another file now
+                old = None
             new = _scan(payload["transcript_path"], old)
         except FileNotFoundError:  # a session's first prompt: Claude Code has written nothing yet
             return frozenset(), State(0, None, frozenset())
@@ -126,8 +128,6 @@ def _scan(path: str, old: State | None) -> State:
     """The state after the transcript's records from `old` on; without one, after its last READ_CAP bytes."""
     with open(path, "rb") as f:
         size = f.seek(0, os.SEEK_END)
-        if old and size < old.offset:  # another file now
-            old = None
         start = old.offset if old else max(0, size - READ_CAP)
         f.seek(start)
         data = f.read()

@@ -188,6 +188,29 @@ def test_a_transcript_that_shrank_resets(s):
     assert s.ask() == ""
 
 
+def test_a_transcript_that_shrank_to_an_answered_print_resets(s):
+    first = s.ask()
+    short, leaf = s.path.read_text(), s.leaf
+    s.answer()
+    s.hook()
+    s.path.write_text(short)
+    s.leaf = leaf
+    assert s.ask() == first
+    assert s.ask() == ""
+
+
+def test_a_state_that_cannot_be_saved_leaves_the_older_one_valid(s, monkeypatch):
+    def full(*a):
+        raise OSError(28, "No space left on device")
+
+    first = s.ask()
+    assert s.ask() == ""
+    monkeypatch.setattr(shown.os, "replace", full)
+    assert s.ask() == ""  # held back: the transcript still shows these lines in context
+    s.compact()
+    assert s.ask() == first
+
+
 def test_two_sessions_do_not_affect_each_other(s, tmp_path, monkeypatch, capsys):
     other = Session(tmp_path, monkeypatch, capsys, "s-2")
     first = s.ask()
@@ -213,10 +236,13 @@ def test_old_state_files_go_on_write(s):
 
 def test_the_first_scan_reads_only_the_tail(s, monkeypatch):
     monkeypatch.setattr(shown, "READ_CAP", 2000)
+    first = s.ask()
     for _ in range(50):
         s.answer()
-    s.ask()
-    assert json.loads(s.state.read_text())["offset"] > s.path.stat().st_size - 3000
+    s.state.unlink()
+    s.hook()
+    assert json.loads(s.state.read_text())["lines"] == []  # a full read would find the answered print at the top
+    assert s.ask() == first
     assert s.ask() == ""
 
 
