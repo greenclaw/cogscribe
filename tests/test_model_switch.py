@@ -113,3 +113,21 @@ def test_a_switch_never_scores_old_rows_while_another_process_builds(tmp_path, m
     with store._lock(tmp_path):  # that process has not saved anything yet: the index still holds fp32 rows
         found = store.recall(tmp_path, "the a note", floor=-1, deadline=time.monotonic() + 0.5)
     assert list(found) == [] and found.building == (0, 1)
+
+
+def test_a_partial_index_that_starts_with_a_rejection_row_is_kept(tmp_path, monkeypatch, cache):
+    import time
+
+    monkeypatch.setattr(store, "Embedder", _Fake)
+    monkeypatch.setattr(store, "_spawn_finish", lambda d: None)
+    note = "---\nname: {0}\ndescription: the {0} note\ntype: project\n---\n{1}\nDo not propose a daemon.\n"
+    for n in "ab":
+        (tmp_path / f"{n}.md").write_text(note.format(n, "body"))
+    cache("fp32")
+    store.build_index(tmp_path)
+    (tmp_path / "a.md").write_text(note.format("a", "an edited body"))  # its rejection line is unchanged
+    store._build(tmp_path, deadline=time.monotonic())  # out of time before a's new text is embedded
+    assert store._load(tmp_path)[1][0].get("kind") == "rejection"
+    with store._lock(tmp_path):
+        found = store.recall(tmp_path, "the b note", floor=-1, deadline=time.monotonic() + 0.5)
+    assert [h.name for h in found] == ["b"] and found.building == (1, 2)

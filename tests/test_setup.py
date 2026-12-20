@@ -124,7 +124,7 @@ def test_a_registered_hook_means_no_plugin(box, capsys, form, where):
          "local": box.project / ".claude" / "settings.local.json"}[where]
     f.write_text(_hook_settings(form))
     rc, line, _ = _setup(capsys)
-    assert rc == 0 and line["hooks"] == f"skipped: hooks already registered in {f}" and box.calls(False) == []
+    assert rc == 0 and line["hooks"].startswith(f"skipped: hooks already registered in {f}") and box.calls(False) == []
 
 
 def test_exec_form_and_the_repository_root_are_seen(box, capsys, monkeypatch):
@@ -133,7 +133,32 @@ def test_exec_form_and_the_repository_root_are_seen(box, capsys, monkeypatch):
     (box.project / ".git").mkdir()
     (box.project / "src").mkdir()
     monkeypatch.chdir(box.project / "src")
-    assert _setup(capsys)[1]["hooks"] == f"skipped: hooks already registered in {f}"
+    assert _setup(capsys)[1]["hooks"].startswith(f"skipped: hooks already registered in {f}")
+
+
+@pytest.mark.parametrize("where", ["user", "project"])
+def test_hooks_and_plugin_together_are_not_ready(box, capsys, where):
+    f = box.user if where == "user" else box.project / ".claude" / "settings.json"
+    f.write_text(_hook_settings("engram hook"))
+    local = box.project / ".claude" / "settings.local.json"
+    on = {"enabledPlugins": {"engram@engram": True}}
+    box.user.write_text(json.dumps({**(json.loads(box.user.read_text()) if box.user.exists() else {}), **on}))
+    for flags in ([], ["--check"]):
+        rc, line, _ = _setup(capsys, *flags)
+        assert rc == 1 and line["hooks"].startswith("failed: ") and "twice" in line["hooks"] and str(f) in line["hooks"]
+    local.write_text(json.dumps({"enabledPlugins": {"engram@engram": False}}))  # off in this project
+    rc, line, _ = _setup(capsys)  # hooks in the user settings still run twice in every other project
+    assert rc == (1 if where == "user" else 0) and "this project only" not in line["hooks"] and box.calls(False) == []
+
+
+def test_hooks_of_one_project_only_say_so(box, capsys):
+    f = box.project / ".claude" / "settings.json"
+    f.write_text(_hook_settings("engram hook"))
+    rc, line, _ = _setup(capsys)
+    assert rc == 0 and line["hooks"].startswith(f"skipped: hooks already registered in {f}")
+    assert "this project only" in line["hooks"] and "every other project" in line["hooks"]
+    box.user.write_text(_hook_settings("engram hook"))
+    assert "this project only" not in _setup(capsys)[1]["hooks"]
 
 
 @pytest.mark.parametrize("other", ["engram hooks", "my-engram hook", "engram pending add", "echo hook"])

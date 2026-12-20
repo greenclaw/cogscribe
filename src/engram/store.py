@@ -338,8 +338,12 @@ def _is_stale(mem_dir: Path) -> bool:
 
 def _other_model(meta) -> bool:
     """True when these rows, of notes unchanged on disk, were embedded by another model: a query must never be scored
-    against them. One save holds one model's rows, so the first (a note row) speaks for all."""
-    return bool(meta) and meta[0].get("key") != _text_key(_embed_text(parse_note(Path(meta[0]["path"]))))
+    against them. One save holds one model's rows, so the first speaks for all. In a partial save that can be a
+    rejection row, which carries its own embedded text."""
+    if not meta:
+        return False
+    m = meta[0]
+    return m.get("key") != _text_key(m.get("text") or _embed_text(parse_note(Path(m["path"]))))
 
 
 class Hits(list):

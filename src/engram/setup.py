@@ -109,6 +109,16 @@ def _managed_only(managed) -> Path | None:
     return by
 
 
+def _plugin_on(sources) -> bool:
+    """Whether enabledPlugins turns the plugin on, in these settings (a later source wins)."""
+    on = False
+    for _, s in sources:
+        plugins = s.get("enabledPlugins")
+        if isinstance(plugins, dict) and PLUGIN in plugins:
+            on = bool(plugins[PLUGIN])
+    return on
+
+
 def _claude(*args: str) -> str:
     """stdout of `claude plugin <args>`."""
     exe = shutil.which("claude")
@@ -161,7 +171,17 @@ def _hooks(check: bool) -> str:
             raise StepFailed(f"{p} turns every hook off (disableAllHooks); remove that line, then run engram setup again")
     calling += [p for p, s in own if _calls_engram(s)]
     if calling:  # a second registration would double every recall and commit
-        return f"skipped: hooks already registered in {calling[0]}"
+        wide = [*((p, s) for p, s in own if p == _user_files()[0]), *managed]  # what every project sees
+        wide_calls, wide_on = any(_calls_engram(s) for _, s in wide), _plugin_on(wide)
+        if _plugin_on([*own, *managed]) or (wide_calls and wide_on):
+            raise StepFailed(f"{calling[0]} registers engram's hooks and the plugin {PLUGIN} is on too, so every recall "
+                             "and commit runs twice; keep one: remove the engram hooks from that file, or run: "
+                             f"claude plugin uninstall {PLUGIN}")
+        line = f"skipped: hooks already registered in {calling[0]}"
+        if not wide_calls and not wide_on:
+            line += (" - this project only, every other project has no engram hooks; to cover them all, remove the "
+                     "engram hooks from that file and run engram setup again")
+        return line
     have = _installed()
     ready = bool(have and have.get("enabled"))
     if check:

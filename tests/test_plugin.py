@@ -87,6 +87,14 @@ def test_check_note_exit_code_and_reason_pass_through(call):
     assert call(["check-note"], "echo bad note >&2; exit 2") == (2, "", "bad note\n")
 
 
+def test_an_engram_older_than_check_note_refuses_no_write(call):
+    rc, out, err = call(["check-note"], "echo \"usage: engram [-h] {index,recall} ...\" >&2; "
+                                        "echo \"engram: error: argument cmd: invalid choice: 'check-note'\" >&2; exit 2")
+    assert rc == 0 and out == "" and "not checked" in err and "uv tool upgrade engram" in err
+    said = "engram: bad note: invalid choice: 'check-note'"  # a refusal quoting those words is still a refusal
+    assert call(["check-note"], f'echo "{said}" >&2; exit 2') == (2, "", said + "\n")
+
+
 @pytest.mark.parametrize("args", HOOKS, ids="-".join)
 def test_kill_switch_silences_a_broken_or_missing_install(call, args):
     assert call(args, env={"ENGRAM_DISABLE": "1"}) == (0, "", "")
