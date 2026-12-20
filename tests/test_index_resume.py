@@ -113,8 +113,9 @@ def test_no_batch_starts_that_would_overrun(tmp_path, spawned):
 
 def test_budget_spent_before_the_first_batch(tmp_path, spawned):
     mem = notes(tmp_path, 3)
-    found = store.recall(mem, PROMPT, deadline=time.monotonic())
-    assert found == [] and found.building == (0, 3) and len(spawned) == 1
+    assert store._ensure_fresh(mem, time.monotonic()) is False
+    mat, meta = store._load(mem)  # _build itself ran and saved what it had: nothing
+    assert len(mat) == len(meta) == 0 and Fake.seen == [] and len(spawned) == 1
 
 
 def test_a_held_lock_ends_the_wait_at_the_budget_without_a_spawn(tmp_path, monkeypatch, capsys, spawned):
@@ -199,8 +200,8 @@ def test_a_pair_from_two_saves_never_mixes_rows(tmp_path):
     store.build_index(mem)
     mat, meta = store._load(mem)
     np.save(mem / ".engram/index.npy", mat[[1, 1, 2]])  # the matrix of another save
-    got, rows = store._load_matching(mem)
-    assert [m["name"] for m in rows] == ["n001", "n002"] and np.allclose(got, mat[[1, 2]])
+    got, rows, whole = store._load_matching(mem)
+    assert not whole and [m["name"] for m in rows] == ["n001", "n002"] and np.allclose(got, mat[[1, 2]])
 
 
 def test_a_bad_budget_is_one_visible_line(tmp_path, monkeypatch, capsys):
@@ -231,7 +232,8 @@ def test_a_model_that_loads_past_the_budget_still_hands_over_and_exits_zero(tmp_
     p = subprocess.run([sys.executable, "-c", code, str(mem)], input=json.dumps({"prompt": PROMPT}), text=True,
                        capture_output=True, env={**os.environ, "ENGRAM_HOOK_BUDGET_S": "1"}, timeout=30)
     assert time.monotonic() - t0 < 10 and p.returncode == 0, p.stderr
-    assert p.stdout == "handed over\nengram: index is still building (0/3 notes)\n"
+    assert p.stdout == ("handed over\nengram: index is still building (0/3 notes)\n"
+                        "engram: no recall for this prompt - the embedding model did not load in time\n")
 
 
 def test_a_model_that_fails_to_load_in_the_hook_is_one_line(tmp_path, monkeypatch, capsys, spawned):
@@ -270,3 +272,83 @@ def test_a_killed_full_rebuild_keeps_the_old_vectors(tmp_path, added):
     Fake.fail_after = None
     store.build_index(mem)
     assert_complete(mem, n + added)
+
+
+@pytest.mark.parametrize("save", [1, 3])
+def test_a_kill_between_the_two_renames_loses_at_most_that_batch(tmp_path, monkeypatch, save):
+    mem = notes(tmp_path, 5 * store.BATCH)
+    real, metas = store._atomic_write, []
+
+    def die(path, write):
+        if path.name == "meta.json":
+            metas.append(path)
+            if len(metas) == save:
+                raise KeyboardInterrupt  # index.npy of this save is in place, meta.json is the one before
+        real(path, write)
+
+    monkeypatch.setattr(store, "_atomic_write", die)
+    with pytest.raises(KeyboardInterrupt):
+        store._ensure_fresh(mem)
+    monkeypatch.setattr(store, "_atomic_write", real)
+    Fake.seen = []
+    assert store._ensure_fresh(mem) and len(Fake.seen) == (5 - (save - 1)) * store.BATCH
+    assert_complete(mem, 5 * store.BATCH)
+
+
+@pytest.mark.parametrize("damage", ["empty", "truncated", "garbage", "another save", "gone"])
+def test_a_damaged_matrix_is_rebuilt_not_silent(tmp_path, monkeypatch, capsys, damage):
+    mem = notes(tmp_path, 4)
+    store.build_index(mem)
+    npy = mem / ".engram/index.npy"
+    whole = npy.read_bytes()
+    if damage == "another save":
+        np.save(npy, np.ones((4, 8), dtype=np.float32))
+    elif damage == "gone":
+        npy.unlink()
+    else:
+        npy.write_bytes({"empty": b"", "truncated": whole[:-9], "garbage": b"x" * 200}[damage])
+    assert hook(monkeypatch, capsys, mem).count("\n- [project]") == 3
+    assert_complete(mem, 4)
+
+
+def test_an_index_damaged_after_the_check_is_one_visible_line(tmp_path, monkeypatch, capsys):
+    mem = notes(tmp_path, 2)
+    store.build_index(mem)
+    monkeypatch.setattr(store, "_is_stale", lambda d: False)
+    (mem / ".engram/index.npy").write_bytes(b"")
+    assert hook(monkeypatch, capsys, mem).startswith("engram: semantic recall is OFF - RuntimeError: the index under ")
+
+
+def test_a_relative_dir_still_searches_while_another_process_builds(tmp_path, monkeypatch, capsys, spawned):
+    mem = notes(tmp_path, 3 * store.BATCH)
+    monkeypatch.chdir(tmp_path)
+    Fake.fail_after = store.BATCH
+    assert main(["index", "--resume", "--dir", str(mem)]) == 1  # a part, with the detached build's absolute paths
+    Fake.fail_after = None
+    monkeypatch.setenv("ENGRAM_HOOK_BUDGET_S", "0.3")
+    with store._lock(mem):
+        out = hook(monkeypatch, capsys, "memory")
+    assert out.count("\n- [project]") == 3 and f"({store.BATCH}/{3 * store.BATCH} notes)" in out
+
+
+def test_an_error_that_cannot_be_written_leaves_the_pid_to_tell(tmp_path, monkeypatch, capsys, spawned):
+    mem = notes(tmp_path, 2)
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    (mem / ".engram").mkdir()
+    (mem / store.BUILD_FILE).write_text(str(dead.pid))
+    Fake.fail_after = 0
+    monkeypatch.setattr(store.journal, "record_error", lambda f, *a: f.write_text(""))  # what ENOSPC leaves
+    assert main(["index", "--resume", "--dir", str(mem)]) == 1
+    assert f"index build failed - the background build (pid {dead.pid}) ended" in hook(monkeypatch, capsys, mem, "hi")
+
+
+def test_a_resolved_failure_is_shown_once_then_cleared(tmp_path, monkeypatch, capsys, spawned):
+    mem = notes(tmp_path, 2)
+    store.build_index(mem)
+    bad = mem / "zz.md"
+    bad.write_text("---\nname: [\n---\nb\n")
+    assert main(["index", "--resume", "--dir", str(mem)]) == 1
+    bad.unlink()  # the index matches the store again: nothing is left to build
+    line = "engram: index build failed - "
+    assert line in hook(monkeypatch, capsys, mem) and line not in hook(monkeypatch, capsys, mem)

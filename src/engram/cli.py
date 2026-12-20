@@ -451,6 +451,8 @@ def main(argv=None) -> int:
         import sys
         import time
 
+        # absolute: the detached build runs elsewhere, and index rows carry the path as given
+        args.dir = os.path.abspath(args.dir)
         started, index_error = time.monotonic(), _index_error(args.dir)
         try:  # finally: the journal OFF line shows on every run with a store, skipped prompts included
             if bad_payload:
@@ -485,6 +487,8 @@ def main(argv=None) -> int:
                 print(off)
             if building := getattr(found, "building", None):
                 print("engram: index is still building ({}/{} notes)".format(*building))
+            if getattr(found, "skipped", False):
+                print("engram: no recall for this prompt - the embedding model did not load in time")
         except BaseException as e:  # model/tokenizer load, index, a bad note, a Rust panic (PanicException is a BaseException)
             if isinstance(e, (KeyboardInterrupt, SystemExit)):
                 raise

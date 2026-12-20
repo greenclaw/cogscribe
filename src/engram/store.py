@@ -6,6 +6,7 @@ few-hundred-note store a dense matrix + one matmul is plenty — no sqlite-vec, 
 from __future__ import annotations
 
 import atexit
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -136,6 +137,7 @@ def _ensure_fresh(mem_dir: Path, deadline: float | None = None) -> bool:
     False when `deadline` passed first: what is embedded is saved and a detached process finishes the index
     (none when another process holds the lock: that one is building)."""
     if not _is_stale(mem_dir):
+        _clear_error(mem_dir)
         return True
     if not mem_dir.is_dir():  # before _lock — it mkdirs .engram (would ghost-create the store)
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
@@ -143,9 +145,16 @@ def _ensure_fresh(mem_dir: Path, deadline: float | None = None) -> bool:
         if not held:
             return False
         if not _is_stale(mem_dir) or _build(mem_dir, deadline=deadline):
+            _clear_error(mem_dir)
             return True
     _spawn_finish(mem_dir)  # after the lock is free
     return False
+
+
+def _clear_error(mem_dir: Path) -> None:
+    """The index matches the store: whatever failed before is over (the hook reads the error before recall)."""
+    with contextlib.suppress(OSError):
+        (Path(mem_dir) / ERROR_FILE).unlink(missing_ok=True)
 
 
 def _spawn_finish(mem_dir: Path) -> None:
@@ -178,7 +187,8 @@ def resume_index(mem_dir) -> int:
     except BaseException as e:  # a Rust panic from the embedder is a BaseException
         if mem_dir.is_dir():  # a missing store gets no ghost .engram/
             _record_failure(mem_dir, "", e)
-            (mem_dir / BUILD_FILE).unlink(missing_ok=True)
+            if journal.read_error(mem_dir / ERROR_FILE):  # not written (a full disk): the dead pid still tells
+                (mem_dir / BUILD_FILE).unlink(missing_ok=True)
         else:
             print(f"engram index: {e}", file=sys.stderr)
         if isinstance(e, (KeyboardInterrupt, SystemExit)):
@@ -199,15 +209,12 @@ def _row_sha(row) -> str:
 
 def _old_vectors(mem_dir: Path) -> dict:
     """{text key: vector} from the current index; {} if it's missing, corrupt or predates keys.
-    Each reused row must match the digest recorded next to its key: index.npy and meta.json are two
-    files, and a process killed between their writes (hook timeout) leaves a mismatched pair whose
-    rows must not be paired with notes by position."""
+    A key gets its vector by the digest recorded next to it, not by position: index.npy and meta.json are two
+    files, and a process killed between their writes leaves a pair from two saves, whose common rows stay good."""
     try:
         mat, meta = _load(mem_dir)
-        if len(mat) != len(meta):
-            return {}
-        return {m["key"]: mat[i] for i, m in enumerate(meta)
-                if "key" in m and m.get("vsha") == _row_sha(mat[i])}
+        by_sha = {_row_sha(row): row for row in mat}
+        return {m["key"]: by_sha[m["vsha"]] for m in meta if "key" in m and m.get("vsha") in by_sha}
     except Exception:  # noqa: BLE001 — a rebuildable cache: any unreadable state means "embed afresh"
         return {}
 
@@ -245,7 +252,7 @@ def _build(mem_dir: Path, reuse: bool = True, deadline: float | None = None) -> 
         if i + BATCH < len(todo) and not whole:
             _save(mem_dir, rows_src, keys, {**old, **vecs}, PARTIAL)
     _save(mem_dir, rows_src, keys, vecs, INDEX_STAMP)
-    (Path(mem_dir) / ERROR_FILE).unlink(missing_ok=True)
+    _clear_error(mem_dir)
     return True
 
 
@@ -287,19 +294,21 @@ def _load(mem_dir: Path):
     return np.load(npy), json.loads(metaf.read_text())
 
 
-def _load_matching(mem_dir: Path) -> tuple[np.ndarray, list]:
-    """_load() while another process may be saving: the pair is two renames, so a pair that does not match is read
-    again, and rows still not matching their vector's digest are left out. Nothing saved yet: no rows."""
+def _load_matching(mem_dir: Path) -> tuple[np.ndarray, list, bool]:
+    """(matrix, rows, whole): _load() while another process may be saving. The pair is two renames, so one that does
+    not match is read again; after that only rows matching their vector's digest are returned and whole is False,
+    as for files that are missing or unreadable (no rows)."""
+    mat, meta, ok = np.zeros((0, 1024), dtype=np.float32), [], []
     for _ in range(5):
         try:
             mat, meta = _load(mem_dir)
+            ok = [i for i, m in enumerate(meta[:len(mat)]) if m.get("vsha") == _row_sha(mat[i])]
         except (OSError, ValueError, EOFError):
-            return np.zeros((0, 1024), dtype=np.float32), []
-        ok = [i for i, m in enumerate(meta[:len(mat)]) if m.get("vsha") == _row_sha(mat[i])]
+            return np.zeros((0, 1024), dtype=np.float32), [], False
         if len(ok) == len(meta) == len(mat):
-            return mat, meta
+            return mat, meta, True
         time.sleep(0.02)
-    return mat[ok], [meta[i] for i in ok]
+    return mat[ok], [meta[i] for i in ok], False
 
 
 def _fingerprint(mem_dir: Path) -> dict:
@@ -312,7 +321,8 @@ def _fingerprint(mem_dir: Path) -> dict:
 
 def _is_stale(mem_dir: Path) -> bool:
     """Rebuild when the source drifts. Compares each note's (mtime_ns, size) to the index, so adds,
-    deletes, edits AND renames (which preserve count + mtime, missed by an mtime>index check) all catch."""
+    deletes, edits AND renames (which preserve count + mtime, missed by an mtime>index check) all catch.
+    An index.npy that is damaged or from another save is stale too, else recall would go quiet for good."""
     _, npy, metaf = _paths(mem_dir)
     if not npy.exists() or not metaf.exists():
         return True
@@ -323,19 +333,20 @@ def _is_stale(mem_dir: Path) -> bool:
     if any(m.get("v") != INDEX_STAMP for m in meta):  # older layout or marker regex: rebuild once
         return True
     recorded = {m["path"]: [m.get("mtime_ns"), m.get("size")] for m in meta}
-    return recorded != _fingerprint(mem_dir)
+    return recorded != _fingerprint(mem_dir) or not _load_matching(mem_dir)[2]
 
 
 class Hits(list):
     """recall's result: a plain list of Hit, plus the query's raw cosine with every index row, so the hook
     ranks the rejection rows without embedding the prompt twice. `building`: (done, total) notes when the index
-    is not complete yet, else None."""
+    is not complete yet, else None. `skipped`: nothing was searched, the model had not loaded in time."""
 
-    def __init__(self, hits=(), cos=None, meta=(), building=None):
+    def __init__(self, hits=(), cos=None, meta=(), building=None, skipped=False):
         super().__init__(hits)
         self.cos = np.zeros(0, dtype=np.float32) if cos is None else cos
         self.meta = list(meta)
         self.building = building
+        self.skipped = skipped
 
     def rejections(self) -> list[tuple[float, dict]]:
         """(raw cosine, row) for each rejection row."""
@@ -394,7 +405,9 @@ def recall(mem_dir, query: str, k: int = 5, now: date | None = None, floor: floa
             fresh = False
         if held:  # nobody is building: hand it over
             _spawn_finish(mem_dir)
-    mat, meta = _load_matching(mem_dir)
+    mat, meta, whole = _load_matching(mem_dir)
+    if fresh and not whole:  # damaged since the check above: say so, never answer "nothing relevant"
+        raise RuntimeError(f"the index under {mem_dir} is unreadable or does not match itself")
     building = None
     if not fresh:  # rows of notes deleted or edited since (an invalidated one, say) are not served
         fp = _fingerprint(mem_dir)
@@ -402,7 +415,7 @@ def recall(mem_dir, query: str, k: int = 5, now: date | None = None, floor: floa
         mat, meta = mat[keep], [meta[i] for i in keep]
         building = (sum(1 for m in meta if m.get("kind") != "rejection"), len(fp))
     if not meta or not loaded:
-        return Hits(building=building)
+        return Hits(building=building, skipped=not loaded)
 
     if q is None:
         q = Embedder().encode([query])[0]
