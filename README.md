@@ -60,6 +60,10 @@ files in `~/.claude/projects/<project>/memory`. After a session has been idle fo
 headless Claude run in the background that turns its learnings into notes. Those runs use your Claude plan, at most once
 an hour per project.
 
+Engram stays silent in two cases. If Claude Code's auto memory is turned off and the project has no `memory` directory
+yet, there is no store, and Engram does not create one. If the `autoMemoryDirectory` setting moves the notes elsewhere,
+Engram does not read that directory yet; `engram setup` says so when it finds the setting.
+
 | To | Run |
 |---|---|
 | update | `uv tool upgrade engram && engram setup` |
@@ -89,9 +93,19 @@ notes land in context. The closest notes are shown even when they fit loosely: a
 prompts far from everything in the store (36 of 40 off-topic test prompts still returned a note). A hook
 failure never blocks the prompt: it prints one `engram: semantic recall is OFF - …` line instead.
 
-When `--dir` is omitted, Engram derives the store from the working directory: the Claude Code
-auto-memory path `~/.claude/projects/<slug>/memory`, with worktree sessions mapped to their main
-project. Projects without a store are simply skipped.
+When `--dir` is omitted, Engram uses the directory the session started in (`CLAUDE_PROJECT_DIR`, which
+Claude Code sets for hooks; by hand, the working directory) and finds the store Claude Code itself uses:
+`~/.claude/projects/<slug>/memory`, named after the main repository root. So every subdirectory and git
+worktree of a repository shares one store, a session keeps its store when Claude changes directory, a
+submodule or nested repository has its own, and outside a repository the start directory counts.
+`CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PROJECT_DIR_NAME` are honored; the `autoMemoryDirectory` setting is
+not. Claude Code creates the store of a new project itself unless auto memory is turned off; projects
+without a store are skipped silently.
+
+The first index of a large store takes longer than a prompt may wait, so the hook stops after
+`ENGRAM_HOOK_BUDGET_S` seconds (default 10), recalls over the notes indexed so far, prints `engram: index
+is still building (<done>/<total> notes)`, and leaves the rest to a detached process. A build that failed
+shows as `engram: index build failed - ...` on the next prompt.
 
 The Stop hook is cheap: it only queues the finished session's transcript path for later curation,
 deduplicated per session. The LLM work happens offline: once another queued session of the same store
@@ -241,7 +255,8 @@ A few design notes:
   dropped. It is set low so that a real match is never hidden, and it therefore stops only prompts far from everything
   in the store: 36 of 40 off-topic test prompts still returned a note (2026-12-20).
 - **The index is disposable.** `.engram/` rebuilds from the markdown whenever notes are added,
-  edited, or deleted. The files remain the authority.
+  edited, or deleted, and is saved batch by batch, so an interrupted build resumes where it stopped.
+  The files remain the authority.
 - **Change-sets are untrusted input.** Paths are contained to the store, duplicate targets and
   missing fields fail loudly, and commits use explicit pathspecs so your staged files are never
   swept up.

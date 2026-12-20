@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -43,6 +44,13 @@ if mode == "requeue":  # the owner resumes s1 mid-run (a new Stop) before the cu
     from engram import pending
     store = re.findall(r"--dir (\S+)`", prompt)[-1]
     pending.add(store, "s1", os.environ["FAKE_CLAUDE_LOG"])
+    mode = "ok"
+if mode == "firstnote":  # the curator writes its first note with bare `engram`, as its Bash calls do
+    import subprocess
+    store = re.findall(r"--dir (\\S+)`", prompt)[-1]
+    open("cs.json", "w").write(json.dumps({{"changes": [{{"op": "ADD", "path": "first.md", "name": "first",
+        "description": "d", "type": "project", "body": "b", "confidence": 0.9, "reason": "r"}}]}}))
+    subprocess.run(["engram", "curate", "apply", "cs.json", "--dir", store], check=True)
     mode = "ok"
 if mode == "ok":  # the run's own clear command: the last one in the prompt (the skill text names a generic one)
     from engram.cli import main
@@ -152,6 +160,17 @@ def test_the_owner_session_identity_never_reaches_the_curator(env, monkeypatch):
     [call] = env.calls()
     assert not set(owner) & set(call["env"]) and call["curator"] == "1"
     assert {"PATH", "HOME", *auth} <= set(call["env"])  # auth and provider settings pass through
+
+
+def test_an_empty_store_gets_its_first_committed_note_with_a_path_lacking_engram(env, monkeypatch):
+    (env.mem / "a.md").unlink()  # as Claude Code creates it for a new project: an empty directory
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "firstnote")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(env.tmp / "bin"), "/usr/bin", "/bin"]))
+    assert shutil.which("engram") is None
+    queue(env, "s1")
+    assert auto.run(env.mem) == 0, err(env)
+    log = subprocess.run(["git", "log", "--format=%s", "--", "first.md"], cwd=env.mem, capture_output=True, text=True)
+    assert log.stdout.startswith("engram: ") and pending.load(env.mem) == {}
 
 
 def test_byte_cap_stops_the_batch_but_a_bigger_one_goes_alone(env, monkeypatch):

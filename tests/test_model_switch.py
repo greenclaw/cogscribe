@@ -98,3 +98,18 @@ def test_missing_model_names_engram_setup(tmp_path, monkeypatch, capsys):
     assert out.count("\n") == 1
     assert main(["recall", "where is it deployed", "--dir", str(tmp_path)]) == 1  # a clean error, not a traceback
     assert "engram setup" in capsys.readouterr().err
+
+
+def test_a_switch_never_scores_old_rows_while_another_process_builds(tmp_path, monkeypatch, cache):
+    import time
+
+    monkeypatch.setattr(store, "Embedder", _Fake)
+    monkeypatch.setattr(store, "_spawn_finish", lambda d: None)
+    (tmp_path / "a.md").write_text("---\nname: a\ndescription: the a note\ntype: project\n---\nbody\n")
+    cache("fp32")
+    store.build_index(tmp_path)
+    assert store.recall(tmp_path, "the a note", floor=-1)
+    cache("int8")
+    with store._lock(tmp_path):  # that process has not saved anything yet: the index still holds fp32 rows
+        found = store.recall(tmp_path, "the a note", floor=-1, deadline=time.monotonic() + 0.5)
+    assert list(found) == [] and found.building == (0, 1)

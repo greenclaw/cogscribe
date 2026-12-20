@@ -110,10 +110,13 @@ def triage(q: dict, now: float, exclude=()) -> tuple[list[str], list[str], list[
 
 
 def child_env() -> dict:
-    """The curator's environment: this one minus the owner's session identity, plus ENGRAM_CURATOR=1."""
+    """The curator's environment: this one minus the owner's session identity, plus ENGRAM_CURATOR=1. The directory
+    of this interpreter leads PATH (symlinks not resolved: the tool environment's bin holds `engram` too), since a
+    hook that calls engram by absolute path may run with a PATH that lacks it and the curator calls it bare."""
     env = {k: v for k, v in os.environ.items()
            if KEEP.match(k) or (k not in SCRUB and not k.startswith(SCRUB_PREFIXES))}
-    return {**env, "ENGRAM_CURATOR": "1"}
+    path = os.pathsep.join(p for p in (os.path.dirname(sys.executable), env.get("PATH")) if p)
+    return {**env, "PATH": path, "ENGRAM_CURATOR": "1"}
 
 
 class Terminated(SystemExit):
