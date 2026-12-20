@@ -10,25 +10,42 @@
   <img alt="Engram as a steam-power machine: a prompt enters through a pipe, the recall valve draws the closest markdown notes from the brass memory tank kept under git and sends them to the agent, the check-note safety valve refuses a malformed note, the curator boiler turns the finished session into an ADD, UPDATE and INVALIDATE diff that the ledger gear commits to git, and the sweep gauge marks a stale note invalidated, dimmed but kept." src="docs/assets/scene-light.svg" width="100%">
 </picture>
 
-Curated, git-native, plain-text memory for Claude Code agents.
+Curated, git-native, plain-text memory for Claude Code agents. See it at work: https://greenclaw.github.io/engram/
 
-Your memory is a folder of markdown files that you own and edit. Engram adds the two layers a
-hand-curated store lacks — semantic recall and a reviewable curator — without taking the files
-away from you.
+## What it saved in our test
+
+The same 20 short sessions, each ending with an explicit decision, run once in each kind of project:
+
+| Project | Decisions Claude Code saved by itself | Of the rest, saved by engram's curator |
+|---|---|---|
+| without notes | 9 of 20 | **11 of 11** |
+| with 120 notes | 13 of 20 | **7 of 7** |
+
+Same sessions in both rows, so do not add them up. The curator ran right after the session; as shipped it starts later,
+so a note usually helps from the session after next. Method and limits: [`bench/value`](bench/value/README.md).
+
+Recall is not proven yet. In a project with 405 notes, whose index Claude Code loads only in part, 26 of 48 runs passed with
+engram and 19 of 48 with built-in memory alone; this may still be chance (99% interval -2 to +35 points). If Claude Code
+loads your whole index, expect nothing from recall.
+
+## What it is
+
+Your memory is a folder of markdown files that you own and edit. Engram adds a curator and semantic recall without
+taking the files away from you.
 
 - **Markdown is the source of truth.** Notes live in `memory/*.md` with YAML frontmatter, a
   `MEMORY.md` table of contents, and `[[links]]` between them. Everything stays readable,
   greppable, and versioned by git.
+- **The curator saves what the session left out.** In the background, once a session has gone idle or grown long, a headless
+  Claude run reads the conversation and writes a change-set of ADD / UPDATE / INVALIDATE / NOOP operations. It does not edit notes
+  itself, and a note that is no longer true is marked, not deleted.
+- **Automated checks guard every change-set, git gives undo.** `engram curate apply` validates it
+  (paths contained, required fields, unknown ops, duplicates), refuses secrets and bad `retires`,
+  prints the diff, and lands it as one commit after a journal snapshot of any
+  uncommitted note, so `git revert` undoes exactly the curator's change. No human approval step.
 - **Recall is local and service-less.** A small ONNX embedding model (bge-m3) and a numpy index.
   No vector database, no daemon, nothing to keep running. The only thing Engram itself fetches is the model, when you
   run `engram setup`; it turns off the usage reports that its libraries (onnxruntime, huggingface_hub) send by default.
-- **The curator proposes, never writes.** At session end, an LLM reviews what was learned and
-  emits a change-set of ADD / UPDATE / INVALIDATE / NOOP operations, with contradictions detected
-  rather than overwritten.
-- **Automated checks guard every commit, git gives undo.** `curate apply` validates the change-set
-  (paths contained, required fields, unknown ops, duplicates), refuses secrets and bad `retires`,
-  prints the diff, and lands it as one provenance commit after a journal snapshot of any
-  uncommitted note, so `git revert` undoes exactly the curator's change. No human approval step.
 
 Each of these ingredients exists in some tool already; none combines all four. The survey and
 prior-art verdict are in [`RESEARCH.md`](RESEARCH.md).
@@ -56,12 +73,12 @@ You need:
 - About 1.7 GB of free memory for a moment on each prompt, and about one second to load the model (measured on an Apple
   silicon Mac and in a Linux container on it, where 1.2 GB was enough; a busy machine takes longer). The model is loaded afresh each time because nothing keeps running in between.
 
-What happens next: in a project that has notes, every prompt is compared with them. Engram shows Claude the notes that fit
+What happens next: in a project that has notes, each prompt you type is compared with them (slash commands and
+prompts under 15 characters are not). Engram shows Claude the notes that fit
 and that it does not see yet, and repeats one it already sees in the index only on a strong match. Many prompts therefore
 get no note. Notes are markdown files in `~/.claude/projects/<project>/memory`. Once a session has been idle for half an
 hour, or one still in use has gathered enough conversation older than that, the next finished response in the project
-starts a headless Claude run in the background that turns what was learned into notes. A long session is read in parts,
-one per run. Those runs use your Claude plan, at most once an hour per project.
+starts a headless Claude run in the background that turns what was learned into notes. Those runs use your Claude plan, at most once an hour per project.
 
 Engram does nothing at all in two cases. If Claude Code's auto memory is turned off and the project has no `memory` directory
 yet, there is no store, and Engram does not create one. If the `autoMemoryDirectory` setting moves the notes elsewhere,
@@ -71,7 +88,7 @@ Engram does not read that directory yet; `engram setup` says so when it finds th
 |---|---|
 | update | `uv tool upgrade engram && engram setup` |
 | stop only the background curation | set `ENGRAM_AUTO=0` |
-| pause everything | set `ENGRAM_DISABLE=1` |
+| pause all hooks (CLI commands keep working) | set `ENGRAM_DISABLE=1` |
 | uninstall | `claude plugin uninstall engram@engram`, `claude plugin marketplace remove engram`, `uv tool uninstall engram` |
 
 Uninstalling keeps your notes and the model (`~/.cache/huggingface/hub/models--Xenova--bge-m3`).
@@ -91,8 +108,7 @@ engram curate apply changeset.json --dir <memory/>
 
 ### Live recall in Claude Code sessions
 
-Once installed, every prompt in every project is searched against that project's store. What recall adds,
-in this order:
+What recall adds to a prompt, at most three notes, in this order:
 
 1. **Notes Claude cannot see.** Claude Code loads only the top of `MEMORY.md` into a session: 200 lines or
    25,000 characters, whichever comes first. A note beyond that cut, or one the index does not name, is
@@ -116,9 +132,7 @@ Claude Code sets for hooks; by hand, the working directory) and finds the store 
 `~/.claude/projects/<slug>/memory`, named after the main repository root. So every subdirectory and git
 worktree of a repository shares one store, a session keeps its store when Claude changes directory, a
 submodule or nested repository has its own, and outside a repository the start directory counts.
-`CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PROJECT_DIR_NAME` are honored; the `autoMemoryDirectory` setting is
-not. Claude Code creates the store of a new project itself unless auto memory is turned off; projects
-without a store are skipped silently.
+`CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PROJECT_DIR_NAME` are honored.
 
 The first index of a large store takes longer than a prompt may wait, so the hook stops after
 `ENGRAM_HOOK_BUDGET_S` seconds (default 10), recalls over the notes indexed so far, prints `engram: index
@@ -156,24 +170,17 @@ yet passes. `engram curate fix-links [--dry-run]` rewrites the existing near mis
 (byte-level, body only; ambiguous and unmatched links are left for `curate sweep`). The guard refuses only near misses
 the note did not already hold.
 
-To pause everything instantly, set `ENGRAM_DISABLE=1`. All hooks go silent without editing
-settings or restarting sessions; explicit CLI commands keep working.
+### Curation by hand
 
-### Curation
-
-The `/engram:engram-curate` skill (packaged at `src/engram/skills/engram-curate/`, linked from `.claude/skills/`) drives the write path. Claude gathers
-the session's learnings, recalls each candidate's neighbors, decides the operation and its relation
-to existing notes (compatible, contradictory, subsumes, subsumed), and hands one change-set to
-`engram curate apply`, which validates it, prints the diff, writes and commits — no prompt. Before
-the first write it makes undo possible: a store that is not yet a repository is initialized with a
-snapshot commit, any uncommitted note is committed first, and a store nested inside another
+The `/engram:engram-curate` skill (in `src/engram/skills/engram-curate/`) does in your session what the background run does:
+it gathers the learnings, recalls each candidate's neighbors, decides the operation and its relation to existing notes
+(compatible, contradictory, subsumes, subsumed), and hands one change-set to `engram curate apply`. Before the first write
+that command makes undo possible: a store that is not yet a repository is initialized with a
+snapshot commit, and a store nested inside another
 repository is refused with nothing written. The output names the commit and its undo
-(`git -C <store> revert <sha>`). A contradiction marks the old note with `invalidated_by:` and
-keeps it; both git and the file hold the history.
+(`git -C <store> revert <sha>`).
 
-### Skill evolution
-
-WikiSkill (skill evolution, formerly `engram evolve`) moved to its own repository: https://github.com/greenclaw/wiki-skill.
+Skill evolution (WikiSkill, formerly `engram evolve`) moved to https://github.com/greenclaw/wiki-skill.
 
 ## Manual setup
 
@@ -218,9 +225,8 @@ uv run pytest -q                  # model-dependent tests skip without the model
 
 ## How it works
 
-The source of truth is `memory/*.md` with frontmatter (`name`, `description`, `type`,
-`importance`, `updated`, `invalidated_by`) plus the `MEMORY.md` index. Everything else is derived
-and disposable.
+Notes are `memory/*.md` with frontmatter (`name`, `description`, `type`,
+`importance`, `updated`, `invalidated_by`) plus the `MEMORY.md` index. Everything else is derived.
 
 The read path — service-less semantic recall on every prompt:
 
@@ -264,9 +270,9 @@ sequenceDiagram
     Note over U,S: undo any time: git -C store revert sha
 ```
 
-Both diagrams encode the same invariant: the LLM never writes the store. Reads flow through
-recall, writes flow through `curate apply`'s checks, and only `engram` touches the files, each
-write as a revertable commit.
+The curator does not edit notes: its changes go through `curate apply`, each as a revertable commit. Only the
+matching lines of `MEMORY.md` are written apart from it, and the journal commits them. Notes that you or Claude Code write
+directly pass the write guard, and the journal commits those too.
 
 A few design notes:
 
@@ -278,35 +284,19 @@ A few design notes:
   from 50 unrelated texts, plus identifiers and rare words shared with the note. `engram recall` keeps a plain
   floor (`ENGRAM_RELEVANCE_FLOOR`, default 0.35). It is set low so that a real match is never hidden, and 36 of 40
   off-topic test prompts still returned a note with it (2026-12-20).
-- **The index is disposable.** `.engram/` rebuilds from the markdown whenever notes are added,
-  edited, or deleted, and is saved batch by batch, so an interrupted build resumes where it stopped.
-  The files remain the authority.
-- **Change-sets are untrusted input.** Paths are contained to the store, duplicate targets and
-  missing fields fail loudly, and commits use explicit pathspecs so your staged files are never
-  swept up.
+- **The index is disposable.** `.engram/` rebuilds from the markdown whenever notes change, batch by batch, so an
+  interrupted build resumes where it stopped.
 
 ## Validation
-
-The instruments live in the repo; the caveats are part of the results.
 
 | Bench | Headline | Fine print |
 |---|---|---|
 | `bench_recall.py` | semantic 100%@5 vs lexical 0%@5 | paraphrase set constructed for zero lexical overlap (n=12) — proves the semantic gap closes, not an effect size |
 | `bench_curate.py` | op-accuracy 100%, contradiction-catch 100%, false-invalidates 0, over 3 runs | clean-case set, adjudicated by headless `claude -p` |
 | `bench_curate.py` (hard set) | same 100/100/0 over 5 runs; confidence calibration τ=0.770, coverage 95% | confusable neighbors, value-change-vs-contradiction boundaries, cross-lingual; risk 0/60 is an upper bound (≲5% at 95% CI), not a measurement; τ gates nothing since 2026-12-17 |
-| `bench_precision.py` | 400 made-up notes, half of them beyond the index cut: the unseen note prints for 20 of 20 prompts (16 under the previous rule), and 16 of 20 off-topic prompts stay silent (3 before) | synthetic, 20 prompts per kind; a prompt about a note already in the loaded index prints that note for none of 20, by design, but still 1.8 lines about other notes (3.0 before, with the right note for 19 of 20); the int8 model gives the same counts for unseen notes and off-topic prompts on Apple silicon, Linux arm64 and emulated x86_64 |
+| `bench_precision.py` | 400 made-up notes, half of them beyond the index cut: the unseen note prints for 20 of 20 prompts (16 under the previous rule), and 16 of 20 off-topic prompts stay silent (3 before) | synthetic, 20 prompts per kind; a prompt about a note already in the loaded index prints that note for none of 20, by design, but still 1.8 lines about other notes (3.0 before, with the right note for 19 of 20); on the coding tasks of `bench/value` the hook found the needed note beyond the index cut in 5 of 12 tasks; the int8 model gives the same counts for unseen notes and off-topic prompts on Apple silicon, Linux arm64 and emulated x86_64 |
 | real prompts (data not published) | 20% of printed note lines are relevant (95% interval 8 to 33), at 0.4 lines per prompt; before, 10% (6 to 13) at 3.0 lines. No note line on 75% of the prompts no note helps, and no line at all, `[rejected]` ones included, on 43% of the prompts nothing helps; before, 0% for both. With the int8 model of new installs: 19%, 77% and 40% | relevance as graded by an LLM judge, not proof that a line changed the answer; 136 held-out prompts from one owner's projects, used a second time, so slightly optimistic; notes graded in their current text, often edited after the prompt; the 20% leaves out `[rejected]` lines, of which about 5% are relevant |
 | `bench_quality.py` | confusables p@1 88%, negation 100%, exact-keyword 100%, RU↔EN 100%; 112-note store recalls identically to 12 notes | small n per dimension (4–12); the p@1 misses trace to scoring weights, not retrieval; one off-topic leak at cosine 0.374, inside the known 0.37–0.45 overlap band |
-
-## Guardrails
-
-These are non-negotiable and define the design:
-
-- Markdown files are the source of truth; every index is a rebuildable secondary.
-- No running service, no external database, no daemon.
-- The curator never writes durable memory directly — change-set, then checks, then a revertable commit.
-- Invalidate, don't delete; never clobber curated prose.
-- Curation runs offline at session end, never inline in a task.
 
 ## Docs
 
@@ -320,8 +310,7 @@ These are non-negotiable and define the design:
 
 ## Roadmap
 
-- An error-producing curation set (or real-usage telemetry) before auto-commit becomes a default;
-  today's risk estimate is a bound, not a measurement.
+- A curation set on which the curator makes errors: today's risk estimate is a bound, not a measurement.
 - Auto-tuned scoring weights, calibrated against the benches (`RESEARCH.md` §6).
 
 ## License

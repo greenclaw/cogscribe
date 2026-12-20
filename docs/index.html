@@ -180,6 +180,27 @@ svg .en{font-family:var(--type);font-weight:700;fill:#0f1d24}
 .with .under{margin-top:22px}
 .small{margin-top:20px;font-size:15px;color:var(--text-2)}
 
+/* ---------- tally: one card per decision; the curator's are green and stamped ---------- */
+.tally{padding-block:8px 84px}
+.tally-head{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1fr);gap:12px clamp(28px,4vw,72px);align-items:end;margin-bottom:40px}
+.tally p{font-family:var(--head)}
+.batch{display:grid;grid-template-columns:minmax(0,290px) minmax(0,1fr);gap:16px clamp(24px,2.6vw,44px);align-items:center}
+.batch+.batch{margin-top:36px}
+.batch h3{font-size:19px;line-height:1.2}
+.batch p{margin-top:6px;line-height:1.45}
+.cards{display:grid;grid-template-columns:repeat(20,minmax(0,1fr));gap:12px 7px}
+.cards>*{height:66px;display:grid;place-items:center;color:var(--acc-ink);border:2px solid var(--ink);border-radius:5px;box-shadow:3px 3px 0 var(--shadow);background:repeating-linear-gradient(transparent 0 10px,var(--rule) 10px 11px) 0 12px/100% 44px no-repeat var(--card)}
+.cards>b{background:var(--acc)}
+.cards>b::after{content:"ADD";font:900 11.5px/1 var(--head);letter-spacing:.02em;border:1.5px solid;border-radius:3px;padding:4px 2px 3px;transform:rotate(-8deg)}
+.batch strong{white-space:nowrap}
+.tally .small{margin-top:34px}
+.tally .small a{padding-block:12px;color:var(--text);font-weight:700;text-decoration-color:var(--link-u);text-underline-offset:4px}
+@media (max-width:1399px){.cards{grid-template-columns:repeat(10,minmax(0,1fr))}.cards>b::after{font-size:13.5px;padding-inline:4px}}
+@media (max-width:1100px){.tally-head{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){.tally{padding-block:0 64px}.batch{grid-template-columns:minmax(0,1fr)}.cards{grid-template-columns:repeat(5,minmax(0,1fr))}.cards>*{height:50px}}
+@media screen and (prefers-reduced-motion:no-preference){.js .cards:not(.in) b{opacity:0}.cards.in b{animation:drop .45s cubic-bezier(.25,1.1,.4,1) backwards}}
+@keyframes drop{from{opacity:0;transform:translateY(-24px)}}
+
 /* ---------- follow ---------- */
 .follow{padding-block:44px 84px}
 .follow-head{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px clamp(28px,4vw,72px);align-items:center;margin-bottom:24px}
@@ -402,6 +423,24 @@ html:not(.js) .step{padding-block:22px}
       </div>
       <p class="under">The note came up by itself. Claude starts from it.</p>
     </div>
+  </div>
+</section>
+
+<section class="tally" id="tally" aria-labelledby="tally-t">
+  <div class="wrap">
+    <div class="tally-head">
+      <h2 id="tally-t">Twenty sessions, twenty decisions kept</h2>
+      <p>We ran the same 20 short sessions in two projects, each session ending with an explicit decision; Claude Code saved some by itself, and engram's curator, run right after the session, added the rest.</p>
+    </div>
+    <div class="batch">
+      <div><h3>A project without notes</h3><p>Claude Code saved <strong>9</strong> by itself. The curator added the other <strong>11 of 11</strong>.</p></div>
+      <div class="cards" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
+    </div>
+    <div class="batch">
+      <div><h3>A project with 120 notes</h3><p>Claude Code saved <strong>13</strong> by itself. The curator added the other <strong>7 of 7</strong>.</p></div>
+      <div class="cards" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
+    </div>
+    <p class="small">Recall can help only once the index outgrows what Claude Code loads, and that part is not proven yet. <a href="https://github.com/greenclaw/engram/blob/main/bench/value/README.md">How we measured</a></p>
   </div>
 </section>
 
@@ -820,6 +859,12 @@ function setMode() {
   player.classList.toggle('static', on);
   steps.forEach((s, i) => { if (on) { s.removeAttribute('role'); s.removeAttribute('aria-labelledby'); } else { s.setAttribute('role', 'tabpanel'); s.setAttribute('aria-labelledby', 'tab' + (i + 1)); } });
 }
+/* the curator's cards drop in once, when their row is first seen */
+$$('.cards').forEach(r => {
+  $$('b', r).forEach((b, i) => { b.style.animationDelay = i * 70 + 'ms'; });
+  new IntersectionObserver(([e], o) => { if (e.isIntersecting) { r.classList.add('in'); o.disconnect(); } }, { threshold: .4 }).observe(r);
+});
+
 build(); paint(1); setMode(); calm.addEventListener('change', setMode);
 /* setMode stops the timer; a story that was playing starts this step's reading time again */
 narrow.addEventListener('change', () => { build(); paint(cur); setMode(); if (auto && seen) prime(0); });
