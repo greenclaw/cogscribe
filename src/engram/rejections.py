@@ -15,8 +15,8 @@ import re
 
 MAX_LINES = 2  # PREC-1: the second line is as often relevant as the first, the third rarely adds one
 CUT = 300
-# Calibrated on .horde/tasks/REJECT-2 (untracked: real stores + transcripts), see CLAUDE.md hook entry.
-DEFAULT_SURFACE_FLOOR = "0.525"
+# The surface floor is the model's (embed.Model.reject_floor), calibrated on .horde/tasks/REJECT-2 and EMB-1 (untracked:
+# real stores + transcripts), see CLAUDE.md hook entry.
 
 QUOTED = re.compile(r'«[^»\n]*»|"[^"\n]*"|`[^`\n]*`')  # quoted words are mentions, not the line's claim
 # A line that records a rejection: "do not / don't / never (re-)propose|suggest|offer|recommend", an
@@ -58,7 +58,11 @@ def one_line(s) -> str:
 
 
 def floor() -> float:
-    raw = os.environ.get("ENGRAM_REJECT_SURFACE_FLOOR", DEFAULT_SURFACE_FLOOR)  # read at use
+    raw = os.environ.get("ENGRAM_REJECT_SURFACE_FLOOR")  # read at use; an explicit value wins over the model's
+    if raw is None:
+        from engram.embed import active
+
+        return active().reject_floor
     try:
         return float(raw)
     except ValueError as e:
