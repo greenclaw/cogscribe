@@ -25,6 +25,11 @@ from engram import core, journal
 class CurateError(Exception):
     """A change-set can't be applied (bad shape, unknown op, missing target, ADD over an existing note)."""
 
+    def __init__(self, message: str):
+        # messages echo untrusted names: never a key, never a second line
+        message = core.SECRET.sub("<redacted>", message)
+        super().__init__("".join(c if c.isprintable() else repr(c)[1:-1] for c in message))
+
 
 def load_changeset(source: str) -> dict:
     text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
@@ -61,8 +66,36 @@ def _serialize(meta: dict, body: str) -> str:
 
 def _require(ch: dict, field: str) -> str:
     if field not in ch:
-        raise CurateError(f"{ch.get('op', '?')}: missing required field {field!r}")
+        raise CurateError(f"{_who(ch)}: missing required field {field!r}")
     return ch[field]
+
+
+def _who(ch: dict) -> str:
+    op = ch.get("op", "?")
+    who = ch.get("name" if op == "ADD" else "target")
+    return f"{op} {who}" if isinstance(who, str) and who else str(op)  # never the repr of a list/dict: it may hold a key
+
+
+def _strings(value) -> list[str]:
+    """Every string in a raw change-set value."""
+    if isinstance(value, dict):
+        value = [*value, *value.values()]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return [value] if isinstance(value, str) else []
+
+
+def _holds_key(value) -> bool:
+    """Checked on the raw value: an escaped newline or a cut-off repr gets past the redaction in CurateError."""
+    return any(core.SECRET.search(s) for s in _strings(value))
+
+
+_WRITTEN = ("name", "target", "description", "body", "type", "importance", "retires", "invalidated_by")
+
+
+def _raw_secret(ch: dict, path: Path) -> str | None:
+    """core.secret_error over the raw values, which no YAML escape or line wrap has touched yet."""
+    return next((e for s in _strings([ch.get(f) for f in _WRITTEN]) if (e := core.secret_error(s, path))), None)
 
 
 def _note_path(mem_dir: Path, name: str, op: str) -> Path:
@@ -82,6 +115,8 @@ def _resolve_target(mem_dir: Path, target: str, op: str) -> Path:
     filename for nested notes. Look it up; the index (MEMORY.md) is never a target (not in _iter_notes)."""
     from engram.store import _iter_notes
 
+    if not isinstance(target, str):
+        raise CurateError(f"{op}: 'target' must be a string, got {type(target).__name__}")
     for p in _iter_notes(mem_dir):
         meta, _ = core._split_frontmatter(p.read_text(encoding="utf-8"), p)
         rel = str(p.relative_to(mem_dir).with_suffix(""))
@@ -90,15 +125,24 @@ def _resolve_target(mem_dir: Path, target: str, op: str) -> Path:
     raise CurateError(f"{op} {target}: no such note")
 
 
-def _as_body(body) -> str:
-    if not isinstance(body, str):
-        raise CurateError(f"'body' must be a string, got {type(body).__name__}")
-    return body
+def _visible(value: str) -> bool:
+    """False for text that shows nothing: blank, or only zero-width/control characters."""
+    return any(c.isprintable() and not c.isspace() for c in value)
+
+
+def _text(ch: dict, field: str) -> str:
+    value = _require(ch, field)
+    if not isinstance(value, str) or not _visible(value):
+        got = "blank" if isinstance(value, str) else type(value).__name__
+        raise CurateError(f"{_who(ch)}: {field!r} must be a non-blank string, got {got}")
+    return value
 
 
 def _as_retires(ch: dict) -> list:
     if err := core.retires_error(ch["retires"]):
-        raise CurateError(f"{ch.get('op')} {ch.get('name') or ch.get('target')}: {err}")
+        if _holds_key(ch["retires"]):
+            err = "'retires' is invalid and holds what looks like a secret (value not shown)"
+        raise CurateError(f"{_who(ch)}: {err}")
     return [s.strip() for s in ch["retires"]]
 
 
@@ -110,22 +154,24 @@ def _edit_for(mem_dir: Path, ch, today: date):
     if op == "NOOP":
         return None
     if op == "ADD":
-        name = _require(ch, "name")
+        name = _text(ch, "name")
+        if not _visible(name.split("/")[-1]):
+            raise CurateError(f"ADD {name}: 'name' must not end in a blank file name")
         path = _note_path(mem_dir, name, op)
         if path.exists():
             raise CurateError(f"ADD {name}: note already exists (use UPDATE)")
-        meta = {"name": name, "description": str(ch.get("description", "")),
+        meta = {"name": name, "description": _text(ch, "description"),
                 "type": ch.get("type", "reference"), "updated": today}
         if "retires" in ch:
             meta["retires"] = _as_retires(ch)
-        return path, _serialize(meta, _as_body(ch.get("body", "")))
+        return path, _serialize(meta, _text(ch, "body"))
     if op in ("UPDATE", "INVALIDATE"):
         path = _resolve_target(mem_dir, _require(ch, "target"), op)
         meta, body = core._split_frontmatter(path.read_text(encoding="utf-8"), path)
         if op == "UPDATE":
             meta["updated"] = today  # content changed → refresh recency
             if "description" in ch:
-                meta["description"] = str(ch["description"])
+                meta["description"] = _text(ch, "description")
             if "type" in ch:
                 meta["type"] = ch["type"]
             if "importance" in ch:
@@ -135,11 +181,11 @@ def _edit_for(mem_dir: Path, ch, today: date):
                 where = nested if "retires" not in meta and isinstance(nested, dict) and "retires" in nested else meta
                 where["retires"] = _as_retires(ch)
             if "body" in ch:
-                body = _as_body(ch["body"])
+                body = _text(ch, "body")
         else:  # INVALIDATE — mark superseded, keep note+body, do NOT refresh recency (Zep)
             meta["invalidated_by"] = _require(ch, "invalidated_by")
         return path, _serialize(meta, body)
-    raise CurateError(f"unknown op {op!r}")
+    raise CurateError("unknown op (holds what looks like a secret)" if _holds_key(op) else f"unknown op {op!r}")
 
 
 def _diff(edits, mem_dir: Path) -> str:
@@ -264,8 +310,8 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
         path, new = e
         old = path.read_text(encoding="utf-8") if path.exists() else None
         # every resulting note: INVALIDATE writes free-text invalidated_by (bare_refs scans it); only new bare #N refs count
-        if err := core.secret_error(new, path) or core.bare_ref_error(new, path, old):
-            raise CurateError(f"{ch['op']} {ch.get('name') or ch.get('target')}: {err}")
+        if err := _raw_secret(ch, path) or core.secret_error(new, path) or core.bare_ref_error(new, path, old):
+            raise CurateError(f"{_who(ch)}: {err}")
         if path in seen:  # edits are computed against the original text — a second op would silently win
             raise CurateError(f"multiple ops target {path.name}; merge them into one change")
         seen.add(path)
