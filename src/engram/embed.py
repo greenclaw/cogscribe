@@ -2,7 +2,7 @@
 
 Decision #1: local ONNX bge-m3, no service, no torch. The ONNX graph already bakes in CLS pooling
 (output `sentence_embedding`), so we only tokenize → run → L2-normalize. Model is resolved from the
-HF cache with `local_files_only` — engram never triggers a network download.
+HF cache with `local_files_only`; only `engram setup` (download() below) ever fetches it.
 """
 from __future__ import annotations
 
@@ -10,19 +10,51 @@ import os
 
 import numpy as np
 
+# The embedder, named here only: setup downloads MODEL_FILES, the store's reuse key and staleness check use model_key(),
+# ci.yml keys its cache on this file.
+MODEL_REPO = "BAAI/bge-m3"
+MODEL_FILES = ("onnx/model.onnx", "onnx/model.onnx_data", "tokenizer.json")  # graph first, tokenizer last
+MODEL_SIZE = "2.3 GB"
+
 _MAX_LEN = 512  # description + body-head fit easily; keeps CPU inference fast
 _BATCH = 32  # chunk encode() so a few-hundred-note index doesn't build one giant padded batch (OOM)
 
 
-def _resolve() -> tuple[str, str]:
-    """Return (onnx_path, tokenizer_path) from the local HF cache, or raise if absent."""
+class ModelMissing(FileNotFoundError):
+    """The embedder's files are not (all) in the local HF cache."""
+
+
+def model_repo() -> str:
+    return os.environ.get("ENGRAM_EMBED_REPO", MODEL_REPO)  # read at use, not frozen at import
+
+
+def model_key() -> str:
+    """The model's identity in a vector's reuse key: the repo plus the model file. onnx/model.onnx adds nothing, so
+    stores indexed before the file was part of the key keep their vectors."""
+    return model_repo() if MODEL_FILES[0] == "onnx/model.onnx" else f"{model_repo()}/{MODEL_FILES[0]}"
+
+
+def _files(local_files_only: bool) -> tuple[str, str]:
     from huggingface_hub import hf_hub_download
 
-    repo = os.environ.get("ENGRAM_EMBED_REPO", "BAAI/bge-m3")  # read at use, not frozen at import
-    onnx = hf_hub_download(repo, "onnx/model.onnx", local_files_only=True)
-    hf_hub_download(repo, "onnx/model.onnx_data", local_files_only=True)  # external weights, co-located
-    tok = hf_hub_download(repo, "tokenizer.json", local_files_only=True)
-    return onnx, tok
+    paths = [hf_hub_download(model_repo(), f, local_files_only=local_files_only) for f in MODEL_FILES]
+    return paths[0], paths[-1]
+
+
+def _resolve() -> tuple[str, str]:
+    """Return (onnx_path, tokenizer_path) from the local HF cache, or raise ModelMissing."""
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    try:
+        return _files(local_files_only=True)
+    except LocalEntryNotFoundError as e:
+        raise ModelMissing(f"the embedding model {model_repo()} is not in the local Hugging Face cache - "
+                           "run: engram setup") from e
+
+
+def download() -> None:
+    """Fetch the missing model files into the HF cache. `engram setup` is the only caller: nothing else downloads."""
+    _files(local_files_only=False)
 
 
 def model_available() -> bool:

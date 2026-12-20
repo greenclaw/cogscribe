@@ -18,7 +18,7 @@ import numpy as np
 
 from engram import rejections
 from engram.core import INDEX_FILE, note_importance, parse_note, recency_decay, score
-from engram.embed import Embedder
+from engram.embed import Embedder, model_key
 
 INDEX_DIR = ".engram"
 BODY_HEAD = 500  # chars of body embedded alongside the description
@@ -115,10 +115,9 @@ def _ensure_fresh(mem_dir: Path) -> None:
 
 
 def _text_key(text: str) -> str:
-    """Reuse key for a note's vector: the embedder repo + the exact embedded text — an edit or a model
-    switch (ENGRAM_EMBED_REPO) changes it, so a stale vector is never reused."""
-    repo = os.environ.get("ENGRAM_EMBED_REPO", "BAAI/bge-m3")
-    return hashlib.sha256(f"{repo}\0{text}".encode()).hexdigest()
+    """Reuse key for a note's vector: the embedder (embed.model_key) + the exact embedded text — an edit or a model
+    switch changes it, so a stale vector is never reused."""
+    return hashlib.sha256(f"{model_key()}\0{text}".encode()).hexdigest()
 
 
 def _row_sha(row) -> str:
@@ -216,7 +215,11 @@ def _is_stale(mem_dir: Path) -> bool:
     if any(m.get("v") != INDEX_STAMP for m in meta):  # older layout or marker regex: rebuild once
         return True
     recorded = {m["path"]: [m.get("mtime_ns"), m.get("size")] for m in meta}
-    return recorded != _fingerprint(mem_dir)
+    if recorded != _fingerprint(mem_dir):
+        return True
+    # Same notes: the first row (a note row) has another key only when the model changed. Without this a switch would
+    # score queries of the new model against vectors of the old one until a note is edited.
+    return bool(meta) and meta[0].get("key") != _text_key(_embed_text(parse_note(Path(meta[0]["path"]))))
 
 
 class Hits(list):
