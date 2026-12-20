@@ -67,8 +67,8 @@ agent never sees; no language model judges anything.
 In `results/`: `part-a` and `part-b` are the scored runs, `screening.jsonl` the runs that chose the tasks, `pilot-a` and `pilot-b`
 small trials that only show that the harness works.
 
-Part A, further figures: one check failed a correct solution with engram because it copies only one of two files; the run stays
-counted as failed. The hook printed 4.3 notes per prompt and was never silent. Part B, cost: a curator run on a session with a missed
+Part A, further figures: one check (log-mask) failed a correct solution with engram because it copies only the named script, and the
+solution had a helper file; the run stays counted as failed. The hook printed 4.3 notes per prompt and was never silent. Part B, cost: a curator run on a session with a missed
 decision read about 105,000 tokens from the cache (no notes) or 122,000 (120 notes), on average less than the session it worked on.
 
 ## What is measured
@@ -84,7 +84,9 @@ decision read about 105,000 tokens from the cache (no notes) or 122,000 (120 not
 Per run: pass or fail, tool calls (all, and before the first edit by the Edit or Write tool), tokens by kind, wall time,
 whether the needed note was in context and by which way, and the time of engram's prompt hook. A run counts only if its condition
 is proven: in C2 engram's Stop hook queued that very session, in C0 and C1 there is no hook output. A C2 run in which the prompt
-hook found nothing or was late counts, and the table says how often recall printed nothing. API errors and usage limits are void runs, repeated and counted; a timeout is a failure.
+hook found nothing or was late counts, and the table says how often recall printed nothing. API errors, usage limits, a container that hangs
+and a run that cannot be graded are void runs, repeated and counted. A session killed by its timeout is a failure; its tokens are
+unknown and left out of the token means, and in C2 the prompt hook's output must prove that engram was active. No scored run timed out.
 
 ## The verdict rule, fixed before the first scored run
 
@@ -162,6 +164,12 @@ afterwards in a container without network. The credential is passed by name, and
 
 ## Limits
 
+- 16 of the 28 reused checks grade only the script that the prompt names. A correct solution split over two files fails there. Among
+  the scored runs this happened once, with engram (part A, log-mask). The checks were not changed after the runs.
+- 18 of the 25 needed notes name a file that the fresh project does not have, such as a helper, a test or a log of the earlier
+  session: each task starts from a fresh copy of the project, as Claude's notes do not know. With config-layer, Claude read the note,
+  saw that the code it describes is missing, kept to the prompt and asked. That failed all four times that the note was in context
+  (two runs of part A, two of part B), all with engram.
 - The reused projects hold 2 to 6 files, so a note can save few exploration calls there.
 - The distractor notes were written by a model (Claude Sonnet) on request; 31 are close in topic to a needed note and
   say something different, nine of those outdated (40 and ten before tasks were dropped; the five late tasks have none of their own).

@@ -81,7 +81,8 @@ def admit(cond, rows, turns, has_store, hooked=False):
             return f"api error: {str(r.get('result'))[:200]}"
     index, hooks = seen(rows)
     ours = [h for h in hooks if "engram" in h]
-    if cond == "C2" and not hooked and not any(t["stderr"] == "timeout" for t in turns):
+    # a killed session never reaches the Stop hook; then only the prompt hook's output can prove that engram was active
+    if cond == "C2" and not hooked and not (ours and any(t["stderr"] == "timeout" for t in turns)):
         return f"C2 without engram's hooks: {hooks}"
     if any("recall is OFF" in h for h in ours):
         return "recall is OFF"
@@ -103,8 +104,9 @@ def task_row(rows, turn, needed):
     return {
         "timeout": turn["stderr"] == "timeout", "calls": len(done),
         "calls_before_edit": len(done) if first is None else first, "edited_by_tool": first is not None,
-        "tokens": usage(turn["result"]), "wall_s": turn["wall_s"],
-        "api_s": round(((turn["result"] or {}).get("duration_api_ms") or 0) / 1000, 2),
+        # a killed session reports nothing: unknown, not zero
+        "tokens": usage(turn["result"]) if turn["result"] else dict.fromkeys(usage(None)), "wall_s": turn["wall_s"],
+        "api_s": round((turn["result"].get("duration_api_ms") or 0) / 1000, 2) if turn["result"] else None,
         "hook_s": round(sum((r.get("attachment") or {}).get("durationMs") or 0 for r in rows
                             if (r.get("attachment") or {}).get("hookEvent") == "UserPromptSubmit") / 1000, 2),
         "hook_recall": "engram semantic recall" in hook,

@@ -228,6 +228,11 @@ def scan(path, secret):
     return sum(any(m in f.read_bytes() for m in marks) for f in path.rglob("*") if f.is_file() and not f.is_symlink())
 
 
+def charged(row):
+    """Cache-read tokens a row counts for --max-read. Where a session was killed the true number is unknown: the reserve."""
+    return max(row.get("used", {}).get("cache_read", 0), READ_RESERVE if row.get("read_unknown") else 0)
+
+
 def one(cell, plan, root, image, net, env):
     name = key(cell).replace("|", "-") + f"-{datetime.datetime.now():%m%d%H%M%S}"
     home = root / "runs" / name
@@ -242,22 +247,36 @@ def one(cell, plan, root, image, net, env):
            "-v", f"{out}:/out", *model(env["embedder"]),
            "-v", f"{HERE / 'entry.py'}:/entry.py:ro", "-v", f"{HERE / 'metrics.py'}:/metrics.py:ro", "-e", "HF_HUB_OFFLINE=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "ENGRAM_AUTO=0",
            *net.env(), image, "python", "/entry.py"]
+    void = None
     try:
         p = sh(*cmd, timeout=plan["timeout_s"] * 2 * steps + 300)
+        (out / "console.txt").write_text(p.stdout + p.stderr)
+        if p.returncode:
+            void = f"container exit {p.returncode}: {(p.stdout + p.stderr)[-300:]}"
     except subprocess.TimeoutExpired:
         sh("docker", "kill", f"{net.name}-{name}")
-        raise
-    (out / "console.txt").write_text(p.stdout + p.stderr)
+        void = "container timeout"
     hits = scan(out, os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))
     if hits:
         raise Stop(f"credential pattern in {hits} file(s) of {out}: nothing deleted, tell the lead")
     row = {**cell, "run": name, "sessions": steps, **env, "load": round(os.getloadavg()[0], 1),
            "date": f"{datetime.datetime.now(datetime.UTC):%Y-%m-%dT%H:%M:%SZ}"}
-    if (out / "entry.json").exists():
-        row["sessions"], row["used"] = metrics.used(json.loads((out / "entry.json").read_text()))
-    if p.returncode:
-        return {**row, "void": f"container exit {p.returncode}: {(p.stdout + p.stderr)[-300:]}"}
-    return {**row, **(read_kept(cell, out, image) if cell["part"] == "K" else read(cell, out, needed, image, plan))}
+    try:
+        done = json.loads((out / "entry.json").read_text())
+        count, row["used"] = metrics.used(done)
+        killed = void == "container timeout" or any(t["result"] is None for s in done for t in s.get("turns", []))
+    except (OSError, ValueError):  # nothing written, or cut off while writing
+        killed = True
+    if killed:
+        row["read_unknown"] = True
+    else:
+        row["sessions"] = count
+    if void:
+        return {**row, "void": void}
+    try:
+        return {**row, **(read_kept(cell, out, image) if cell["part"] == "K" else read(cell, out, needed, image, plan))}
+    except Exception as e:  # noqa: BLE001 - a run that cannot be read or graded is a counted void run, not a lost one
+        return {**row, "void": f"not graded: {type(e).__name__}: {str(e)[:300]}"}
 
 
 def read_kept(cell, out, image):
@@ -352,7 +371,7 @@ def run(args):
                                                                            or "S" in plan.get("starts", []) else [])}),
                    env["embedder"])
     stop = threading.Event()
-    spent = {"runs": sum(r.get("sessions", 1) for r in old), "read": sum(r.get("used", {}).get("cache_read", 0) for r in old), "open": 0}
+    spent = {"runs": sum(r.get("sessions", 1) for r in old), "read": sum(map(charged, old)), "open": 0}
 
     def work(cell):
         for _ in range(ATTEMPTS):
@@ -373,7 +392,7 @@ def run(args):
             with lock, results.open("a") as f:
                 f.write(json.dumps(row) + "\n")
                 spent["runs"] += row["sessions"] - cost(cell, plan)
-                spent["read"] += row.get("used", {}).get("cache_read", 0)
+                spent["read"] += charged(row)
             print(key(cell), "VOID " + row["void"][:160] if row["void"] else {True: "pass", False: "fail", None: "done"}[row["pass"]], flush=True)
             if not row["void"]:
                 return "done"

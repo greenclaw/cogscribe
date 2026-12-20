@@ -1,9 +1,15 @@
 """Checks of the parts that decide what counts: `python bench/value/selftest.py` (no Docker, no model)."""
+import json
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
-import analyze
-import metrics
+sys.dont_write_bytecode = True  # run.py's credential pattern would be joined in its cache file and trip the scan
+
+import analyze  # noqa: E402
+import metrics  # noqa: E402
+import run  # noqa: E402
 
 
 def hook(text):
@@ -66,4 +72,48 @@ with tempfile.TemporaryDirectory() as tmp:
 lo, hi = analyze.interval([0, 0, 100, 100] * 6)
 assert 25 < lo < 35 and 65 < hi < 75
 assert analyze.interval([0, 0, 100, 100] * 6, 99)[0] < lo
+
+# a session killed by its timeout: a failure, its tokens unknown and not zero, its condition still to be proven
+KILLED = {"stderr": "timeout", "wall_s": 900, "result": None}
+row = metrics.task_row([], KILLED, [])
+assert row["timeout"] and row["tokens"]["cache_read"] is None and row["api_s"] is None, row
+rows = [{"task": t, **metrics.task_row([], k, [])} for t, k in (("a", KILLED), ("b", {**turn(duration_api_ms=500), "wall_s": 1}))]
+assert analyze.by_task(rows, analyze.MEASURES["input tokens, cache read"]) == {"b": 0}
+assert analyze.by_task(rows, analyze.MEASURES["wall time outside the model API, s"]) == {"b": 0.5}
+assert "without engram" in (metrics.admit("C2", [INDEX], [KILLED], True) or "")
+assert metrics.admit("C2", [INDEX, HIT], [KILLED], True) is None
+assert metrics.admit("C1", [INDEX], [KILLED], True) is None
+
+
+def cell_row(sh, entry=None, read=None):
+    """run.one() with the container replaced by `sh`; `entry` is what the container had written."""
+    def lay(cell, plan, inp, stores):
+        (inp / "spec.json").write_text(json.dumps({"steps": [{}, {}]}))
+        if entry is not None:
+            (inp.parent / "out" / "entry.json").write_text(json.dumps(entry))
+    kept = run.sh, run.lay_input, run.read
+    net = type("Net", (), {"name": "n", "env": lambda self: []})()
+    run.sh, run.lay_input, run.read = sh, lay, read or kept[2]
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            return run.one({"part": "A", "task": "t", "cond": "C1", "size": "L", "rep": 0}, {"cpus": 1, "timeout_s": 1}, Path(tmp), "i", net,
+                           {"embedder": "none"})
+    finally:
+        run.sh, run.lay_input, run.read = kept
+
+
+def slow(*cmd, **kw):
+    if cmd[1] == "run":
+        raise subprocess.TimeoutExpired(cmd, 1)
+
+
+def broken(*a):
+    raise RuntimeError("checker broke")
+
+
+DONE = [{"kind": "task", "turns": [turn(modelUsage={"m": {"cacheReadInputTokens": 7}})]}]
+row = cell_row(slow, DONE)
+assert row["void"] == "container timeout" and run.charged(row) == run.READ_RESERVE and row["sessions"] == 2, row
+row = cell_row(lambda *c, **k: subprocess.CompletedProcess(c, 0, "", ""), DONE, broken)
+assert "checker broke" in row["void"] and run.charged(row) == 7 and row["sessions"] == 1, row
 print("ok")

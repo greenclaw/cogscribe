@@ -25,7 +25,7 @@ MEASURES = {
     "input tokens, cache write": lambda r: r["tokens"]["cache_write"],
     "output tokens": lambda r: r["tokens"]["output"],
     "wall time, s": lambda r: r["wall_s"],
-    "wall time outside the model API, s": lambda r: r["wall_s"] - r["api_s"],
+    "wall time outside the model API, s": lambda r: None if r["api_s"] is None else r["wall_s"] - r["api_s"],
     "engram's prompt hook, s": lambda r: r.get("hook_s"),
 }
 SCOPE = ("*engram can gain where a needed note is beyond the loaded part of the index or was never saved. A small store with a "
