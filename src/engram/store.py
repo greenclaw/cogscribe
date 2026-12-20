@@ -215,10 +215,12 @@ def _is_stale(mem_dir: Path) -> bool:
     if any(m.get("v") != INDEX_STAMP for m in meta):  # older layout or marker regex: rebuild once
         return True
     recorded = {m["path"]: [m.get("mtime_ns"), m.get("size")] for m in meta}
-    if recorded != _fingerprint(mem_dir):
-        return True
-    # Same notes: the first row (a note row) has another key only when the model changed. Without this a switch would
-    # score queries of the new model against vectors of the old one until a note is edited.
+    return recorded != _fingerprint(mem_dir) or _other_model(meta)
+
+
+def _other_model(meta) -> bool:
+    """True when these rows, of notes unchanged on disk, were embedded by another model: a query must never be scored
+    against them. One save holds one model's rows, so the first (a note row) speaks for all."""
     return bool(meta) and meta[0].get("key") != _text_key(_embed_text(parse_note(Path(meta[0]["path"]))))
 
 
