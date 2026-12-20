@@ -85,7 +85,8 @@ def hub():
 
 @pytest.fixture
 def cmd(hub, tmp_path):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("HF_", "HUGGING", "ENGRAM_"))}
+    # Not all of os.environ: a failing test prints it, and it can hold a session's tokens
+    env = {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}
     env |= {"HF_ENDPOINT": f"http://127.0.0.1:{hub.server_address[1]}", "HF_HOME": str(tmp_path)}
     env["FILES"] = json.dumps([(f, len(d), hashlib.sha256(d).hexdigest()) for f, d in hub.files.items()])
     code = CODE + "embed.download(); print(*embed._resolve(), sep='\\n')"
@@ -128,6 +129,11 @@ def test_a_damaged_part_is_dropped_and_the_next_run_starts_over(hub, cmd, tmp_pa
     r = subprocess.run(**cmd)
     assert r.returncode and "arrived damaged" in r.stderr and not _parts(tmp_path)
     assert subprocess.run(**cmd).returncode == 0
+
+
+def test_a_download_asks_the_hub_for_the_files_only(hub, cmd):
+    assert subprocess.run(**cmd).returncode == 0
+    assert hub.paths and all("/resolve/" in p for p in hub.paths)  # not /api/agent-harnesses, not /api/telemetry
 
 
 @pytest.mark.parametrize("cached", [True, False])

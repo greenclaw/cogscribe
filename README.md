@@ -20,7 +20,8 @@ away from you.
   `MEMORY.md` table of contents, and `[[links]]` between them. Everything stays readable,
   greppable, and versioned by git.
 - **Recall is local and service-less.** A small ONNX embedding model (bge-m3) and a numpy index.
-  No vector database, no daemon, nothing to keep running.
+  No vector database, no daemon, nothing to keep running. The only thing Engram itself fetches is the model, when you
+  run `engram setup`; it turns off the usage reports that its libraries (onnxruntime, huggingface_hub) send by default.
 - **The curator proposes, never writes.** At session end, an LLM reviews what was learned and
   emits a change-set of ADD / UPDATE / INVALIDATE / NOOP operations, with contradictions detected
   rather than overwritten.

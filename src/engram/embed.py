@@ -13,6 +13,12 @@ from pathlib import Path
 
 import numpy as np
 
+# Both libraries report to their vendor unless told not to, and read these when they are imported: onnxruntime sends
+# usage events to Microsoft and keeps a device id, huggingface_hub adds facts about this machine to a download. So every
+# import of either goes through this module, or comes after it. A value the user set wins.
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+
 
 @dataclass(frozen=True)
 class Model:
