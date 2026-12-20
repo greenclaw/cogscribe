@@ -24,7 +24,7 @@ REPO = "greenclaw/engram"
 MARKETPLACE = "engram"
 PLUGIN = f"engram@{MARKETPLACE}"
 CLAUDE_TIMEOUT_S = 300  # one `claude plugin` call; its own git clone gives up after 120 s
-SELFTEST_TIMEOUT_S = 120  # a cold load of the model from a slow disk
+SELFTEST_TIMEOUT_S = 120  # a cold load of the model from a slow disk; also the hook's own time budget in the self-test
 # `engram hook` in a hook entry: bare, an absolute or ~ path (quoted or not), `uv run --project <path> engram hook ...`
 HOOK_CALL = re.compile(r"""(?:^|[\s/"'])engram["']?\s+hook(?=$|[\s;&|"'])""")
 
@@ -202,7 +202,8 @@ def _selftest(check: bool) -> str:
         t0 = time.monotonic()
         r = subprocess.run([_binary(), "hook", "--dir", tmp, "-k", "1"], capture_output=True, text=True,
                            input=json.dumps({"prompt": "When does the boat to the island depart?"}),
-                           env={**os.environ, "ENGRAM_DISABLE": "0"}, timeout=SELFTEST_TIMEOUT_S)
+                           env={**os.environ, "ENGRAM_DISABLE": "0", "ENGRAM_HOOK_BUDGET_S": str(SELFTEST_TIMEOUT_S)},
+                           timeout=SELFTEST_TIMEOUT_S)
         took = time.monotonic() - t0
     if r.returncode or "] setup-probe-harbor " not in r.stdout:
         why = " ".join((r.stdout + r.stderr).split())[-300:] or "no output"

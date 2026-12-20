@@ -247,7 +247,8 @@ def test_self_test_failure(box, capsys, body):
 
 def test_self_test_removes_its_store_and_ignores_the_kill_switch(box, capsys, monkeypatch):
     monkeypatch.setenv("ENGRAM_DISABLE", "1")
-    box.engram('cat >/dev/null; echo "$3" > %s; echo "$ENGRAM_DISABLE - [project] setup-probe-harbor — x"' % (box.root / "dir"))
+    box.engram('cat >/dev/null; echo "$3" > %s; [ "$ENGRAM_HOOK_BUDGET_S" -ge 60 ] && '  # slow is not "not ready"
+               'echo "$ENGRAM_DISABLE - [project] setup-probe-harbor — x"' % (box.root / "dir"))
     assert _setup(capsys)[0] == 0
     assert not Path((box.root / "dir").read_text().strip()).exists()
 
