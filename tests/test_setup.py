@@ -175,7 +175,7 @@ def test_managed_hooks_only(box, capsys):
     assert rc == 1 and line["hooks"].startswith("failed: ") and "administrator" in line["hooks"]
     box.managed.write_text(json.dumps({"allowManagedHooksOnly": True, **json.loads(_hook_settings("/x/engram hook"))}))
     rc, line, _ = _setup(capsys)
-    assert rc == 0 and line["hooks"] == f"ok (managed hooks in {box.managed})"
+    assert rc == 0 and line["hooks"].startswith(f"ok (managed hooks in {box.managed})")
     assert box.calls(False) == []
 
 
@@ -209,6 +209,40 @@ def test_disable_all_hooks_is_not_ready(box, capsys):
     box.user.write_text(json.dumps({"disableAllHooks": True}))
     rc, line, _ = _setup(capsys)
     assert rc == 1 and "disableAllHooks" in line["hooks"] and box.calls(False) == []
+
+
+def test_managed_disable_all_hooks_stops_managed_hooks_too(box, capsys, monkeypatch):
+    drop = box.root / "managed" / "50-x.json"
+    monkeypatch.setattr(setup, "_managed_files", lambda: [box.managed, drop])
+    own = {"allowManagedHooksOnly": True, **json.loads(_hook_settings("engram hook"))}
+    for base, later, where in (({**own, "disableAllHooks": True}, {}, box.managed), (own, {"disableAllHooks": True}, drop)):
+        box.managed.write_text(json.dumps(base))
+        drop.write_text(json.dumps(later))
+        for flags in ([], ["--check"]):
+            rc, line, _ = _setup(capsys, *flags)
+            assert rc == 1 and line["hooks"].startswith("failed: ") and "disableAllHooks" in line["hooks"]
+            assert str(where) in line["hooks"]
+    box.managed.write_text(json.dumps({**own, "disableAllHooks": True}))
+    drop.write_text(json.dumps({"disableAllHooks": False}))  # a later drop-in replaces the value
+    assert _setup(capsys)[0] == 0 and box.calls(False) == []
+
+
+@pytest.mark.parametrize("where", ["user", "managed"])
+def test_missing_stop_and_guard_hooks_are_named(box, capsys, where):
+    f = getattr(box, where)
+    only = {"allowManagedHooksOnly": True} if where == "managed" else {}
+    s = json.loads(_hook_settings("/x/engram hook"))
+    f.write_text(json.dumps({**only, **s}))
+    rc, line, _ = _setup(capsys)
+    assert rc == 0 and "engram pending add" in line["hooks"] and "engram check-note" in line["hooks"]
+    s["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": "'/x/engram' pending add --dir /m"}]}]
+    f.write_text(json.dumps({**only, **s}))
+    line = _setup(capsys)[1]
+    assert "pending add" not in line["hooks"] and "engram check-note" in line["hooks"]
+    s["hooks"]["PreToolUse"] = [{"matcher": "Write", "hooks": [{"type": "command", "command": "engram check-note"}]}]
+    f.write_text(json.dumps({**only, **s}))
+    assert _setup(capsys)[1]["hooks"] == (f"ok (managed hooks in {f})" if only else
+                                          f"skipped: hooks already registered in {f}")
 
 
 def test_no_claude_names_the_two_lines_to_type(box, capsys):

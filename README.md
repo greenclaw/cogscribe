@@ -159,7 +159,7 @@ Most people do not need this: `engram setup` covers it.
 
 **Hooks without the plugin.** Register them in `~/.claude/settings.json`, or in your organization's managed settings when
 those allow only managed hooks. `engram setup` sees a registered `engram hook` there and then installs no plugin, so
-nothing runs twice.
+nothing runs twice; it names the hooks below that are missing.
 
 ```json
 {"hooks": {

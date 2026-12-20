@@ -25,8 +25,9 @@ MARKETPLACE = "engram"
 PLUGIN = f"engram@{MARKETPLACE}"
 CLAUDE_TIMEOUT_S = 300  # one `claude plugin` call; its own git clone gives up after 120 s
 SELFTEST_TIMEOUT_S = 120  # a cold load of the model from a slow disk; also the hook's own time budget in the self-test
-# `engram hook` in a hook entry: bare, an absolute or ~ path (quoted or not), `uv run --project <path> engram hook ...`
-HOOK_CALL = re.compile(r"""(?:^|[\s/"'])engram["']?\s+hook(?=$|[\s;&|"'])""")
+# an engram command in a hook entry: bare, an absolute or ~ path (quoted or not), `uv run --project <path> engram hook ...`
+HOOK_CALLS = {c: re.compile(r"""(?:^|[\s/"'])engram["']?\s+""" + c.replace(" ", r"\s+") + r"""(?=$|[\s;&|"'])""")
+              for c in ("hook", "pending add", "check-note")}
 
 
 class StepFailed(Exception):
@@ -83,25 +84,33 @@ def _user_files() -> list[Path]:
     return list(dict.fromkeys(files))
 
 
-def _calls_engram(settings: dict) -> bool:
-    """True when a hook entry of these settings runs `engram hook`."""
+def _calls_engram(settings: dict, command: str = "hook") -> bool:
+    """True when a hook entry of these settings runs `engram <command>`."""
     hooks = settings.get("hooks")
     for groups in hooks.values() if isinstance(hooks, dict) else ():
         for g in groups if isinstance(groups, list) else ():
             for h in (g.get("hooks") if isinstance(g, dict) else None) or ():
                 if isinstance(h, dict):
                     args = h.get("args") if isinstance(h.get("args"), list) else []
-                    if HOOK_CALL.search(" ".join(map(str, [h.get("command") or "", *args]))):
+                    if HOOK_CALLS[command].search(" ".join(map(str, [h.get("command") or "", *args]))):
                         return True
     return False
 
 
-def _managed_only(managed) -> Path | None:
-    """The managed file that turns allowManagedHooksOnly on, or None. A plist's true counts by itself; among the JSON
-    files the last one that sets the key decides."""
+def _missing(sources) -> str:
+    """What hand-registered hooks leave out, as the end of the step's line ('' when nothing)."""
+    does = {"pending add": "Stop: no queue, journal or background curation",
+            "check-note": "PreToolUse: no check of written notes"}
+    out = [f"`engram {c}` ({why})" for c, why in does.items() if not any(_calls_engram(s, c) for _, s in sources)]
+    return f" - not registered: {', '.join(out)}; see README, Manual setup" if out else ""
+
+
+def _managed_on(managed, key: str) -> Path | None:
+    """The managed file that turns `key` on, or None. A plist's true counts by itself; among the JSON files the last one
+    that sets the key decides."""
     by = None
     for p, s in managed:
-        v = s.get("allowManagedHooksOnly")
+        v = s.get(key)
         if p.suffix == ".plist" and v is True:
             return p
         if v is not None and p.suffix != ".plist":
@@ -159,14 +168,16 @@ def _model(check: bool) -> str:
 
 def _hooks(check: bool) -> str:
     managed = _read(_managed_files())
+    if off := _managed_on(managed, "disableAllHooks"):  # managed hooks included
+        raise StepFailed(f"{off} turns every hook off (disableAllHooks); an administrator must remove that line")
     calling = [p for p, s in managed if _calls_engram(s)]
-    if only := _managed_only(managed):  # no plugin: its hooks would not run
+    if only := _managed_on(managed, "allowManagedHooksOnly"):  # no plugin: its hooks would not run
         if calling:
-            return f"ok (managed hooks in {calling[0]})"
+            return f"ok (managed hooks in {calling[0]})" + _missing(managed)
         raise StepFailed(f"{only} allows only managed hooks (allowManagedHooksOnly), so the plugin's hooks would not "
                          "run; an administrator must register engram there (README, Manual setup)")
     own = _read(_user_files())
-    for p, s in (*managed, *own):
+    for p, s in own:
         if s.get("disableAllHooks") is True:
             raise StepFailed(f"{p} turns every hook off (disableAllHooks); remove that line, then run engram setup again")
     calling += [p for p, s in own if _calls_engram(s)]
@@ -177,7 +188,7 @@ def _hooks(check: bool) -> str:
             raise StepFailed(f"{calling[0]} registers engram's hooks and the plugin {PLUGIN} is on too, so every recall "
                              "and commit runs twice; keep one: remove the engram hooks from that file, or run: "
                              f"claude plugin uninstall {PLUGIN}")
-        line = f"skipped: hooks already registered in {calling[0]}"
+        line = f"skipped: hooks already registered in {calling[0]}" + _missing([*managed, *own])
         if not wide_calls and not wide_on:
             line += (" - this project only, every other project has no engram hooks; to cover them all, remove the "
                      "engram hooks from that file and run engram setup again")
