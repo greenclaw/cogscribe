@@ -13,7 +13,7 @@ import hashlib
 import os
 import re
 
-MAX_LINES = 3
+MAX_LINES = 2  # PREC-1: the second line is as often relevant as the first, the third rarely adds one
 CUT = 300
 # The surface floor is the model's (embed.Model.reject_floor), calibrated on .horde/tasks/REJECT-2 and EMB-1 (untracked:
 # real stores + transcripts), see CLAUDE.md hook entry.

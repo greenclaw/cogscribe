@@ -55,13 +55,14 @@ You need:
 - About 1.7 GB of free memory for a moment on each prompt, and about one second to load the model (measured on an Apple
   silicon Mac and in a Linux container on it, where 1.2 GB was enough; a busy machine takes longer). The model is loaded afresh each time because nothing keeps running in between.
 
-What happens next: in a project that has notes, every prompt brings the related ones into context. Notes are markdown
-files in `~/.claude/projects/<project>/memory`. Once a session has been idle for half an hour, or one still in use has
-gathered enough conversation older than that, the next finished response in the project starts a headless Claude run in
-the background that turns what was learned into notes. A long session is read in parts, one per run. Those runs use your
-Claude plan, at most once an hour per project.
+What happens next: in a project that has notes, every prompt is compared with them. Engram shows Claude the notes that fit
+and that it does not see yet, and repeats one it already sees in the index only on a strong match. Many prompts therefore
+get no note. Notes are markdown files in `~/.claude/projects/<project>/memory`. Once a session has been idle for half an
+hour, or one still in use has gathered enough conversation older than that, the next finished response in the project
+starts a headless Claude run in the background that turns what was learned into notes. A long session is read in parts,
+one per run. Those runs use your Claude plan, at most once an hour per project.
 
-Engram stays silent in two cases. If Claude Code's auto memory is turned off and the project has no `memory` directory
+Engram does nothing at all in two cases. If Claude Code's auto memory is turned off and the project has no `memory` directory
 yet, there is no store, and Engram does not create one. If the `autoMemoryDirectory` setting moves the notes elsewhere,
 Engram does not read that directory yet; `engram setup` says so when it finds the setting.
 
@@ -89,10 +90,23 @@ engram curate apply changeset.json --dir <memory/>
 
 ### Live recall in Claude Code sessions
 
-From then on, every prompt in every project is recalled against that project's store and relevant
-notes land in context. The closest notes are shown even when they fit loosely: a similarity floor stops only
-prompts far from everything in the store (36 of 40 off-topic test prompts still returned a note). A hook
-failure never blocks the prompt: it prints one `engram: semantic recall is OFF - …` line instead.
+Once installed, every prompt in every project is searched against that project's store. What recall adds,
+in this order:
+
+1. **Notes Claude cannot see.** Claude Code loads only the top of `MEMORY.md` into a session: 200 lines or
+   25,000 characters, whichever comes first. A note beyond that cut, or one the index does not name, is
+   reachable only through recall, so it prints on a moderate match. With built-in memory turned off, that
+   is every note.
+2. **Strong matches among the notes Claude can see.** Their index line is already in context, so they print
+   only when the match is strong, at most two per prompt.
+
+Known limit: in a store whose index is longer than the loaded part, the moderate match lets unrelated notes
+through. On a made-up store of 400 notes, a prompt about a note Claude already sees still got 1.8 lines about
+other notes.
+
+A store whose index fits the loaded part sees few lines. Most prompts that no note helps get
+none, though not all. Lines that record a rejected option (`[rejected]`, at most two) have a gate of their
+own. A hook failure never blocks the prompt: it prints one `engram: semantic recall is OFF - …` line instead.
 
 When `--dir` is omitted, Engram uses the directory the session started in (`CLAUDE_PROJECT_DIR`, which
 Claude Code sets for hooks; by hand, the working directory) and finds the store Claude Code itself uses:
@@ -210,9 +224,9 @@ The read path — service-less semantic recall on every prompt:
 ```mermaid
 flowchart LR
     P([user prompt]) --> H[UserPromptSubmit<br/>hook]
-    H --> R{recall:<br/>cosine ≥ floor?}
-    R -- "no (far from every note)" --> X([silence — nothing injected])
-    R -- yes --> K["top-k L2 hits<br/>score = minmax(cos)·w<sub>rel</sub> + importance·w<sub>imp</sub> + recency·w<sub>rec</sub>"]
+    H --> R{"note beyond the loaded index:<br/>moderate match?<br/>note already in it:<br/>strong match?"}
+    R -- "no" --> X([silence — nothing injected])
+    R -- yes --> K["at most 3 hits, unseen notes first<br/>rank = minmax(cos)·w<sub>rel</sub> + importance·w<sub>imp</sub> + recency·w<sub>rec</sub>"]
     K --> CTX([hits land in context])
     CTX -.->|only if it matters| L3[agent reads the full note]
 
@@ -256,9 +270,11 @@ A few design notes:
 - **Scoring** is a weighted sum in the Generative Agents style, with min-max-normalized relevance.
   Raw cosine similarity is compressed into a narrow band; without normalization, importance and
   recency would drown out the actual query match. The weights are tunable.
-- **Abstention.** Hits below a raw-cosine floor (`ENGRAM_RELEVANCE_FLOOR`, default 0.35) are
-  dropped. It is set low so that a real match is never hidden, and it therefore stops only prompts far from everything
-  in the store: 36 of 40 off-topic test prompts still returned a note (2026-12-20).
+- **Two gates.** The hook judges a note by whether the session already sees its index line. Unseen notes
+  pass on their cosine alone. Visible ones need a higher score: the cosine compared with what the prompt gets
+  from 50 unrelated texts, plus identifiers and rare words shared with the note. `engram recall` keeps a plain
+  floor (`ENGRAM_RELEVANCE_FLOOR`, default 0.35). It is set low so that a real match is never hidden, and 36 of 40
+  off-topic test prompts still returned a note with it (2026-12-20).
 - **The index is disposable.** `.engram/` rebuilds from the markdown whenever notes are added,
   edited, or deleted, and is saved batch by batch, so an interrupted build resumes where it stopped.
   The files remain the authority.
@@ -275,6 +291,8 @@ The instruments live in the repo; the caveats are part of the results.
 | `bench_recall.py` | semantic 100%@5 vs lexical 0%@5 | paraphrase set constructed for zero lexical overlap (n=12) — proves the semantic gap closes, not an effect size |
 | `bench_curate.py` | op-accuracy 100%, contradiction-catch 100%, false-invalidates 0, over 3 runs | clean-case set, adjudicated by headless `claude -p` |
 | `bench_curate.py` (hard set) | same 100/100/0 over 5 runs; confidence calibration τ=0.770, coverage 95% | confusable neighbors, value-change-vs-contradiction boundaries, cross-lingual; risk 0/60 is an upper bound (≲5% at 95% CI), not a measurement; τ gates nothing since 2026-12-17 |
+| `bench_precision.py` | 400 made-up notes, half of them beyond the index cut: the unseen note prints for 20 of 20 prompts (16 under the previous rule), and 16 of 20 off-topic prompts stay silent (3 before) | synthetic, 20 prompts per kind; a prompt about a note already in the loaded index prints that note for none of 20, by design, but still 1.8 lines about other notes (3.0 before, with the right note for 19 of 20); the int8 model gives the same counts for unseen notes and off-topic prompts on Apple silicon, Linux arm64 and emulated x86_64 |
+| real prompts (data not published) | 20% of printed note lines are relevant (95% interval 8 to 33), at 0.4 lines per prompt; before, 10% (6 to 13) at 3.0 lines. No note line on 75% of the prompts no note helps, and no line at all, `[rejected]` ones included, on 43% of the prompts nothing helps; before, 0% for both. With the int8 model of new installs: 19%, 77% and 40% | relevance as graded by an LLM judge, not proof that a line changed the answer; 136 held-out prompts from one owner's projects, used a second time, so slightly optimistic; notes graded in their current text, often edited after the prompt; the 20% leaves out `[rejected]` lines, of which about 5% are relevant |
 | `bench_quality.py` | confusables p@1 88%, negation 100%, exact-keyword 100%, RU↔EN 100%; 112-note store recalls identically to 12 notes | small n per dimension (4–12); the p@1 misses trace to scoring weights, not retrieval; one off-topic leak at cosine 0.374, inside the known 0.37–0.45 overlap band |
 
 ## Guardrails

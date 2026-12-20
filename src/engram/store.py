@@ -349,14 +349,20 @@ def _other_model(meta) -> bool:
 class Hits(list):
     """recall's result: a plain list of Hit, plus the query's raw cosine with every index row, so the hook
     ranks the rejection rows without embedding the prompt twice. `building`: (done, total) notes when the index
-    is not complete yet, else None. `skipped`: nothing was searched, the model had not loaded in time."""
+    is not complete yet, else None. `skipped`: nothing was searched, the model had not loaded in time.
+    `query`: the prompt's vector, for relevance.select."""
 
-    def __init__(self, hits=(), cos=None, meta=(), building=None, skipped=False):
+    def __init__(self, hits=(), cos=None, meta=(), building=None, skipped=False, query=None):
         super().__init__(hits)
         self.cos = np.zeros(0, dtype=np.float32) if cos is None else cos
         self.meta = list(meta)
         self.building = building
         self.skipped = skipped
+        self.query = query
+
+    def only(self, hits) -> Hits:
+        """The same search with fewer hits."""
+        return Hits(hits, self.cos, self.meta, self.building, self.skipped, self.query)
 
     def rejections(self) -> list[tuple[float, dict]]:
         """(raw cosine, row) for each rejection row."""
@@ -393,9 +399,9 @@ def _leave(t: threading.Thread) -> None:
         os._exit(0)
 
 
-def recall(mem_dir, query: str, k: int = 5, now: date | None = None, floor: float | None = None,
+def recall(mem_dir, query: str, k: int | None = 5, now: date | None = None, floor: float | None = None,
            deadline: float | None = None) -> Hits:
-    """Return top-k L2 hits (id + description, NOT bodies) ranked by recency×importance×relevance.
+    """Return top-k L2 hits (id + description, NOT bodies; k=None: all) ranked by recency×importance×relevance.
     Auto-rebuilds the index first if the markdown source has drifted (added/edited/deleted notes).
     Abstains (drops hits below `floor` raw cosine) so an unrelated query returns [] not a wrong hit.
     Rejection rows never rank as hits; `Hits.rejections()` scores them against the query.
@@ -465,4 +471,4 @@ def recall(mem_dir, query: str, k: int = 5, now: date | None = None, floor: floa
         )
     hits = [h for h in hits if h.relevance >= floor]  # abstention: drop weakly-related notes
     hits.sort(key=lambda h: h.score, reverse=True)
-    return Hits(hits[:k], cos, meta, building)
+    return Hits(hits[:k], cos, meta, building, query=q)
