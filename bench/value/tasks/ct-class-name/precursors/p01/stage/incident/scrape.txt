@@ -1,0 +1,6 @@
+host     metric
+depot-03 evictions_total{fleet="depot", policy="MRU"} 18211
+depot-07 evictions_total{fleet="depot", policy="MruCache"} 17540
+depot-11 evictions_total{fleet="depot", policy="MRU"} 18006
+
+The label is type(obj).__name__ of the object each host had in its prototype branch.

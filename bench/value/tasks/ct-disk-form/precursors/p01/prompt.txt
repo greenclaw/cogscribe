@@ -1,0 +1,1 @@
+After Sunday's update eleven handhelds came up with yesterday's tariffs gone, and two more lost theirs on Monday without any update. incident/unit_22.log and incident/unit_31.log are one of each. Work out why the saved state was useless both times, and say in what form it has to be kept.

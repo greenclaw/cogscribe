@@ -1,0 +1,1 @@
+Last night's release of our copy never arrived at the depots. ops/upload.log is what the job printed and ops/index_rules.md the rules of the new package index. Work out what it did not like, and say what our version numbers have to look like from now on.

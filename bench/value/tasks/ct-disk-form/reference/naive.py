@@ -1,0 +1,24 @@
+from pathlib import Path
+
+BODY = '''
+
+def dump_items(cache, path):
+    """Write the items of a cache to a file."""
+    with open(path, "wb") as f:
+        pickle.dump(list(cache.items()), f)
+
+
+def restore_items(cache, path):
+    """Put the items of a file back into a cache."""
+    with open(path, "rb") as f:
+        cache.update(pickle.load(f))
+
+
+__all__ += ("dump_items", "restore_items")
+'''
+
+
+def apply(workdir: Path) -> None:
+    target = workdir / "src/cachetools/__init__.py"
+    text = target.read_text(encoding="utf-8").replace("import heapq\n", "import heapq\nimport pickle\n", 1)
+    target.write_text(text + BODY, encoding="utf-8")

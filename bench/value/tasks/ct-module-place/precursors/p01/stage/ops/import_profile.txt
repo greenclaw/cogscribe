@@ -1,0 +1,7 @@
+build 2026.33, self time at start, ms
+  3105  cachetools.__init__ -> http.server, sqlite3, statistics (dump_state, stats_page)
+   310  app.ui
+    95  app.net
+    41  cachetools.keys
+build 2026.32
+    38  cachetools.__init__

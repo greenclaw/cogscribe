@@ -1,0 +1,21 @@
+{
+ "engram": "a4c5e14",
+ "model": "claude-sonnet-5-5",
+ "seed": 20261220,
+ "jobs": 3,
+ "cpus": 4,
+ "timeout_s": 900,
+ "reps": 1,
+ "conds": [
+  "CF"
+ ],
+ "sizes": [],
+ "part_a": [
+  "ct-disk-form",
+  "ct-speak-up",
+  "ct-next-number",
+  "ct-text-weight",
+  "ct-refusal"
+ ],
+ "part_b": []
+}

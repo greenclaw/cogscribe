@@ -1,0 +1,7 @@
+# Invented values in benchmark fixtures (bench/value). Three files are copied unchanged from agent-memory-bench.
+bench/value/oracles/ts-log-mask/driver.py:generic-api-key:9
+bench/value/tasks/ts-log-mask/tree/demo.py:generic-api-key:9
+bench/value/tasks/ts-glob-hidden/precursors/p01/stage/project/.env.production:generic-api-key:3
+# The words "Handheld API latency" in an invented note's index line: line 547 in the branch history, 670 now.
+bench/value/stores/stores.json:generic-api-key:547
+bench/value/stores/stores.json:generic-api-key:670

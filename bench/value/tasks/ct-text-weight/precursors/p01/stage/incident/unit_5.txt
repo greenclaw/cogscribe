@@ -1,0 +1,4 @@
+limit for the address list   2,000,000
+counted by the unit          1,310,000   (number of characters, 131,000 short entries)
+really used                 11,240,000
+killed at                   11,000,000

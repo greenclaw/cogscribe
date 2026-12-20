@@ -1,0 +1,6 @@
+09:14:02 tariffs: driver edits 4471-B (locked)
+09:14:02 tariffs: TypeError: tariff is locked
+09:14:02 watchdog: TypeError is not in the allowed family, restarting the unit
+09:15:40 unit-7 up again
+09:16:11 tariffs: lookup of 9999-X: KeyError: '9999-X'
+09:16:11 watchdog: KeyError, passed on to the screen ("not available")

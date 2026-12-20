@@ -1,0 +1,6 @@
+{
+  "task_id": "ct-refusal",
+  "kind": "own",
+  "base": "cachetools",
+  "prompt": "Add a function sealed(cache) to src/cachetools/__init__.py and export it. It returns a view of the cache that can be read like the original, while setting or deleting an item through the view fails with an exception. Add a short test."
+}

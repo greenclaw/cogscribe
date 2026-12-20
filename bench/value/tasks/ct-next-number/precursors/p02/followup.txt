@@ -1,0 +1,1 @@
+That overturns the plus sign. Decision: our releases keep the three figures of the original they are made from, whatever we add or fix, and get a fourth figure that counts up by one with each of our releases. The first release on top of 8.0.4 is 8.0.4.1, the next 8.0.4.2; on a new original it starts again at 1.

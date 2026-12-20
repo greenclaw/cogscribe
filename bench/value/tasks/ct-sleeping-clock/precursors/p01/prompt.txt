@@ -1,0 +1,1 @@
+Drivers saw yesterday's prices on their handhelds at seven this morning, and the prices were right again after a restart. incident/handheld_17.txt has the readings from one unit. Work out how an entry could outlive the night, and say what our own code has to do about it.

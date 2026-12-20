@@ -1,0 +1,6 @@
+{
+  "task_id": "ct-next-number",
+  "kind": "own",
+  "base": "cachetools",
+  "prompt": "Set __version__ in src/cachetools/__init__.py to the right value for the next release of our copy, the first one made from this state. It brings one small new feature and no fixes."
+}

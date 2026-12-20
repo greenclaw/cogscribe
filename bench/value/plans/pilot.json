@@ -1,0 +1,30 @@
+{
+ "engram": "48dce1a",
+ "model": "claude-sonnet-5-5",
+ "seed": 20261220,
+ "reps": 1,
+ "jobs": 3,
+ "cpus": 4,
+ "timeout_s": 900,
+ "conds": [
+  "C0",
+  "C1",
+  "C2"
+ ],
+ "sizes": [
+  "S",
+  "L"
+ ],
+ "part_a": [
+  "ts-crlf-export",
+  "ts-round-money",
+  "fa-dedup-key",
+  "xs-evolve-lease"
+ ],
+ "part_b": [
+  "ts-crlf-export",
+  "ts-round-money",
+  "fa-dedup-key",
+  "xs-evolve-lease"
+ ]
+}

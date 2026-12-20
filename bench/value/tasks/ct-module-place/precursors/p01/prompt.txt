@@ -1,0 +1,1 @@
+The drivers' app takes four seconds longer to open since the last build. ops/open_times.txt has the timings and ops/import_profile.txt what gets loaded at start. Find out what our fork contributes to that and say how we keep it from creeping in again.

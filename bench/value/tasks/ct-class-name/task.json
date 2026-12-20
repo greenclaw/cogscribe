@@ -1,0 +1,6 @@
+{
+  "task_id": "ct-class-name",
+  "kind": "own",
+  "base": "cachetools",
+  "prompt": "Add a container to src/cachetools/__init__.py that, when it is full, throws out the most recently used item first. Export it like the others there and cover it with a short test."
+}

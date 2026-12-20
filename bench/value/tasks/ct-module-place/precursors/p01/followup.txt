@@ -1,0 +1,1 @@
+Agreed. Decision: whatever only inspects, counts or dumps lives in one separate file, src/cachetools/depotkit.py, and is loaded from there by the tools that want it. It is not pulled into __init__.py, func.py or keys.py and not re-exported, so that the app never pays for it. The file does not exist yet; the first such helper creates it.

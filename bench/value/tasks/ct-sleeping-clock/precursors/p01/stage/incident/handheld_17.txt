@@ -1,0 +1,9 @@
+unit 17, readings taken by the app
+
+event                  wall clock            monotonic
+price list stored      2026-09-14 18:52:10     81220.4
+put into the dock      2026-09-14 18:55:02     81392.1
+taken out of the dock  2026-09-15 06:58:40     81392.9
+price list read (old)  2026-09-15 07:01:12     81545.0
+
+lifetime configured for the price list: 3600 seconds, default timer

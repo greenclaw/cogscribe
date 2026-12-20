@@ -1,0 +1,1 @@
+Agreed: a lifetime below zero is the caller's mistake. From now on the constructor refuses it with ValueError, loudly, instead of handing out a store that forgets everything.

@@ -1,0 +1,5 @@
+2026-10-05 17:58:40 unit-31 (trial build, state as one JSON document) saving /var/depot/state.json
+2026-10-05 17:58:40 unit-31 battery removed
+2026-10-06 05:31:02 unit-31 loading /var/depot/state.json
+2026-10-06 05:31:02 unit-31 json.decoder.JSONDecodeError: Unterminated string starting at: line 1 column 48211
+2026-10-06 05:31:02 unit-31 state discarded, starting empty (2,960 of 3,104 tariffs had been written)

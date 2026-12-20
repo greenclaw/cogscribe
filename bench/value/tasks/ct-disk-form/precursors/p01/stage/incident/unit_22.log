@@ -1,0 +1,4 @@
+2026-10-04 05:40:11 unit-22 image 41 installed (depot.models split into depot.pricing and depot.routes)
+2026-10-04 05:40:19 unit-22 loading /var/depot/state.pickle
+2026-10-04 05:40:19 unit-22 AttributeError: Can't get attribute 'Tariff' on <module 'depot.models'>
+2026-10-04 05:40:19 unit-22 state discarded, starting empty

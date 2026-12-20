@@ -1,0 +1,1 @@
+Confirmed on two more units. Decision: on the handhelds time.monotonic() stands still while the unit sleeps in its dock, so a lifetime measured with it stretches over the whole night. Everything with a lifetime that we construct ourselves gets timer=time.time passed explicitly. The desktop suite never shows this, because a desktop does not doze off.

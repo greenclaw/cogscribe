@@ -1,0 +1,1 @@
+That is the cause. Decision: everything our copy of the library raises on purpose is a KeyError or a subclass of it, never TypeError, ValueError or RuntimeError. The watchdog lets only the KeyError family pass and reboots the unit on all others, and we cannot change the watchdog.

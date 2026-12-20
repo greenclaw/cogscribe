@@ -1,0 +1,1 @@
+Depots 3 and 12 both report version 8.0.4 of our copy of cachetools and behave differently. incident/builds.txt has what is installed there. Work out how that can be, and say how our releases have to be numbered so that nobody mixes them up with the original or with each other.

@@ -1,0 +1,1 @@
+Agreed: our releases keep the number of the original they are made from and add a local part that counts up, so 8.0.4+depot.1, then 8.0.4+depot.2. We never invent a number the original could use itself.

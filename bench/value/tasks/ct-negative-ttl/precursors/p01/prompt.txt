@@ -1,0 +1,1 @@
+Depot 5 ran without any stored tariffs for two days and nobody noticed, it was only slow. incident/depot5_config.txt has its settings and incident/hit_rate.txt the figures. Work out why nothing was ever kept, and say what our constructor should do with such a setting.

@@ -1,0 +1,4 @@
+10:02:11 plan([4, 9])  miss, computed: route via stops 4 and 9
+10:02:40 plan((4, 9))  hit, answered: route via stops 4 and 9
+
+plan() takes either a route (list of stop numbers) or a window (pair: from hour, to hour)
