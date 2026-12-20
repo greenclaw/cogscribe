@@ -484,6 +484,7 @@ def main(argv=None) -> int:
             from engram import shown
 
             if len(prompt) < 15 or prompt.startswith("/") or shown.is_notice(prompt):
+                shown.advance(args.dir, payload)
                 return 0
             if not Path(args.dir).is_dir():
                 return 0  # no store: silent, like the global-hook mode without one

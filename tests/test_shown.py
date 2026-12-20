@@ -259,6 +259,29 @@ def test_a_request_is_no_notice(s, prompt):
     assert "hosting" in s.hook(prompt)
 
 
+WATCH = '<pasted_content id="c3">\n[horde watch] a task finished\n</pasted_content id="c3">'
+
+
+def test_words_typed_after_a_pasted_notice_are_a_request(s, monkeypatch):
+    assert "hosting" in s.hook(f"{WATCH}\nhow do we deploy this?")
+    monkeypatch.setattr(store, "recall", lambda *a, **k: pytest.fail("recall ran"))
+    assert s.hook(WATCH + "\n") == s.hook(f"{WATCH}\n{WATCH}") == ""
+
+
+@pytest.mark.parametrize("skipped", ["[INBOX] three new messages", "/compact now please", "yes"])
+def test_a_skipped_prompt_moves_the_scan_on(s, skipped):
+    s.hook(skipped)
+    assert not s.state.exists()  # nothing to move before the first recall
+    first = s.ask()
+    s.answer()
+    assert s.hook(skipped) == ""
+    assert json.loads(s.state.read_text())["offset"] == s.path.stat().st_size
+    assert s.ask() == ""
+    s.compact()
+    s.hook(skipped)
+    assert s.ask() == first
+
+
 def test_the_environment_adds_prefixes(s, monkeypatch):
     monkeypatch.setenv("ENGRAM_SKIP_PREFIXES", "[my bot]\n\n  \n[cron] ")
     assert s.hook("[my bot] nightly run finished") == s.hook("[cron] nightly run finished") == ""

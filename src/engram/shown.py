@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-from engram.transcript import READ_CAP
+from engram.transcript import PASTED, READ_CAP
 
 HEADER = ("engram semantic recall (background context; verify before asserting — read the full note at its path if it "
           "matters):")
@@ -44,7 +44,10 @@ class State(NamedTuple):
 
 
 def is_notice(prompt: str) -> bool:
-    text = PASTE_TAG.sub("", prompt, count=1) if PASTE_TAG.match(prompt) else prompt.lstrip()
+    prompt = prompt.lstrip()
+    if (m := PASTED.match(prompt)) and (rest := prompt[m.end():].strip()):  # words typed after a paste are a request
+        return is_notice(m[0]) and is_notice(rest)
+    text = PASTE_TAG.sub("", prompt, count=1) if PASTE_TAG.match(prompt) else prompt
     more = (p.strip() for p in os.environ.get("ENGRAM_SKIP_PREFIXES", "").split("\n"))
     return text.startswith((*NOTICES, *(p for p in more if p)))
 
@@ -107,6 +110,16 @@ def save(mem_dir, payload: dict, state: State | None) -> None:
                 p.unlink()
     except Exception as e:  # noqa: BLE001 — the next prompt prints everything again
         _warn("shown lines not saved", e)
+
+
+def advance(mem_dir, payload) -> None:
+    """Move a stored state on at a prompt that gets no recall: a session may get notices only for hours, and the next
+    real prompt would read all of that at once. Never raises."""
+    try:
+        if (f := _file(mem_dir, payload)) and f.exists():
+            save(mem_dir, payload, seen(mem_dir, payload)[1])
+    except Exception as e:  # noqa: BLE001
+        _warn("shown lines not read", e)
 
 
 def _scan(path: str, old: State | None) -> State:
