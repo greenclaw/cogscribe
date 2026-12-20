@@ -46,7 +46,7 @@ The word is never printed without its interval.
 
 ## Where the tasks come from
 
-29 tasks come from [agent-memory-bench](https://github.com/GiulioDER/agent-memory-bench) (Apache-2.0, see `NOTICE.md`).
+28 tasks come from [agent-memory-bench](https://github.com/GiulioDER/agent-memory-bench) (Apache-2.0, see `NOTICE.md`).
 Eleven are ours, on a copy of [cachetools](https://github.com/tkem/cachetools) (MIT).
 
 **Screening** (sonnet, engram a4c5e14 image, never scored): a decision task stays when it fails in at least 2 of 3 runs without
