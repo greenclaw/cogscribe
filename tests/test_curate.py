@@ -871,3 +871,13 @@ def test_apply_refuses_a_key_that_yaml_escapes_or_wraps(tmp_path, capsys, change
     res = capsys.readouterr()
     assert "holds what looks like a secret" in res.err and "AKIA" not in res.out + res.err
     assert [p.name for p in mem.iterdir()] == ["a.md"] and (mem / "a.md").read_bytes() == before
+
+
+@pytest.mark.parametrize("esc", ["\\U00110000", "\\UFFFFFFFF"])  # chr() ValueError, OverflowError inside yaml.scan
+def test_add_whose_body_starts_with_an_out_of_range_yaml_escape_is_written(tmp_path, capsys, esc):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    cs = tmp_path / "cs.json"
+    cs.write_text(json.dumps({"changes": [{**_GOOD, "body": f'---\nx: "{esc}"\n---\ntext'}]}))
+    assert main(["curate", "apply", str(cs), "--dir", str(mem)]) == 0
+    assert esc in (mem / "good.md").read_text()

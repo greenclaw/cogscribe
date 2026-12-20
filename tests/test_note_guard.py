@@ -562,3 +562,10 @@ def test_check_note_refuses_a_key_hidden_by_yaml(tmp_path, monkeypatch, capsys, 
     text = f"---\nname: n\n{front.replace('KEY', key) if 'PRIVATE' not in front else front}\ntype: project\n---\nb\n"
     rc, _, err = _check(monkeypatch, capsys, _write(mem / "n.md", text))
     assert rc == 2 and "holds what looks like a secret" in err and key not in err
+
+
+@pytest.mark.parametrize("esc", ["\\U00110000", "\\UFFFFFFFF"])
+def test_index_with_an_out_of_range_yaml_escape_is_still_checked(tmp_path, monkeypatch, capsys, esc):
+    idx = tmp_path / "memory" / "MEMORY.md"
+    rc, _, err = _check(monkeypatch, capsys, _write(idx, f'---\nx: "{esc}"\n---\n- [k](k.md) — fixed in #7\n'))
+    assert rc == 2 and "#7" in err and "internal error" not in err

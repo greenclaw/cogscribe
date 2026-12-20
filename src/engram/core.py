@@ -110,7 +110,7 @@ def _frontmatter_secret(text: str) -> re.Match | None:
         for t in yaml.scan(front.group(1)):
             if isinstance(t, yaml.ScalarToken) and (m := SECRET.search(t.value)):
                 return m
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError, OverflowError):  # the last two: chr() on an out-of-range \\U escape
         pass  # unreadable frontmatter is frontmatter_error's to refuse
     return None
 
