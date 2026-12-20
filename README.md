@@ -49,10 +49,11 @@ You need:
 - [`uv`](https://docs.astral.sh/uv/). If the shell does not find `engram` after the install, run `uv tool update-shell`
   and open a new terminal.
 - [Claude Code](https://code.claude.com/docs/en/setup), with `claude` on PATH, and git.
-- 2.3 GB of disk space for the model in the Hugging Face cache (`~/.cache/huggingface`). An interrupted download
-  continues when you run `engram setup` again.
-- About 1.7 GB of free memory while a prompt is being answered from your notes. Recall adds PERF_DELAY to each
-  prompt, since the model is loaded afresh every time and nothing keeps running in between.
+- 0.6 GB of disk space for the embedding model (an int8 export of bge-m3) in the Hugging Face cache,
+  `~/.cache/huggingface`. An interrupted download continues when you run `engram setup` again. If the full
+  `BAAI/bge-m3` ONNX model (2.3 GB) is already cached there, Engram uses that one and downloads nothing.
+- About 1.7 GB of free memory for a moment on each prompt, and the time to load the model: PERF_DELAY. The model is
+  loaded afresh each time because nothing keeps running in between.
 
 What happens next: in a project that has notes, every prompt brings the related ones into context. Notes are markdown
 files in `~/.claude/projects/<project>/memory`. After a session has been idle for half an hour, a later one starts a
@@ -66,7 +67,7 @@ an hour per project.
 | pause everything | set `ENGRAM_DISABLE=1` |
 | uninstall | `claude plugin uninstall engram@engram`, `claude plugin marketplace remove engram`, `uv tool uninstall engram` |
 
-Uninstalling keeps your notes and the model (`~/.cache/huggingface/hub/models--BAAI--bge-m3`).
+Uninstalling keeps your notes and the model (`~/.cache/huggingface/hub/models--Xenova--bge-m3`).
 
 ## Quickstart
 
@@ -84,7 +85,8 @@ engram curate apply changeset.json --dir <memory/>
 ### Live recall in Claude Code sessions
 
 From then on, every prompt in every project is recalled against that project's store and relevant
-notes land in context. Off-topic prompts stay silent thanks to an abstention floor, and a hook
+notes land in context. The closest notes are shown even when they fit loosely: a similarity floor stops only
+prompts far from everything in the store (36 of 40 off-topic test prompts still returned a note). A hook
 failure never blocks the prompt: it prints one `engram: semantic recall is OFF - …` line instead.
 
 When `--dir` is omitted, Engram derives the store from the working directory: the Claude Code
@@ -190,7 +192,7 @@ The read path — service-less semantic recall on every prompt:
 flowchart LR
     P([user prompt]) --> H[UserPromptSubmit<br/>hook]
     H --> R{recall:<br/>cosine ≥ floor?}
-    R -- "no (off-topic)" --> X([silence — nothing injected])
+    R -- "no (far from every note)" --> X([silence — nothing injected])
     R -- yes --> K["top-k L2 hits<br/>score = minmax(cos)·w<sub>rel</sub> + importance·w<sub>imp</sub> + recency·w<sub>rec</sub>"]
     K --> CTX([hits land in context])
     CTX -.->|only if it matters| L3[agent reads the full note]
@@ -236,7 +238,8 @@ A few design notes:
   Raw cosine similarity is compressed into a narrow band; without normalization, importance and
   recency would drown out the actual query match. The weights are tunable.
 - **Abstention.** Hits below a raw-cosine floor (`ENGRAM_RELEVANCE_FLOOR`, default 0.35) are
-  dropped, so an off-topic query returns nothing instead of a confidently wrong note.
+  dropped. It is set low so that a real match is never hidden, and it therefore stops only prompts far from everything
+  in the store: 36 of 40 off-topic test prompts still returned a note (2026-12-20).
 - **The index is disposable.** `.engram/` rebuilds from the markdown whenever notes are added,
   edited, or deleted. The files remain the authority.
 - **Change-sets are untrusted input.** Paths are contained to the store, duplicate targets and
