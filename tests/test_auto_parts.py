@@ -265,6 +265,48 @@ def test_a_dropped_over_age_session_names_what_was_not_read(env, three):
     assert f"s1: bytes {at}-{size(three)} not read" in log and "s2: transcript not readable" in log
 
 
+def test_a_dropped_over_age_session_that_shrank_was_not_read(env):
+    t = queue(env, "s1", records=words(5))
+    assert auto.run(env.mem) == 0
+    write(t, words(1), idle_s=7200)  # a new transcript, smaller than the stored offset
+    pending._save(env.mem, {"s1": {"transcript_path": str(t), "ts": time.time() - 3 * 86400}})
+    assert auto.run(env.mem) == 0
+    assert f"s1: bytes 0-{size(t)} not read" in (env.mem / auto.LOG_FILE).read_text()
+
+
+@pytest.mark.parametrize("failure", ["uncleared", "claude", "fix-links", "missing"])
+def test_lines_that_are_no_json_are_named_whatever_else_fails(env, monkeypatch, failure):
+    from engram import curate
+
+    # s1 holds only such lines (or, for the first two, text as well) and is passed; s2 is not cleared
+    t = queue(env, "s1", records=words(1) if failure in ("uncleared", "claude") else [rec("meta", isMeta=True)])
+    with t.open("a") as f:
+        f.write("{broken\n" * 3)
+    os.utime(t, (time.time() - 7200,) * 2)
+    queue(env, "s2", records=words(1, age_s=50000))
+
+    def claude(d, parts, before):
+        assert [g.c.sid for g in parts] == ["s1", "s2"]
+        pending.clear(d, ["s1"], before)
+        return (0, "", "", {"type": "result"}) if failure == "uncleared" else (None, "", "", None)
+
+    if failure in ("uncleared", "claude"):
+        monkeypatch.setattr(auto, "_claude", claude)
+    elif failure == "missing":
+        monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    else:
+        def boom(*a, **k):
+            raise curate.CurateError("store busy")
+
+        monkeypatch.setattr(curate, "fix_links", boom)
+    assert auto.run(env.mem) == 1
+    line = f"s1 bytes 0-{size(t)}: 3 line(s) are no JSON"
+    reason = {"uncleared": "uncleared: ", "claude": "timeout: ", "fix-links": "CurateError: store busy",
+              "missing": "FileNotFoundError: "}[failure]
+    assert f" {reason}" in err(env) and f"; passed unread: {line}" in err(env) and len(err(env)) <= 301
+    assert line in (env.mem / auto.LOG_FILE).read_text()
+
+
 def test_a_given_up_range_stays_on_record(env, three, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "noclear")
     assert auto.run(env.mem) == 1 and auto.run(env.mem) == 1
@@ -290,3 +332,4 @@ def test_lines_that_are_no_json_reach_auto_error_once_passed(env, monkeypatch, t
     [s] = pending.progress(env.mem)["s1"]["skipped"]
     assert (s["from"], s["to"], s["why"]) == (0, size(t), "3 line(s) are no JSON")
     assert pending.load(env.mem) == {} and len(env.calls()) == 2 * text
+    assert "3 line(s) are no JSON" in (env.mem / auto.LOG_FILE).read_text()

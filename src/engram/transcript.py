@@ -26,8 +26,12 @@ REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 OUTPUT = ("<task-notification", "<local-command-stdout", "<local-command-stderr", "<local-command-caveat",
           "<bash-stdout", "<bash-stderr",  # user records Claude Code writes itself
           "Another Claude session sent a message", "<cross-session-message", "<teammate-message", "<agent-message")
-# a tool typed it into the terminal for another agent, so its record has a human origin
-AGENT = re.compile(r"\s*(?:<pasted_content[^>]*>\s*)?\[(?:agent-deck from:|[^\]\n]*\] automatic notice, not from the owner)")
+# heads of messages a tool typed into the terminal for another agent (their records have a human origin): agent-deck's
+# own four, the one agents write themselves, and a notice that says so
+AGENT = re.compile(r"\s*(?:<pasted_content[^>]*>\s*)?\[(?:agent-deck from:|INBOX\]|HEARTBEAT\]|CONDUCTOR RECOVERY\]|from "
+                   r"|[^\]\n]*\] automatic notice, not from the owner)")
+# up to the closing tag with the same id when there is one: the pasted text itself may hold a bare closing tag
+PASTED = re.compile(r"<pasted_content( id=[^>]*)>.*?</pasted_content\1>|<pasted_content\b[^>]*>.*?</pasted_content>", re.S)
 REFUSED, REASON = "The user doesn't want to proceed with this tool use", "the user said:"
 ANSWERED = ("Your questions have been answered:", "The user answered:")
 
@@ -54,8 +58,17 @@ def _origin(r: dict):
     return r["origin"].get("kind") if isinstance(r.get("origin"), dict) else None
 
 
-def _user(text: str) -> tuple[str, str]:
-    return ("another agent, not the user" if AGENT.match(text) else "user"), text
+def _user(text: str):
+    """(role, text) of a message from the terminal: another agent's is no word of the user, but what stands around a
+    pasted one is (a "yes" typed after it)."""
+    rest, pos = [], 0
+    if text.lstrip().startswith("<pasted_content") or not AGENT.match(text):
+        for m in PASTED.finditer(text):
+            if AGENT.match(m[0]):
+                rest += [text[pos:m.start()], m[0]]
+                pos = m.end()
+    for t in (*rest, text[pos:]):
+        yield ("another agent, not the user" if AGENT.match(t) else "user"), t
 
 
 def _said(r: dict):
@@ -65,7 +78,7 @@ def _said(r: dict):
     if r.get("type") == "attachment":
         a = r.get("attachment")
         if isinstance(a, dict) and a.get("type") == "queued_command" and _origin(a) == "human":
-            yield _user(_text(a.get("prompt")))
+            yield from _user(_text(a.get("prompt")))
         return
     if r.get("type") not in ("user", "assistant") or not isinstance(r.get("message"), dict):
         return
@@ -75,7 +88,7 @@ def _said(r: dict):
         yield "assistant", text
         return
     if (kind := _origin(r)) == "human" or (kind is None and not text.lstrip().startswith(OUTPUT)):
-        yield _user(text)
+        yield from _user(text)
     results = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] \
         if isinstance(content, list) else []
     raw = r.get("toolUseResult")

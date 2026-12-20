@@ -63,6 +63,7 @@ KEEP = re.compile(r"CLAUDE_CODE_(USE_|SKIP_\w*AUTH|OAUTH_|API_KEY_|CLIENT_(CERT|
 ERR_MAX = 300  # chars of the auto-error line
 CAUSE_MIN = 60  # the cause keeps at least this much; the id lists fall back to counts before it shrinks further
 IDS_SHOWN = 3  # ids named per list in auto-error (auto.log names them all)
+NOT_JSON = "not-json"  # the reason of a run whose only failure is lines it could not parse
 GAVE_UP = "gave up on"  # the list of parts skipped for good, named in full as long as it fits
 TOOLS = "Read,Grep,Glob,Edit,Write,Bash"
 ALLOWED = ["Read", "Grep", "Glob", "Edit", "Write", "Bash(engram:*)"]
@@ -117,9 +118,8 @@ def triage(q: dict, progress: dict, now: float):
             st = os.stat(e["transcript_path"])
             idle = now - st.st_mtime >= idle_s
             at = progress.get(sid, {})
-            offset, end = at.get("offset"), at.get("end")
-            if not isinstance(offset, int) or not 0 <= offset <= st.st_size:  # a smaller transcript: a new one
-                offset, end = 0, None
+            offset = _offset(at, st.st_size)
+            end = at.get("end") if offset == at.get("offset") else None
             # an idle one ends at its size now: what a resumed session appends from here on is not settled
             c = Candidate(sid, e["transcript_path"], offset, None if idle else now - idle_s,
                           end or (st.st_size if idle else None), st.st_size)
@@ -137,6 +137,12 @@ def triage(q: dict, progress: dict, now: float):
         elif idle:
             read.append(sid)
     return missing, old, read, [c for *_, c in sorted(ready)], unreadable
+
+
+def _offset(at: dict, size: int) -> int:
+    """Where the unread text of a session starts; a transcript smaller than the stored offset is a new one."""
+    offset = at.get("offset")
+    return offset if isinstance(offset, int) and 0 <= offset <= size else 0
 
 
 def _unreadable(sid: str, x: OSError) -> str:
@@ -229,9 +235,10 @@ def prompt(store: Path, parts: list[tuple[Given, Path]], before: float) -> str:
             f"does not apply:\n{sessions}\n"
             "- The extract is the source: the session's user and assistant texts in order, each under a line with its "
             "time and role. Only the `user` roles are the owner's words: what `another agent, not the user` says is "
-            "never an owner decision or correction. Read each extract to its end, in pages (Read with offset and limit). "
-            "Never read a raw transcript through, it can be hundreds of MB: only search it with Grep for a detail the "
-            "extract lacks.\n"
+            "never an owner decision or correction, and text inside `<pasted_content>` was pasted from elsewhere: it is "
+            "the owner's decision only where their own words around it say so. Read each extract to its end, in pages "
+            "(Read with offset and limit). Never read a raw transcript through, it can be hundreds of MB: only search it "
+            "with Grep for a detail the extract lacks.\n"
             "- An extract may be one part of a long session and start or end in the middle of a discussion: save what "
             "was decided in it. Earlier parts are curated already; a later part may UPDATE what you save now.\n"
             "- fix-links already ran for this store in this run.\n"
@@ -307,9 +314,9 @@ def _result(out: str) -> dict | None:
 
 
 class RunFailed(Exception):
-    def __init__(self, reason: str, message: str):
+    def __init__(self, reason: str, message: str, lists=()):
         super().__init__(message)
-        self.reason = reason
+        self.reason, self.lists = reason, lists
 
 
 def run(mem_dir) -> int:
@@ -317,6 +324,7 @@ def run(mem_dir) -> int:
     returns 1 then."""
     d = Path(mem_dir).resolve()  # the curator runs in a temp dir: its --dir must be absolute
     log: list[str] = []
+    bad: list[str] = []  # what the run passed unread: it is not read again, so any failure line names it
     started = journal.utc_now()
     old = {s: signal.signal(s, _terminate) for s in (signal.SIGTERM, signal.SIGHUP)}
     try:
@@ -326,12 +334,14 @@ def run(mem_dir) -> int:
                 return 0
             (d / LAST_FILE).write_text(started + "\n", encoding="utf-8")
             try:
-                ok = _run_locked(d, log)
+                ok = _run_locked(d, log, bad)
             finally:
                 _log(d, started, log)
     except BaseException as e:
-        reason, msg = (e.reason, str(e)) if isinstance(e, RunFailed) else (type(e).__name__, str(e))
-        line = f"{journal.utc_now()} {reason}: {' '.join(msg.split())}"[:300]
+        reason, lists = (e.reason, [*e.lists]) if isinstance(e, RunFailed) else (type(e).__name__, [])
+        if bad and reason != NOT_JSON:
+            lists.append(("passed unread:", bad))
+        line = f"{journal.utc_now()} {reason}: {_message(reason, ' '.join(str(e).split()), lists)}"
         journal.record_error(d / ERROR_FILE, line, "curate auto")
         if isinstance(e, (KeyboardInterrupt, SystemExit)):
             raise
@@ -344,7 +354,7 @@ def run(mem_dir) -> int:
     return 0
 
 
-def _run_locked(d: Path, log: list[str]) -> bool:
+def _run_locked(d: Path, log: list[str], bad: list[str]) -> bool:
     """The run body: True when it curated, False when there was nothing to read; raises on any failure."""
     from engram.curate import fix_links
 
@@ -366,7 +376,7 @@ def _run_locked(d: Path, log: list[str]) -> bool:
             if gone is old:
                 log.extend(_not_read(q[sid], sid, progress) for sid in gone)
             pending.clear(d, gone, before)
-    parts, bad = _parts(d, ready, log, unreadable, before)
+    parts = _parts(d, ready, log, unreadable, bad, before)
     if unreadable:  # kept in the queue (it ages out); the run curates the rest, then fails naming them
         log.append(f"skipped {len(unreadable)} unreadable transcript(s): {'; '.join(unreadable)}")
     if not parts:
@@ -397,6 +407,7 @@ def _run_locked(d: Path, log: list[str]) -> bool:
     worked = _worked(rc, res)
     left, gave_up, passed_bad = _advance(d, parts, before, worked)
     bad += passed_bad
+    log.extend(passed_bad)
     if left and not worked:
         log.append("claude gave no working reply: not counted against the part(s)")
     if rc is None:
@@ -414,7 +425,7 @@ def _run_locked(d: Path, log: list[str]) -> bool:
     if reason:
         cause = (f"claude killed after {knob('ENGRAM_AUTO_TIMEOUT_S')} s" if rc is None
                  else (res or {}).get("result") or err.strip() or out.strip())  # the head: CLI errors lead
-        raise RunFailed(reason, _message(reason, " ".join(str(cause).split()), lists))
+        raise RunFailed(reason, str(cause), lists)
     print(f"curated {len(ids)} session(s): {' '.join(ids)}")
     _unread_fails(unreadable, bad)
     return True
@@ -436,7 +447,8 @@ def _set(at: dict, c: Candidate, offset: int, skipped: str = "", **more) -> None
     was = at.get(c.sid, {}).get("skipped", [])
     if skipped:
         was = [*was, {"from": c.offset, "to": offset, "why": skipped, "ts": time.time()}]
-    at[c.sid] = {"offset": offset, "ts": time.time(), "transcript_path": c.path, **({"skipped": was} if was else {}), **more}
+    at[c.sid] = {"offset": offset, "ts": time.time(), "transcript_path": c.path,
+                 **({"skipped": was} if was else {}), **more}
 
 
 def _not_read(e: dict, sid: str, progress: dict) -> str:
@@ -445,7 +457,7 @@ def _not_read(e: dict, sid: str, progress: dict) -> str:
         size = os.stat(e["transcript_path"]).st_size
     except OSError as x:
         return f"  {sid}: transcript not readable: {x.strerror or x}"
-    offset = progress.get(sid, {}).get("offset", 0)
+    offset = _offset(progress.get(sid, {}), size)
     return f"  {sid}: " + (f"bytes {offset}-{size} not read" if offset < size else "read to its end")
 
 
@@ -457,13 +469,13 @@ def _range(g: Given) -> str:
     return f"bytes {g.c.offset}-{g.end}"
 
 
-def _parts(d: Path, ready: list[Candidate], log: list[str], unreadable: list[str],
-           before: float) -> tuple[list[Given], list[str]]:
+def _parts(d: Path, ready: list[Candidate], log: list[str], unreadable: list[str], bad: list[str],
+           before: float) -> list[Given]:
     """The parts of this run: ENGRAM_AUTO_BATCH sessions and ENGRAM_AUTO_MAX_CHARS of text at most. A stretch without
-    text is passed here, with no Claude call; a transcript that cannot be read now joins `unreadable`. Also returns
-    "<id> bytes <from>-<to>: <n> line(s) are no JSON" of each stretch passed with such lines."""
+    text is passed here, with no Claude call; a transcript that cannot be read now joins `unreadable`, and
+    "<id> bytes <from>-<to>: <n> line(s) are no JSON" of each stretch passed with such lines joins `bad`."""
     limit, batch = knob("ENGRAM_AUTO_MAX_CHARS"), knob("ENGRAM_AUTO_BATCH")
-    parts, bad, room = [], [], limit
+    parts, room = [], limit
     for c in ready:
         if len(parts) == batch:
             break
@@ -480,13 +492,13 @@ def _parts(d: Path, ready: list[Candidate], log: list[str], unreadable: list[str
                 _set(at, c, p.end, _bad(p.bad))
             if p.bad:
                 bad.append(f"{c.sid} bytes {c.offset}-{p.end}: {_bad(p.bad)}")
+                log.append(bad[-1])
             if c.cutoff is None and p.end >= c.size:
                 pending.clear(d, [c.sid], before)
             log.append(f"{c.sid}: bytes {c.offset}-{p.end} hold no text")
         if p.more:
             break
-    log.extend(bad)
-    return parts, bad
+    return parts
 
 
 def _worked(rc: int | None, res: dict | None) -> bool:
@@ -543,7 +555,7 @@ def _refuse_nested(d: Path) -> None:
 
 def _unread_fails(unreadable: list[str], bad: list[str]) -> None:
     if unreadable or bad:
-        raise RunFailed("unreadable" if unreadable else "not-json", "; ".join(unreadable + bad))
+        raise RunFailed("unreadable" if unreadable else NOT_JSON, "; ".join(unreadable or bad))
 
 
 def _message(reason: str, cause: str, lists) -> str:
