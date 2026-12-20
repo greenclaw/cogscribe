@@ -484,7 +484,7 @@ committed f634084 in .../memory (undo: git -C .../memory revert f634084)</pre><p
             <p class="say">Checkout no longer takes row locks, so you move the tests to SQLite. The curator adds a new note and marks the old one invalidated. The old file stays in git, and recall stops showing it.</p>
             <div class="out"><pre>ad6171c engram: curate (ADD, INVALIDATE)
 <mark>--- a/tests-run-on-real-postgres.md
-+invalidated_by: tests-run-on-in-memory-sqlite</mark></pre><pre><span class="cmd">same prompt: no recall. MEMORY.md now has:</span>
++invalidated_by: tests-run-on-in-memory-sqlite</mark></pre><pre><span class="cmd">same prompt: old note gone. MEMORY.md now has:</span>
 - [Tests run on in-memory SQLite](tests-run-on-in-memory-sqlite.md): `uv run pytest`, no server; no more Postgres</pre></div>
           </div></article>
         </div>
