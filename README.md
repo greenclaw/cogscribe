@@ -60,8 +60,7 @@ and that it does not see yet, and repeats one it already sees in the index only 
 get no note. Notes are markdown files in `~/.claude/projects/<project>/memory`. Once a session has been idle for half an
 hour, or one still in use has gathered enough conversation older than that, the next finished response in the project
 starts a headless Claude run in the background that turns what was learned into notes. A long session is read in parts,
-one per run. Those runs use your
-Claude plan, at most once an hour per project.
+one per run. Those runs use your Claude plan, at most once an hour per project.
 
 Engram does nothing at all in two cases. If Claude Code's auto memory is turned off and the project has no `memory` directory
 yet, there is no store, and Engram does not create one. If the `autoMemoryDirectory` setting moves the notes elsewhere,
@@ -292,7 +291,7 @@ The instruments live in the repo; the caveats are part of the results.
 | `bench_recall.py` | semantic 100%@5 vs lexical 0%@5 | paraphrase set constructed for zero lexical overlap (n=12) — proves the semantic gap closes, not an effect size |
 | `bench_curate.py` | op-accuracy 100%, contradiction-catch 100%, false-invalidates 0, over 3 runs | clean-case set, adjudicated by headless `claude -p` |
 | `bench_curate.py` (hard set) | same 100/100/0 over 5 runs; confidence calibration τ=0.770, coverage 95% | confusable neighbors, value-change-vs-contradiction boundaries, cross-lingual; risk 0/60 is an upper bound (≲5% at 95% CI), not a measurement; τ gates nothing since 2026-12-17 |
-| `bench_precision.py` | 400 made-up notes, half of them beyond the index cut: the unseen note prints for 20 of 20 prompts (16 under the previous rule), and 16 of 20 off-topic prompts stay silent (3 before) | synthetic, 20 prompts per kind; a prompt about a note already in the loaded index prints that note for none of 20, by design, but still 1.8 lines about other notes (3.0 before, with the right note for 19 of 20) |
+| `bench_precision.py` | 400 made-up notes, half of them beyond the index cut: the unseen note prints for 20 of 20 prompts (16 under the previous rule), and 16 of 20 off-topic prompts stay silent (3 before) | synthetic, 20 prompts per kind; a prompt about a note already in the loaded index prints that note for none of 20, by design, but still 1.8 lines about other notes (3.0 before, with the right note for 19 of 20); the int8 model gives the same counts for unseen notes and off-topic prompts on Apple silicon, Linux arm64 and emulated x86_64 |
 | real prompts (data not published) | 20% of printed note lines are relevant (95% interval 8 to 33), at 0.4 lines per prompt; before, 10% (6 to 13) at 3.0 lines. No note line on 75% of the prompts no note helps, and no line at all, `[rejected]` ones included, on 43% of the prompts nothing helps; before, 0% for both. With the int8 model of new installs: 19%, 77% and 40% | relevance as graded by an LLM judge, not proof that a line changed the answer; 136 held-out prompts from one owner's projects, used a second time, so slightly optimistic; notes graded in their current text, often edited after the prompt; the 20% leaves out `[rejected]` lines, of which about 5% are relevant |
 | `bench_quality.py` | confusables p@1 88%, negation 100%, exact-keyword 100%, RU↔EN 100%; 112-note store recalls identically to 12 notes | small n per dimension (4–12); the p@1 misses trace to scoring weights, not retrieval; one off-topic leak at cosine 0.374, inside the known 0.37–0.45 overlap band |
 

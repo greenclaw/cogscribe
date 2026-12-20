@@ -207,14 +207,9 @@ def test_hidden_gates_keep_the_fitted_silence():
 
 
 def test_an_unreadable_index_is_an_error_not_an_empty_one(tmp_path):
-    index = tmp_path / "MEMORY.md"
-    index.write_text("- [n](n.md)")
-    index.chmod(0)
-    try:
-        with pytest.raises(PermissionError):
-            visible_files(tmp_path)
-    finally:
-        index.chmod(0o600)
+    (tmp_path / "MEMORY.md").mkdir()  # unreadable for root too, unlike a mode of 0
+    with pytest.raises(IsADirectoryError):
+        visible_files(tmp_path)
 
 
 def test_neutral_vectors_ship_for_every_calibrated_model():
@@ -230,7 +225,9 @@ def test_neutral_vectors_are_the_embedded_texts():
         pytest.skip("uncalibrated model")
     texts = json.loads((FIXTURES / "neutral_texts.json").read_text())
     v = np.concatenate([embed.Embedder().encode([t]) for t in texts[::7]])
-    assert (np.sum(v * relevance._neutral(cal[0])[::7], axis=1) > 0.999).all()
+    # int8 vectors depend on the CPU (0.978 and up on Linux arm64 and emulated x86_64 against the shipped ones from Apple
+    # silicon); another text's vector stays under 0.65
+    assert (np.sum(v * relevance._neutral(cal[0])[::7], axis=1) > (0.999 if cal[0] == "fp32" else 0.97)).all()
 
 
 @needs_model
