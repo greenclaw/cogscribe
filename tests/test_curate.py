@@ -762,14 +762,13 @@ def test_invalidate_with_a_long_wrapped_reason_still_fails(tmp_path):
 
 _ABSENT = object()
 _GOOD = {"op": "ADD", "name": "good", "description": "d", "body": "b"}
+_BAD = [(op, f, v) for op in ("ADD", "UPDATE") for f in ("description", "body")
+        for v in (_ABSENT, "", " \n\t", "\u200b\ufeff", None, 42, ["x"])
+        if not (op == "UPDATE" and v is _ABSENT)]  # absent on UPDATE: see the untouched test below
 
 
-@pytest.mark.parametrize("value", [_ABSENT, "", " \n\t", None, 42, ["x"]])
-@pytest.mark.parametrize("field", ["description", "body"])
-@pytest.mark.parametrize("op", ["ADD", "UPDATE"])
+@pytest.mark.parametrize("op,field,value", _BAD)
 def test_blank_or_non_string_text_refuses_the_whole_changeset(tmp_path, capsys, op, field, value):
-    if op == "UPDATE" and value is _ABSENT:
-        pytest.skip("an absent field stays untouched on UPDATE")
     mem = tmp_path / "m"
     _note(mem, "a")
     _git(mem, "init", "-q")  # no commit yet: a refusal must not snapshot either
@@ -786,3 +785,34 @@ def test_blank_or_non_string_text_refuses_the_whole_changeset(tmp_path, capsys, 
     assert f"{op} {'bad' if op == 'ADD' else 'a'}:" in err and f"'{field}'" in err
     assert sorted(p.name for p in mem.iterdir()) == [".git", "a.md"] and (mem / "a.md").read_bytes() == before
     assert subprocess.run(["git", "-C", str(mem), "rev-list", "--all"], capture_output=True, text=True).stdout == ""
+
+
+@pytest.mark.parametrize("change", [{"description": "new"}, {"body": "new"}, {"type": "feedback"}])
+def test_update_leaves_an_omitted_description_or_body_untouched(tmp_path, change):
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    assert apply(mem, {"changes": [{"op": "UPDATE", "target": "a", **change}]}) is True
+    meta, body = _split_frontmatter((mem / "a.md").read_text(), mem / "a.md")
+    assert meta["description"] == change.get("description", "old desc")
+    assert body.strip() == change.get("body", "body")
+
+
+@pytest.mark.parametrize("name", ["", "  ", "\u200b", "learnings/", "learnings/ "])
+def test_add_with_a_blank_name_writes_nothing(tmp_path, name):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    with pytest.raises(CurateError, match="'name'"):
+        apply(mem, {"changes": [{**_GOOD, "name": name}]})
+    assert list(mem.iterdir()) == []
+
+
+@pytest.mark.parametrize("extra", [{"body": ""}, {"retires": "x"}, {}])  # field, retires and secret errors
+def test_error_does_not_echo_a_key_shaped_or_multiline_name(tmp_path, extra):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    key = "AKIA" + "EXAMPLE0" * 2
+    for name, leak in ((key, key), ("a\nforged line", "\n")):
+        ch = {**_GOOD, "name": name, **(extra or {"body": f"key {key}"})}
+        with pytest.raises(CurateError) as e:
+            apply(mem, {"changes": [ch]})
+        assert leak not in str(e.value)

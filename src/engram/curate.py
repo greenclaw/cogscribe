@@ -25,6 +25,11 @@ from engram import core, journal
 class CurateError(Exception):
     """A change-set can't be applied (bad shape, unknown op, missing target, ADD over an existing note)."""
 
+    def __init__(self, message: str):
+        # messages echo untrusted names: never a key, never a second line
+        message = core.SECRET.sub("<redacted>", message)
+        super().__init__("".join(c if c.isprintable() else repr(c)[1:-1] for c in message))
+
 
 def load_changeset(source: str) -> dict:
     text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
@@ -94,9 +99,14 @@ def _resolve_target(mem_dir: Path, target: str, op: str) -> Path:
     raise CurateError(f"{op} {target}: no such note")
 
 
+def _visible(value: str) -> bool:
+    """False for text that shows nothing: blank, or only zero-width/control characters."""
+    return any(c.isprintable() and not c.isspace() for c in value)
+
+
 def _text(ch: dict, field: str) -> str:
     value = _require(ch, field)
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or not _visible(value):
         got = "blank" if isinstance(value, str) else type(value).__name__
         raise CurateError(f"{_who(ch)}: {field!r} must be a non-blank string, got {got}")
     return value
@@ -116,7 +126,9 @@ def _edit_for(mem_dir: Path, ch, today: date):
     if op == "NOOP":
         return None
     if op == "ADD":
-        name = _require(ch, "name")
+        name = _text(ch, "name")
+        if not _visible(name.split("/")[-1]):
+            raise CurateError(f"ADD {name}: 'name' must not end in a blank file name")
         path = _note_path(mem_dir, name, op)
         if path.exists():
             raise CurateError(f"ADD {name}: note already exists (use UPDATE)")
