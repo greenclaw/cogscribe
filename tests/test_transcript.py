@@ -1,0 +1,133 @@
+"""The curator's extract of a transcript: what is kept, once and in order, and where a part ends."""
+import json
+
+import pytest
+from autokit import rec, write
+
+from engram import transcript
+
+REFUSAL = ("The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the "
+           "new_string was NOT written to the file). ")
+
+
+def result(text, error=False, **kw):
+    return rec([{"type": "tool_result", "tool_use_id": "t", "content": text, "is_error": error}], **kw)
+
+
+def queued(text, kind="human", **kw):
+    a = {"type": "queued_command", "commandMode": "prompt", "prompt": text, "origin": {"kind": kind}, **kw}
+    return {**rec(""), "type": "attachment", "attachment": a, "message": None}
+
+
+def said(tmp_path, *records):
+    """[(role, text)] of the extract of these records."""
+    t = write(tmp_path / "t.jsonl", records)
+    p = transcript.part(t, 0, None, None, 10**9, True)
+    assert p.end == t.stat().st_size and not p.more
+    return [(b.partition("\n")[0][1:-1].partition(" ")[2], b.partition("\n")[2]) for b in p.text.split("\n\n") if b]
+
+
+def test_texts_keep_their_order_time_and_role(tmp_path):
+    r = [rec("why?"), rec("because", role="assistant")]
+    t = write(tmp_path / "t.jsonl", r)
+    assert transcript.part(t, 0, None, None, 999, True).text == (
+        f"[{r[0]['timestamp']} user]\nwhy?\n\n[{r[1]['timestamp']} assistant]\nbecause\n\n")
+
+
+def test_the_owners_words_stored_elsewhere_are_kept_once(tmp_path):
+    ask = {"questions": [], "answers": {"Which one?": "the second"}, "annotations": {"Which one?": {"notes": "cheaper"}}}
+    flat = 'Your questions have been answered: "Which one?"="the second". You can now continue'
+    assert said(tmp_path,
+                queued("typed while it works"),
+                result(flat, toolUseResult=ask),
+                result("", toolUseResult={**ask, "annotations": {}}, isVirtual=True),  # asked inside the REPL tool
+                result(flat),  # an older record, without toolUseResult
+                result(REFUSAL + "To tell you how to proceed, the user said:\nnot on main", error=True,
+                       toolUseResult="Error: ..."),
+                result(REFUSAL + "STOP what you are doing", error=True)) == [
+        ("user", "typed while it works"),
+        ("user, answering questions", "Q: Which one?\nA: the second\nNote: cheaper"),
+        ("user, answering questions", "Q: Which one?\nA: the second"),
+        ("user, answering questions", flat),
+        ("user, refusing a tool call", "not on main"),
+        ("failed tool call", REFUSAL + "STOP what you are doing")]
+
+
+def test_a_queued_message_repeated_as_a_user_record_is_given_once(tmp_path):
+    by_id = [queued("go", source_uuid="u1"), rec("working", role="assistant"), rec("go", uuid="u1")]
+    assert said(tmp_path, *by_id) == [("assistant", "working"), ("user", "go")]
+    assert said(tmp_path, queued("go"), rec("go", uuid="u1")) == [("user", "go")]
+    # the same short answer to two questions is two messages
+    assert said(tmp_path, queued("yes", source_uuid="u1"), rec("yes", uuid="u2")) == [("user", "yes"), ("user", "yes")]
+
+
+def test_a_copy_in_the_next_part_is_still_given_once(tmp_path):
+    t = write(tmp_path / "t.jsonl", [rec("a" * 50), queued("go", source_uuid="u1"), rec("b" * 50), rec("go", uuid="u1")])
+    texts, at, more = [], 0, True
+    while more:
+        p = transcript.part(t, at, None, None, 100, True)
+        texts.append(p.text)
+        at, more = p.end, p.more
+    assert len(texts) > 1 and "".join(texts).count("go") == 1
+
+
+def test_everything_else_is_dropped(tmp_path):
+    assert said(tmp_path,
+                result("a successful result"), rec("meta", isMeta=True), rec("summary", isCompactSummary=True),
+                rec("side", isSidechain=True), queued("an agent's message", kind="peer"),
+                queued("<task-notification>", kind="task-notification"),
+                rec("<task-notification>done</task-notification>", origin={"kind": "task-notification"}),
+                rec("<bash-stdout>out</bash-stdout>"), rec("<local-command-stdout>x</local-command-stdout>"),
+                rec([{"type": "thinking", "thinking": "hm"}, {"type": "tool_use", "id": "t", "name": "Bash"}],
+                    role="assistant"),
+                {**rec(""), "type": "attachment", "attachment": {"type": "hook_success", "content": "hook"}},
+                {"type": "mode", "mode": "x"}, ["no dict"], {**rec("x"), "message": "no dict"},
+                rec("kept <system-reminder>a\nreminder</system-reminder>")) == [("user", "kept")]
+
+
+def test_a_failed_result_is_cut_to_500_chars(tmp_path):
+    [(role, text)] = said(tmp_path, result("E" * 900, error=True))
+    assert role == "failed tool call" and text == "E" * 500 + " [... cut]"
+
+
+def test_a_line_that_is_no_json_is_counted_and_a_half_written_one_waits(tmp_path):
+    t = write(tmp_path / "t.jsonl", [rec("one")])
+    with t.open("a") as f:
+        f.write("{broken\n")
+    write(t, [rec("two")], mode="a")
+    whole = t.stat().st_size
+    with t.open("a") as f:
+        f.write(json.dumps(rec("three"))[:40])
+    p = transcript.part(t, 0, None, None, 999, True)
+    assert p.bad == 1 and p.end == whole and "one" in p.text and "two" in p.text
+
+
+def test_a_record_over_the_limit_is_cut_with_a_mark_only_when_the_run_is_its_own(tmp_path):
+    t = write(tmp_path / "t.jsonl", [rec("x" * 5000), rec("next")])
+    p = transcript.part(t, 0, None, None, 1000, whole=False)
+    assert (p.text, p.end, p.more) == ("", 0, True)
+    p = transcript.part(t, 0, None, None, 1000, whole=True)
+    assert len(p.text) == 1000 and p.text.endswith(transcript.CUT_MARK) and p.more
+    assert "next" in transcript.part(t, p.end, None, None, 1000, True).text
+
+
+def test_settled_text_ends_at_the_first_younger_record(tmp_path):
+    import time
+
+    t = write(tmp_path / "t.jsonl", [rec("old", 9000), rec("young", 5), rec("queued earlier, written later", 9000)])
+    p = transcript.part(t, 0, time.time() - 1800, None, 999, True)
+    assert "old" in p.text and "young" not in p.text and "later" not in p.text
+    assert p.end == len(t.read_bytes().splitlines(keepends=True)[0])
+
+
+@pytest.mark.parametrize("enough,answer", [(1, True), (10**6, False)])
+def test_unread_says_whether_there_is_enough(tmp_path, enough, answer):
+    t = write(tmp_path / "t.jsonl", [rec("a"), rec("b")])
+    assert transcript.unread(t, 0, None, None, enough)[0] is answer
+
+
+@pytest.mark.parametrize("line", [1000, 10**7])  # many lines without text, one line over the cap
+def test_unread_stops_at_the_cap_and_calls_it_enough(tmp_path, monkeypatch, line):
+    monkeypatch.setattr(transcript, "READ_CAP", 50_000)
+    t = write(tmp_path / "t.jsonl", [result("x" * line)] * (100 if line < 50_000 else 1))
+    assert transcript.unread(t, 0, None, None, 1)[0] is True

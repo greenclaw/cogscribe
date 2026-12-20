@@ -103,10 +103,12 @@ is still building (<done>/<total> notes)`, and leaves the rest to a detached pro
 shows as `engram: index build failed - ...` on the next prompt.
 
 The Stop hook is cheap: it only queues the finished session's transcript path for later curation,
-deduplicated per session. The LLM work happens offline: once another queued session of the same store
-has gone idle, the Stop hook starts one detached `engram curate auto` run, which fixes near-miss links
-and runs a headless `claude -p` with the engram-curate skill over those transcripts, then clears them
-from the queue. A failed run shows on every prompt in that store (`engram: auto-curation is OFF - ...`)
+deduplicated per session. The LLM work happens offline: once a queued session of the same store
+has gone idle, or a session still in use has enough text older than half an hour, the Stop hook starts one
+detached `engram curate auto` run. It fixes near-miss links and runs a headless `claude -p` with the
+engram-curate skill over an extract of the conversation (what you and Claude said, not the tool output). A
+long session is read in parts of bounded size, one per run, each from where the last run stopped, so a
+session that never ends is curated too. A failed run shows on every prompt in that store (`engram: auto-curation is OFF - ...`)
 until a later run succeeds. `/engram-curate` still drains the queue by hand; `engram pending list` /
 `clear` inspect it, `ENGRAM_AUTO=0` stops only the automatic runs, and `engram curate auto --help`
 lists the knobs.

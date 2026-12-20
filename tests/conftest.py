@@ -1,4 +1,5 @@
 import pytest
+from autokit import env, spawns  # noqa: F401 — fixtures of test_auto.py and test_auto_parts.py
 
 
 @pytest.fixture(autouse=True)
