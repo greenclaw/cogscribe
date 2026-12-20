@@ -79,6 +79,15 @@ def _store_candidates(start: str) -> list[Path]:
     return [projects / _slug(p) / "memory" for p in (_main_root(start), start.split("/.worktrees/")[0])]
 
 
+def _is_session_store(mem_dir, start: str) -> bool:
+    """Is this the store whose MEMORY.md Claude Code puts into a session started in `start`? Not another one given
+    with --dir, nor the older lookup's."""
+    try:
+        return os.path.samefile(mem_dir, _store_candidates(start)[0])
+    except OSError:  # Claude Code's own store does not exist
+        return False
+
+
 def default_memory_dir(start=None) -> Path | None:
     """The Claude Code auto-memory store of a session started in `start` (default: this process's
     CLAUDE_PROJECT_DIR or working directory), or None when none exists."""
@@ -467,8 +476,9 @@ def main(argv=None) -> int:
 
             # a tenth of the budget stays for the interpreter's start, the search and the lines below
             found = recall(args.dir, prompt, k=None, floor=-1, deadline=started + 0.9 * hook_budget())
-            start = _start_dir(payload) or args.dir
-            loaded = relevance.index_loaded(Path(start), Path(_main_root(start)), _projects_dir().parent)
+            start = _start_dir(payload)
+            loaded = (start is not None and _is_session_store(args.dir, start)
+                      and relevance.index_loaded(Path(start), Path(_main_root(start)), _projects_dir().parent))
             found = relevance.select(args.dir, prompt, found, args.k, loaded)
             out, meta = [], getattr(found, "meta", ())  # recall's Hits; a plain list (stub) has no rows
             for h in found:

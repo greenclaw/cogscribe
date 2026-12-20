@@ -20,11 +20,12 @@ import tempfile
 from pathlib import Path
 
 from engram import relevance
-from engram.cli import main
+from engram.cli import _store_candidates, main
 from engram.store import build_index, recall
 
 FIXTURE = Path(__file__).parent / "tests" / "fixtures" / "precision_store.json"
 NOTES = 400
+MODES = {"hook": "0", "hook, built-in memory off": "1", "previous rule": "0"}  # CLAUDE_CODE_DISABLE_AUTO_MEMORY
 _THINGS = ("cargo hoist", "ticket archive", "paint store", "bilge pump", "staff canteen", "anchor winch", "car ramp",
            "uniform order", "harbour lease", "bow thruster", "first aid kit", "lifejacket locker", "chart table",
            "ballast tank", "newsletter", "training room", "parking lot", "gift shop", "ice machine", "flag set",
@@ -63,13 +64,13 @@ def build(mem: Path, data: dict) -> dict[str, list[dict]]:
     return {"visible": data["visible"], "hidden": data["hidden"], "nothing": [{"name": None, "prompt": p} for p in data["nothing"]]}
 
 
-def hook(mem: Path, prompt: str) -> list[str]:
+def hook(prompt: str) -> list[str]:
     """Names of the notes the hook prints, in order."""
     out, stdin = io.StringIO(), sys.stdin
     sys.stdin = io.StringIO(json.dumps({"prompt": prompt}))
     try:
         with contextlib.redirect_stdout(out):
-            main(["hook", "--dir", str(mem)])
+            main(["hook"])  # as Claude Code runs it: the store comes from the start directory
     finally:
         sys.stdin = stdin
     if "engram: " in out.getvalue():  # an OFF or "still building" line: the numbers would be worthless
@@ -77,19 +78,21 @@ def hook(mem: Path, prompt: str) -> list[str]:
     return re.findall(r"^- \[(?!rejected\])[^\]]*\] (\S+) — ", out.getvalue(), re.M)
 
 
-def run(verbose: bool = False) -> dict:
+def run(verbose: bool = False, modes=tuple(MODES)) -> dict:
     data, res = json.loads(FIXTURE.read_text(encoding="utf-8")), {}
     with tempfile.TemporaryDirectory() as d:
-        mem = Path(d) / "memory"
-        kinds = build(mem, data)
-        build_index(mem)
-        old = {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_DISABLE_AUTO_MEMORY")}
+        old = dict(os.environ)
         os.environ |= {"CLAUDE_CONFIG_DIR": d, "CLAUDE_PROJECT_DIR": d}  # not this machine's settings
+        for k in ("CLAUDE_CODE_PROJECT_DIR_NAME", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "ENGRAM_RELEVANCE_FLOOR", "ENGRAM_DISABLE"):
+            os.environ.pop(k, None)
         try:
-            for mode, off in (("hook", "0"), ("hook, built-in memory off", "1"), ("previous rule", "0")):
-                os.environ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = off
+            mem = _store_candidates(d)[0]
+            kinds = build(mem, data)
+            build_index(mem)
+            for mode in modes:
+                os.environ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = MODES[mode]
                 for kind, items in kinds.items():
-                    found = [hook(mem, n["prompt"]) if mode != "previous rule" else
+                    found = [hook(n["prompt"]) if mode != "previous rule" else
                              [h.name for h in recall(mem, n["prompt"], k=3, floor=0.35)] for n in items]
                     hit = [n["name"] in f if n["name"] else not f for n, f in zip(items, found)]
                     res[mode, kind] = (sum(hit), len(items), sum(map(len, found)) / len(items))
@@ -97,8 +100,8 @@ def run(verbose: bool = False) -> dict:
                         for n, f, ok in zip(items, found, hit):
                             print(f"  {kind:8s} {'ok  ' if ok else 'miss'} {n['prompt'][:70]} -> {f}")
         finally:
-            for k, v in old.items():
-                os.environ.pop(k) if v is None else os.environ.__setitem__(k, v)
+            os.environ.clear()
+            os.environ.update(old)
     return res
 
 

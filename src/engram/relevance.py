@@ -148,9 +148,26 @@ def _neutral(name: str) -> np.ndarray:
         return z[name].astype(np.float32)
 
 
+def _file_id(path) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return st.st_dev, st.st_ino
+
+
+def _text(path) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+
+
 def select(mem_dir, prompt: str, found, k: int, loaded: bool = True):
     """The hits to print, from `store.recall`'s full ranking (k=None, floor=-1): hidden notes first, then at most
-    MAX_VISIBLE strong matches among the visible ones, k in all. Returns the same kind of list as `found`."""
+    MAX_VISIBLE strong matches among the visible ones, k in all. Returns the same kind of list as `found`.
+    The cosine is a gate, never the order: ranked by cosine alone, the first 3 held only 40 of the bench sets' 44
+    expected notes, ranked as recall does (importance, recency) all 44."""
     from engram.store import _env_floor
 
     cal, q = calibration(), getattr(found, "query", None)
@@ -160,15 +177,18 @@ def select(mem_dir, prompt: str, found, k: int, loaded: bool = True):
         tau = _env_floor()
         return found.only([h for h in found if h.relevance >= tau][:k])
     name, c = cal
-    gate = _env_floor() if os.environ.get("ENGRAM_RELEVANCE_FLOOR") else c.hidden  # an explicit floor wins
+    floor = _env_floor() if os.environ.get("ENGRAM_RELEVANCE_FLOOR") else None  # an explicit one wins over `hidden`
+    gate = c.hidden if floor is None else floor  # and is a minimum for visible notes, on top of `strict`
     seen = visible_files(mem_dir) if loaded else set()
-    is_seen = [bool(seen) and (st := os.stat(h.path)) and (st.st_dev, st.st_ino) in seen for h in found]
+    there = [(h, s) for h in found if (s := _file_id(h.path))]  # a note deleted since the search is no hit
+    found, is_seen = found.only([h for h, _ in there]), [s in seen for _, s in there]
     out = [h for h, s in zip(found, is_seen) if not s and h.relevance >= gate][:k]
     if any(is_seen) and len(out) < k:
         neutral = _neutral(name) @ q
         z = (np.array([h.relevance for h in found]) - neutral.mean()) / neutral.std()
-        o = overlap(prompt, [Path(h.path).read_text(encoding="utf-8") for h in found])
+        o = overlap(prompt, [_text(h.path) for h in found])
         s = c.weights[0] + c.weights[1] * z + o @ np.array(c.weights[2:])
-        strong = [i for i in np.argsort(-s, kind="stable") if is_seen[i] and s[i] >= c.strict]
+        strong = [i for i in np.argsort(-s, kind="stable") if is_seen[i] and s[i] >= c.strict
+                  and (floor is None or found[i].relevance >= floor)]
         out += [found[i] for i in strong[:min(MAX_VISIBLE, k - len(out))]]
     return found.only(out)

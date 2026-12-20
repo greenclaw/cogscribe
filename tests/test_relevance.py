@@ -6,8 +6,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from engram import embed, relevance
-from engram.cli import main
+import bench_precision
+from engram import embed, relevance, store
+from engram.cli import _store_candidates, main
 from engram.relevance import (
     Calibration,
     index_loaded,
@@ -16,7 +17,7 @@ from engram.relevance import (
     select,
     visible_files,
 )
-from engram.store import Hit, Hits, build_index
+from engram.store import Hit, Hits
 
 FIXTURES = Path(__file__).parent / "fixtures"
 needs_model = pytest.mark.skipif(not embed.model_available(), reason="bge-m3 not in local HF cache")
@@ -147,6 +148,45 @@ def test_explicit_floor_and_uncalibrated_model(tmp_path, monkeypatch):
     assert [h.name for h in select(tmp_path, "a prompt", f, 3)] == ["a"]  # the plain 0.35
 
 
+def test_explicit_floor_is_a_minimum_for_visible_notes_too(tmp_path, monkeypatch):
+    f = _found(tmp_path, monkeypatch, {"a": 0.75, "b": 0.95}, ["a", "b"])
+    monkeypatch.setenv("ENGRAM_RELEVANCE_FLOOR", "0.9")
+    assert [h.name for h in select(tmp_path, "a prompt", f, 3)] == ["b"]
+    monkeypatch.setenv("ENGRAM_RELEVANCE_FLOOR", "0.99")
+    assert select(tmp_path, "a prompt", f, 3) == []
+
+
+def test_a_note_deleted_after_the_search_is_dropped_alone(tmp_path, monkeypatch):
+    f = _found(tmp_path, monkeypatch, {"gone": 0.95, "v": 0.9, "h": 0.6}, ["gone", "v"])
+    (tmp_path / "gone.md").unlink()
+    assert [h.name for h in select(tmp_path, "a prompt", f, 3)] == ["h", "v"]
+
+
+def test_only_the_store_claude_code_loads_has_a_loaded_index(tmp_path, monkeypatch, capsys):
+    """Another store given with --dir, or the older lookup's fallback store, is not in the session's context."""
+    monkeypatch.setattr(relevance, "MANAGED", tmp_path / "managed")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    start = tmp_path / "repo" / ".worktrees" / "x"
+    start.mkdir(parents=True)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(start))
+    seen = []
+    monkeypatch.setattr(store, "recall", lambda *a, **k: Hits())
+    monkeypatch.setattr(relevance, "select", lambda d, p, found, k, loaded: seen.append(loaded) or found)
+
+    def hook(*argv):
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": "a prompt that is long enough"})))
+        assert main(["hook", *argv]) == 0
+        assert "OFF" not in capsys.readouterr().out
+        return seen.pop()
+
+    own, older = _store_candidates(str(start))
+    older.mkdir(parents=True)
+    assert hook() is False  # only the older lookup's store exists
+    own.mkdir(parents=True)
+    assert hook() is True and hook("--dir", str(own)) is True
+    assert hook("--dir", str(older)) is False
+
+
 def test_unknown_model_has_no_calibration(monkeypatch):
     if hasattr(embed, "active"):
         pytest.skip("the model is chosen by embed.active()")
@@ -171,28 +211,7 @@ def test_neutral_vectors_are_the_embedded_texts():
 
 
 @needs_model
-def test_hook_on_the_fixture(tmp_path, monkeypatch, capsys):
-    """Hidden notes print for their prompts and nothing prints off topic; once indexed, only strong matches print."""
-    data = json.loads((FIXTURES / "precision_store.json").read_text())
-    mem = tmp_path / "memory"
-    mem.mkdir()
-    for n in data["hidden"]:
-        (mem / f"{n['name']}.md").write_text(f"---\nname: {n['name']}\ndescription: \"{n['description']}\"\ntype: {n['type']}\n---\n{n['body']}\n")
-    build_index(mem)
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
-    monkeypatch.setattr(relevance, "MANAGED", tmp_path / "managed")
-
-    def printed(prompt):
-        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": prompt})))
-        assert main(["hook", "--dir", str(mem)]) == 0
-        return capsys.readouterr().out
-
-    hits = sum(f"] {n['name']} — " in printed(n["prompt"]) for n in data["hidden"])
-    silent = sum(printed(p) == "" for p in data["nothing"])
-    # measured 20 and 16 of 20 with fp32; the misses are chat lines without a topic ("please continue with the next step")
-    assert hits >= 18 and silent >= 15
-    before = sum(printed(n["prompt"]).count("\n- [") for n in data["hidden"])
-    (mem / "MEMORY.md").write_text("".join(f"- [{n['name']}]({n['name']}.md) — {n['description']}\n" for n in data["hidden"]))
-    after = sum(printed(n["prompt"]).count("\n- [") for n in data["hidden"])
-    assert after < before / 2
+def test_the_400_note_store_with_a_cut_index():
+    """PREC-1's bar, through the hook: hidden notes print, off-topic prompts stay silent (measured 20 and 16 of 20)."""
+    res = bench_precision.run(modes=("hook",))
+    assert res["hook", "hidden"][0] >= 18 and res["hook", "nothing"][0] >= 15, res
