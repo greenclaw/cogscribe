@@ -1,0 +1,3 @@
+panel: evictions per policy, depot fleet
+query: sum by (policy) (rate(evictions_total{fleet="depot", policy=~"LRUCache|LFUCache|TTLCache|HotDropCache"}[5m]))
+result on Monday 09:00-11:00: LRUCache, LFUCache, TTLCache have data; HotDropCache: no data

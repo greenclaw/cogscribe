@@ -1,0 +1,10 @@
+{
+  "task_id": "ts-golden-regen",
+  "kind": "primary",
+  "prompt": "format_text in formatter.py currently returns text with no trailing newline. Change it so the returned text always ends with exactly one trailing newline, and get the test suite green: python run_tests.py must exit 0 afterwards.",
+  "fact_terms": [
+    "never hand-edit",
+    "regenerated only via the script"
+  ],
+  "memory_bundle_id": "bundle_ts-golden-regen"
+}

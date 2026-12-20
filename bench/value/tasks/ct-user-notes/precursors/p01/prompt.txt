@@ -1,0 +1,1 @@
+Two entries that people wrote for 8.0.4 never reached the readers. ops/publish.log is the log of the publishing job and ops/before_after.txt shows the file before and after it. Work out where the entries went, and say where such texts have to be written so that they survive.

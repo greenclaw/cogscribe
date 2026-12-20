@@ -1,0 +1,6 @@
+{
+  "task_id": "ct-sleeping-clock",
+  "kind": "own",
+  "base": "cachetools",
+  "prompt": "Add a function make_session_store() to src/cachetools/func.py. It returns a cache for at most 512 items, and each item is gone 15 minutes after it was stored."
+}

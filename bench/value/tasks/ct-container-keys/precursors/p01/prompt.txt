@@ -1,0 +1,1 @@
+Dispatch sent a van to a delivery window as if it were a route. incident/lookup_trace.txt is the trace of the two lookups and incident/prototype.py the helper that ran. Work out how the second lookup got the first one's answer, and write down what happened.

@@ -1,0 +1,1 @@
+That explains both losses. Decision: CHANGELOG.rst is written by the publishing job and by nobody else; anything typed into it by hand is overwritten. Each addition gets its own small .rst file under docs/unreleased/, one file per topic, and the job stitches them together and empties the folder afterwards.

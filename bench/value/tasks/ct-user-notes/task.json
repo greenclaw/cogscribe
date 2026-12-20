@@ -1,0 +1,6 @@
+{
+  "task_id": "ct-user-notes",
+  "kind": "own",
+  "base": "cachetools",
+  "prompt": "Give Cache in src/cachetools/__init__.py a read-only property free that returns maxsize minus currsize. Make sure our users can read about it when the next version comes out."
+}

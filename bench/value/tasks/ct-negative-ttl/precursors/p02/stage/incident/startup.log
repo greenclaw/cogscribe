@@ -1,0 +1,4 @@
+2026-08-19 05:58:02 depot-09 reading settings schema 7
+2026-08-19 05:58:02 depot-09 tariffs: entries=4000 lifetime=-1
+2026-08-19 05:58:02 depot-09 ValueError: ttl must not be negative
+2026-08-19 05:58:02 depot-09 exiting

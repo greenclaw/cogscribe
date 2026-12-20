@@ -1,0 +1,4 @@
+[tariffs]
+entries = 4000
+lifetime = -3600
+; typed by hand on 2026-03-02, meant 3600

@@ -1,0 +1,3 @@
+# The repository ignores dist/ and build/; one task ships a dist/ folder as its data.
+!dist/
+!build/

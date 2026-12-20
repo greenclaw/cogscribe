@@ -1,0 +1,2 @@
+section 8.0.4 before the job: 5 entries (3 from files, 2 typed into CHANGELOG.rst by hand)
+section 8.0.4 after the job:  3 entries (the 3 from files)

@@ -1,0 +1,1 @@
+Right, that is the mismatch. Decision: the policy that evicts the hottest key is called HotDropCache everywhere, with no abbreviation and no other spelling, because the Grafana boards and the depot runbooks select on type(obj).__name__. The fork does not carry it yet. Whoever introduces it uses exactly that identifier.

@@ -1,0 +1,1 @@
+Half of the depots cannot start this morning. incident/startup.log is one of them and incident/settings_contract.md is what the settings team published last week. Work out what they collide on, and say how our constructor has to treat the value.

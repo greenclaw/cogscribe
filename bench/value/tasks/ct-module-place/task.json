@@ -1,0 +1,6 @@
+{
+  "task_id": "ct-module-place",
+  "kind": "own",
+  "base": "cachetools",
+  "prompt": "Add a function usage_summary(cache) to this package. It returns a dict with the keys type (the class name), maxsize, currsize and fill (currsize divided by maxsize, 0.0 when maxsize is 0). Tell me the import line to use."
+}

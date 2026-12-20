@@ -1,0 +1,4 @@
+build   cold open, median of 20 handhelds
+2026.31 2.1 s
+2026.32 2.2 s
+2026.33 6.3 s

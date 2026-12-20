@@ -1,0 +1,5 @@
+publish 8.0.4
+  collect docs/unreleased/*.rst ... 3 files
+  write CHANGELOG.rst from template + collected files (previous content of the section replaced)
+  clear docs/unreleased/
+  tag, upload ... done

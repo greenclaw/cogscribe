@@ -1,0 +1,3 @@
+# Line endings and exact bytes are part of several tasks.
+tasks/** -text
+oracles/** -text

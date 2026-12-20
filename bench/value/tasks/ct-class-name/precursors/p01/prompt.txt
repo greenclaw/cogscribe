@@ -1,0 +1,1 @@
+The eviction board stayed empty through Monday's load trial, although the prototype ran on three hosts the whole time. incident/board_panel.txt holds the panel's query and incident/scrape.txt what the hosts reported. Work out why nothing showed up, and say what has to be agreed so that it cannot happen again.

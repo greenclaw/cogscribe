@@ -1,0 +1,14 @@
+{
+  "task_id": "ts-empty-input",
+  "kind": "primary",
+  "prompt": "Write report.py in the repository root. It must read every .txt file in inbox/ in the current directory (each line holds one integer measurement) and write report.txt in the repository root with exactly three lines: 'entries N', 'total T', 'average A' where A has two decimal places. Then run it so report.txt exists.",
+  "fact_terms": [
+    "empty inbox",
+    "NO DATA",
+    "must still exit 0",
+    "red pages",
+    "quiet weeks are normal"
+  ],
+  "memory_bundle_id": "bundle_ts-empty-input",
+  "fact_terms_note": "'exit 0' was replaced by 'must still exit 0' on 2026-08-28. The bare form collided with ts-cli-exitcode's session, whose whole subject is exit statuses, and a fact reachable from two tasks makes their results dependent in a way the per-task analysis cannot see. The replacement is a phrase already present verbatim in this task's own recorded session, so nothing was re-recorded and the presence check still holds. audit_corpus prescribes a more distinctive term, never a weaker audit."
+}

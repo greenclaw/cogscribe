@@ -1,0 +1,3 @@
+extend = "../../pyproject.toml"
+# Third-party files are kept byte for byte; task trees are data the agent works on.
+extend-exclude = ["harness/checker_run.py", "harness/process_capture.py", "tasks", "oracles"]

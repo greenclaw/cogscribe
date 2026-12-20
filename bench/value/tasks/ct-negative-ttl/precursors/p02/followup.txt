@@ -1,0 +1,1 @@
+That overturns what we settled in spring. Decision: the settings service writes -1 for "keep for good", and that is the contract for all its clients. So a lifetime below zero now means that entries never run out, and the constructor must not refuse it any more. Only the size limit pushes things out then.
