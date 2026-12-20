@@ -452,7 +452,8 @@ def main(argv=None) -> int:
                 return 0  # no store: silent, like the global-hook mode without one
             from engram.store import hook_budget, recall
 
-            found = recall(args.dir, prompt, k=args.k, deadline=started + hook_budget())
+            # a tenth of the budget stays for the interpreter's start, the search and the lines below
+            found = recall(args.dir, prompt, k=args.k, deadline=started + 0.9 * hook_budget())
             out, meta = [], getattr(found, "meta", ())  # recall's Hits; a plain list (stub) has no rows
             for h in found:
                 # collapse whitespace/newlines: a note's text is untrusted, and a raw newline would

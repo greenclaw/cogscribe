@@ -120,7 +120,7 @@ def test_a_held_lock_ends_the_wait_at_the_budget_without_a_spawn(tmp_path, monke
         t0 = time.monotonic()
         out = hook(monkeypatch, capsys, mem)
         took = time.monotonic() - t0
-    assert 0.3 <= took < 1.5
+    assert 0.27 <= took < 1.5
     assert "engram: index is still building (1/2 notes)" in out and spawned == []
     assert "n002" in out and "n000" not in out and "n001" not in out  # nothing edited or deleted since is served
 

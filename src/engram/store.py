@@ -30,7 +30,8 @@ BODY_HEAD = 500  # chars of body embedded alongside the description
 # ponytail: per-row, not a top-level key — meta.json stays a list the previous release can still read.
 INDEX_STAMP = f"4:{rejections.REGEX_SHA}"  # 4: note rows carry `retires`
 PARTIAL = f"{INDEX_STAMP}:partial"  # the stamp of an unfinished build's rows: reusable, and always stale
-BATCH = 8  # texts embedded between two saves: what a killed build loses, and how far a budget can overrun
+BATCH = 4  # texts embedded between two saves: what a killed build loses, and how far a budget can overrun
+# (4 texts of the maximum length take ~1.7 s on a loaded laptop; batches of 8 are only ~5% faster per note)
 ERROR_FILE = ".engram/index-error"  # the last detached build's failure; removed by the next complete build
 HOOK_BUDGET = "10"  # seconds; Claude Code cancels a UserPromptSubmit hook at 30 s and discards its output
 
@@ -50,7 +51,8 @@ def _env_floor() -> float:
 
 
 def hook_budget() -> float:
-    """Seconds one `engram hook` may spend on the index: the lock wait, the model load and embedding together."""
+    """Seconds one `engram hook` may take while the index is not ready: the lock wait, the model load and embedding
+    together (the hook stops those at nine tenths of it)."""
     raw = os.environ.get("ENGRAM_HOOK_BUDGET_S") or HOOK_BUDGET  # read at use
     try:
         return float(raw)

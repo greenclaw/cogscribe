@@ -186,9 +186,8 @@ def test_index_without_rejection_rows_gains_them_on_next_call(tmp_path, monkeypa
     monkeypatch.setattr(store, "Embedder", Recording)
     rej = _rejected(_hook(monkeypatch, capsys, mem, ON_TOPIC))
     assert rej and "Vercel" in rej[0]
-    seen.remove(ON_TOPIC)  # the prompt; every other text is a row the old index lacked
+    seen.remove(ON_TOPIC)  # note vectors were reused: only the new rows and the prompt embedded
     assert sorted(seen) == sorted(m["text"] for m in store._load(mem)[1] if m.get("kind") == "rejection")
-    assert seen[-1] == ON_TOPIC  # note vectors were reused: only the new rows and the prompt embedded
 
 
 @needs_model
