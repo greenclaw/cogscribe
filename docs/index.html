@@ -385,20 +385,20 @@ html:not(.js) .step{padding-block:22px}
   <div class="wrap why-grid">
     <div class="why-intro">
       <h2 id="why-t">One question, asked weeks later</h2>
-      <p class="ask">CI takes 14 minutes. How can we make the test suite faster?</p>
+      <p class="ask">Do we really need a database server just to run the tests?</p>
       <p class="small">Example answers, written by hand. The recalled note is real engram output.</p>
     </div>
     <div class="side without">
       <h3>Without engram</h3>
-      <div class="sheet"><p>Starting Postgres is the slow part. I can switch the test settings to in-memory SQLite. Then no server is needed. Shall I do it?</p></div>
+      <div class="sheet"><p>No, we can drop it. I can switch the test settings to in-memory SQLite. Then no server is needed. Shall I do it?</p></div>
       <p class="under">You turned this down weeks ago. Now you explain it again.</p>
     </div>
     <div class="side with">
       <h3>With engram</h3>
       <div class="sheet">
-        <p class="recalled">[gotcha] <b>tests-run-on-real-postgres</b> — Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...</p>
+        <p class="recalled">[gotcha] <b>tests-run-on-real-postgres</b> — Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; "relation orders does not exist" means the test DB is empty</p>
         <p class="read">Read tests-run-on-real-postgres.md</p>
-        <p>Not SQLite: it ignores SELECT ... FOR UPDATE, and you rejected it for that. I can keep Postgres and run the suite in parallel, one database per worker. Shall I do it?</p>
+        <p>Yes. SQLite needs no server, but it ignores SELECT ... FOR UPDATE, and you rejected it for that. Run <span class="nb">make test-db</span>: it starts Postgres and loads the schema.</p>
       </div>
       <p class="under">The note came up by itself. Claude starts from it.</p>
     </div>
@@ -418,7 +418,7 @@ html:not(.js) .step{padding-block:22px}
           <div class="scene stage" data-step="1" aria-hidden="true"><div class="world">
             <svg data-draw="back"></svg>
             <div class="card fact">
-              <div class="slip">CI takes 14 minutes. How can we make the test suite faster?</div>
+              <div class="slip">Do we really need a database server just to run the tests?</div>
               <div class="kind">[gotcha]</div>
               <div class="face">
                 <p class="txt raw">No, not SQLite. We tried it: SQLite ignores SELECT ... FOR UPDATE, so the tests stayed green while two checkouts sold the same last item. Tests run on real Postgres.</p>
@@ -475,17 +475,17 @@ committed f634084 in .../memory (undo: git -C .../memory revert f634084)</pre><p
           </div></article>
           <article class="step"><div class="body">
             <h3>Weeks later, you ask</h3>
-            <p class="say">You ask about slow CI and never say Postgres or SQLite. Recall finds the note by meaning and puts it into Claude's context.</p>
-            <div class="out"><pre>CI takes 14 minutes. How can we make the test suite faster?</pre><pre><span class="cmd">engram semantic recall</span>
-<mark>- [gotcha] tests-run-on-real-postgres — Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...</mark></pre></div>
+            <p class="say">You never say Postgres or SQLite. Claude Code loads the start of the index by itself; recall adds notes beyond it and strong matches, like this one.</p>
+            <div class="out"><pre>Do we really need a database server just to run the tests?</pre><pre><span class="cmd">engram semantic recall (background context; verify before asserting — read the full note at its path if it matters):</span>
+<mark>- [gotcha] tests-run-on-real-postgres — Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; "relation orders does not exist" means the test DB is empty (.../tests-run-on-real-postgres.md)</mark></pre></div>
           </div></article>
           <article class="step"><div class="body">
             <h3>The fact changes</h3>
             <p class="say">Checkout no longer takes row locks, so you move the tests to SQLite. The curator adds a new note and marks the old one invalidated. The old file stays in git, and recall stops showing it.</p>
             <div class="out"><pre>ad6171c engram: curate (ADD, INVALIDATE)
 <mark>--- a/tests-run-on-real-postgres.md
-+invalidated_by: tests-run-on-in-memory-sqlite</mark></pre><pre><span class="cmd">the same prompt now recalls:</span>
-- [decision] tests-run-on-in-memory-sqlite — shop-api tests run on in-memory SQLite via `uv run pytest`, no database server; ...</pre></div>
++invalidated_by: tests-run-on-in-memory-sqlite</mark></pre><pre><span class="cmd">same prompt: no recall. MEMORY.md now has:</span>
+- [Tests run on in-memory SQLite](tests-run-on-in-memory-sqlite.md): `uv run pytest`, no server; no more Postgres</pre></div>
           </div></article>
         </div>
       </div>
