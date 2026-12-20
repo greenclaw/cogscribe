@@ -6,7 +6,6 @@
 <title>engram: long-term memory for Claude Code</title>
 <meta name="description" content="Engram gives Claude Code a long-term memory made of plain markdown files in git.">
 <meta name="color-scheme" content="light dark">
-<link rel="canonical" href="https://greenclaw.github.io/engram/">
 <link rel="icon" type="image/svg+xml" href="site/favicon.svg">
 <!-- link previews need absolute addresses; the page itself never loads these -->
 <meta property="og:type" content="website">
@@ -725,7 +724,7 @@ function takeOver() {
   player.classList.remove('hinting'); next.classList.add('full'); needle.animate([{ transform: at }, MARK], { duration: 500, easing: 'ease-out' }); sync();
 }
 playBtn.onclick = () => {
-  if (auto) { auto = false; return sync(); }
+  if (auto) { auto = false; if (!clock) rest(); return sync(); }   // no clock: the needle is at the mark and a push is on its way, so stop that too
   auto = true; seen = true;
   if (clock) return sync();
   if (cur === LAST) { box.setAttribute('aria-live', 'off'); go(1); } else { rest(); prime(0); }
@@ -815,14 +814,15 @@ function setMode() {
   if (on) steps.forEach((s, i) => {
     const f = document.createElement('div'); f.className = 'still'; f.innerHTML = '<div class="stagewrap"></div>';
     const st = stage.cloneNode(true); place(st, i + 1); $('.raw', st).textContent = rawText; f.firstChild.append(st);
-    if (i < LAST - 1) { const a = document.createElement('a'); a.className = 'next full'; a.href = '#step' + (i + 2); a.innerHTML = next.innerHTML; $('b', a).removeAttribute('id'); $('b', a).textContent = NAMES[i + 1]; f.append(a); }
+    if (i < LAST - 1) { const a = document.createElement('a'); a.className = 'next full'; a.href = '#step' + (i + 2); a.innerHTML = next.innerHTML; const t = $('small', a); t.removeAttribute('id'); t.textContent = NAMES[i + 1]; f.append(a); }
     s.prepend(f);
   });
   player.classList.toggle('static', on);
   steps.forEach((s, i) => { if (on) { s.removeAttribute('role'); s.removeAttribute('aria-labelledby'); } else { s.setAttribute('role', 'tabpanel'); s.setAttribute('aria-labelledby', 'tab' + (i + 1)); } });
 }
 build(); paint(1); setMode(); calm.addEventListener('change', setMode);
-narrow.addEventListener('change', () => { build(); paint(cur); setMode(); });
+/* setMode stops the timer; a story that was playing starts this step's reading time again */
+narrow.addEventListener('change', () => { build(); paint(cur); setMode(); if (auto && seen) prime(0); });
 
 })();
 </script>
