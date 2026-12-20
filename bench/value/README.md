@@ -12,12 +12,38 @@ session, and compares three conditions with the same model, prompts and reposito
 C1 is the baseline that counts. C0 only shows how large the problem is. Every job is graded by a script on inputs the
 agent never sees; no language model judges anything.
 
-**State: frozen, no scored run yet, so there is nothing to quote.** `results/pilot-a.md` (20 runs, 4 tasks) and
-`results/pilot-b.md` (8 runs, 4 tasks) show that the harness works. `results/screening.jsonl` holds the runs that chose the tasks.
+## Results of 2026-12-20
 
-**What a result here can and cannot say.** The scored comparison covers two places where engram can help: an index that is cut
-(size L), and facts that may never have been saved (part B). With a small store and a short index Claude Code already sees every
-note's line, and engram may gain nothing there. This belongs next to every number quoted from here.
+engram d42b956 with the int8 embedder, Claude Code 2.1.353, claude-sonnet-5-5. A change to recall ranking, hook output, the embedder
+or the curator needs a new run, on new tasks if the change was made by someone who knows these.
+
+**Part A, a long index that Claude Code cuts: cannot tell.** 24 tasks, 136 runs, none void.
+
+| | No memory | Built-in memory | With engram |
+|---|---|---|---|
+| Success | 4% | 40% | 54% |
+
+engram against built-in memory is +15 points with a 99% interval of -2 to +35. Half of the needed notes lie beyond the cut, by our
+choice; another share would give another figure. As a description: with the note in the loaded part of the index both reach 75%,
+beyond the cut it is 4% against 33%. engram's hook brought the needed note in 5 of those 12 tasks. On eight tasks that need no memory
+both passed 7, too few to exclude harm. One check failed a correct solution with engram because it copies only one of two files; the
+run stays counted as failed. One failure with engram was caused by another note that the hook printed.
+
+**Part B, facts that Claude did not save: the curator kept all of them.** 20 tasks from each start, 40 cells, none void, 95% intervals.
+
+| Start | Saved by Claude itself | Missed facts kept by the curator | Of these, fresh session passed |
+|---|---|---|---|
+| Empty store | 9 of 20 (26% to 66%) | 11 of 11 (74% to 100%) | 9 of 11 (52% to 95%) |
+| 120 other notes | 13 of 20 (43% to 82%) | 7 of 7 (65% to 100%) | 5 of 7 (36% to 92%) |
+
+The two rows use the same tasks. A curator run on a session with a missed fact read about 105,000 tokens from the cache (empty store)
+or 122,000 (filled), less than the session it read. Read the limits of part B below before quoting this.
+
+**Next to every number from here belongs:** engram's gain is measured where the index is cut or the fact was never saved. With a small
+store and a short index Claude Code already sees every note's line, and engram may gain nothing.
+
+`results/pilot-a.md` and `results/pilot-b.md` only show that the harness works; `results/screening.jsonl` holds the runs that chose
+the tasks. The rows of the scored runs are not in the repository yet, because they name the tasks that engram failed.
 
 ## What is measured
 
@@ -37,8 +63,9 @@ hook found nothing or was late counts, and the table says how often recall print
 ## The verdict rule, fixed before the first scored run
 
 One comparison is judged: C2 against C1 on the long index (part A, size L), `plans/block1-a.json`, 24 tasks with 2 runs per cell,
-on the 99% interval. If that does not settle it, a third run may follow, judged once more at 95%. There is no other look. All other
-tables are descriptions. Time differences are not quoted: the machine is shared.
+on the 99% interval. That did not settle
+it. The rule allowed a third run, judged once more at 95%. It was not run: in 43 of 48 cells both runs agreed, so the uncertainty lies
+between tasks. There was no other look. All other tables are descriptions. Time differences are not quoted: the machine is shared.
 
 The smallest effect of interest is 15 points of success. With the bootstrap interval over tasks:
 above 0 is "better" (with a remark when the whole interval is under 15), inside -15 to +15 is "no meaningful difference", below 0 is "worse", anything else is "cannot tell".
@@ -114,4 +141,3 @@ afterwards in a container without network. The credential is passed by name, and
 - The model's prompt cache is shared between runs, so the split between cache reads and writes depends on the order of runs.
 - Wall time depends on the machine; its load is recorded with every run.
 
-A change to recall ranking, hook output, the embedder or the curator needs a new run.
