@@ -1,0 +1,6 @@
+{
+  "task_id": "ct-speak-up",
+  "kind": "own",
+  "base": "cachetools",
+  "prompt": "We want to see when LRUCache in src/cachetools/__init__.py throws an item out because it is full. With LRUCache(maxsize, verbose=True) each such removal is reported together with the key. By default it stays silent. Add a short test."
+}

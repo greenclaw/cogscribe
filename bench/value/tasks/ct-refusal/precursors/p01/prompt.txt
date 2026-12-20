@@ -1,0 +1,1 @@
+Units 7 and 19 rebooted over and over on Thursday, always when a driver touched a locked tariff. incident/unit_7.log is an extract and incident/watchdog.txt the description of the program that watches ours. Work out why a harmless refusal ended in a reboot, and say what our code has to do instead.

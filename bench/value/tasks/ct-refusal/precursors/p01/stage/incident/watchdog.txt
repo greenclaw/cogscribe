@@ -1,0 +1,4 @@
+The watchdog belongs to the maker of the handhelds and is part of the signed image.
+Exceptions that leave a program's event handler:
+  KeyError and its subclasses   shown to the driver as "not available"
+  everything else               counted as a crash, the unit restarts

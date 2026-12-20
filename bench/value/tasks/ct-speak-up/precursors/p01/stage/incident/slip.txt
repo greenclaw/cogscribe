@@ -1,0 +1,6 @@
++------------------------------+
+| dropped tariff 4471-B        |
+| dropped tariff 4471-C        |
+| dropped tariff 4472-A        |
++------------------------------+
+(depot 14, unit 9, Tuesday 06:12, one slip for every three lines)

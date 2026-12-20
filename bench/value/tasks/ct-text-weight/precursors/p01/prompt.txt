@@ -1,0 +1,1 @@
+Unit 5 was killed for using too much memory although its address list stayed far below the limit we set. incident/unit_5.txt has the figures and incident/probe.txt what a colleague measured on the bench. Work out where the memory went, and say how an entry has to be counted.

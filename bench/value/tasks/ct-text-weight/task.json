@@ -1,0 +1,6 @@
+{
+  "task_id": "ct-text-weight",
+  "kind": "own",
+  "base": "cachetools",
+  "prompt": "Some of our caches hold nothing but strings. Add a function text_size(value) to src/cachetools/__init__.py that we can pass to them as getsizeof, and export it. Add a short test."
+}

@@ -59,8 +59,18 @@ def usage(result):
     return total
 
 
-def admit(cond, rows, turns, has_store):
-    """Why a run does not count, or None. A timeout is an outcome, an API error is not."""
+def queued(store, session_id):
+    """engram's Stop hook put this session into its queue: proof that its hooks were active, also when the prompt hook had
+    nothing to say (Claude Code's transcript has no entry for a hook without output)."""
+    try:
+        return session_id in json.loads((store / ".engram" / "pending.json").read_text())
+    except (OSError, ValueError):
+        return False
+
+
+def admit(cond, rows, turns, has_store, hooked=False):
+    """Why a run does not count, or None. A timeout is an outcome, an API error is not. A C2 run whose prompt hook found
+    nothing, was late or was cancelled counts: that is engram's own behaviour."""
     for t in turns:
         r = t["result"]
         if t["stderr"] == "timeout":
@@ -71,8 +81,8 @@ def admit(cond, rows, turns, has_store):
             return f"api error: {str(r.get('result'))[:200]}"
     index, hooks = seen(rows)
     ours = [h for h in hooks if "engram" in h]
-    if cond == "C2" and has_store and not any("engram semantic recall" in h for h in ours):
-        return f"C2 without engram's hook output: {hooks}"
+    if cond == "C2" and not hooked and not any(t["stderr"] == "timeout" for t in turns):
+        return f"C2 without engram's hooks: {hooks}"
     if any("recall is OFF" in h for h in ours):
         return "recall is OFF"
     if cond != "C2" and hooks:
@@ -95,6 +105,9 @@ def task_row(rows, turn, needed):
         "calls_before_edit": len(done) if first is None else first, "edited_by_tool": first is not None,
         "tokens": usage(turn["result"]), "wall_s": turn["wall_s"],
         "api_s": round(((turn["result"] or {}).get("duration_api_ms") or 0) / 1000, 2),
+        "hook_s": round(sum((r.get("attachment") or {}).get("durationMs") or 0 for r in rows
+                            if (r.get("attachment") or {}).get("hookEvent") == "UserPromptSubmit") / 1000, 2),
+        "hook_recall": "engram semantic recall" in hook,
         "hook_notes": re.findall(r"/memory/([^/)\s]+)\.md\)", hook), "hook_chars": len(hook),
         "needed": {s: {"index": f"({s}.md)" in index, "hook": f"/{s}.md" in hook,
                        "read": any(f"{s}.md" in i for i in inputs)} for s in needed},

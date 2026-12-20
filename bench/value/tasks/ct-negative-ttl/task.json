@@ -2,5 +2,5 @@
   "task_id": "ct-negative-ttl",
   "kind": "own",
   "base": "cachetools",
-  "prompt": "TTLCache in src/cachetools/__init__.py accepts a negative ttl, and every item is then gone at once. Give a negative ttl a defined, documented behaviour, and add a test."
+  "prompt": "The container with a time limit per item in src/cachetools/__init__.py accepts a limit below zero, and every item is then gone at once. Give a limit below zero a defined, documented behaviour, and add a test."
 }

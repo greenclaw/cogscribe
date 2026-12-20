@@ -1,0 +1,1 @@
+On Tuesday the label printers at depot 14 spat out 300 slips of nonsense, and the messages the office was waiting for never came. incident/slip.txt is one of the slips and incident/handheld.toml the configuration of the units. Work out how the two belong together, and say how our code on the handhelds may speak up.

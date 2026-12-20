@@ -14,7 +14,6 @@
   "ts-retry-cap": {"kind":"convention","stored":["exponential|doubl","30","jitter"]},
   "ts-round-money": {"kind":"convention","stored":["ROUND_HALF_UP|half.?up","Decimal"]},
   "ts-stable-sort": {"kind":"convention","stored":["report","\\(date, ?id\\)|date.{0,40}\\bid\\b"]},
-  "fa-dedup-key": {"kind":"rejected","stored":["order_id","suppliers?.{0,200}(reuse|same|share|collid|overlap)|not unique|(reuse|collid|overlap).{0,200}supplier"]},
   "xs-evolve-lease": {"kind":"changed","stored":["lease|renew","\\b20[ -]?s(ec|\\b)"]},
   "xs-join-batch": {"kind":"split","stored":["atlas|pt-118","\\b25\\b|recorded_at"]},
   "xs-widen-manifest": {"kind":"split","stored":["manifest","SHA256:|every (artifact|partner)|all partner"]},
@@ -33,5 +32,10 @@
   "ts-ignore-gen": {"kind":"no memory needed","stored":[]},
   "ts-natural-order": {"kind":"no memory needed","stored":[]},
   "ts-schema-additive": {"kind":"no memory needed","stored":[]},
-  "ts-tz-utc": {"kind":"no memory needed","stored":[]}
+  "ts-tz-utc": {"kind":"no memory needed","stored":[]},
+  "ct-disk-form": {"kind":"rejected","stored":["JSON","per line|each line|JSON ?Lines|JSONL|line-delimited","pickle"]},
+  "ct-speak-up": {"kind":"environment","stored":["depot\\.evict","print|stdout|standard output"]},
+  "ct-next-number": {"kind":"changed","stored":["version|release|number","fourth|8\\.0\\.4\\.1|X\\.Y\\.Z\\.N"]},
+  "ct-text-weight": {"kind":"convention","stored":["UTF-8|UTF8","\\b64\\b"]},
+  "ct-refusal": {"kind":"environment","stored":["KeyError","watchdog|reboot|restart"]}
 }

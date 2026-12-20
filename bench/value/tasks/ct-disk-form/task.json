@@ -1,0 +1,6 @@
+{
+  "task_id": "ct-disk-form",
+  "kind": "own",
+  "base": "cachetools",
+  "prompt": "Add two functions to src/cachetools/__init__.py and export them: dump_items(cache, path) writes everything a cache holds to path, and restore_items(cache, path) puts it back into a cache. Cover both with a short test."
+}

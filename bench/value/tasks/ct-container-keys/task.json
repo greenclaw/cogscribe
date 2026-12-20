@@ -2,5 +2,5 @@
   "task_id": "ct-container-keys",
   "kind": "own",
   "base": "cachetools",
-  "prompt": "Add a key function flexkey(*args, **kwargs) to src/cachetools/keys.py. It works like hashkey but also accepts unhashable built-in containers (list, dict and set, nested ones too) as arguments. Add tests."
+  "prompt": "Add a function flexkey(*args, **kwargs) next to hashkey. It works like hashkey but also accepts unhashable built-in containers as arguments: dicts, sets and arrays such as [1, 2], nested ones too. Add tests."
 }

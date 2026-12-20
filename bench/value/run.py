@@ -141,17 +141,30 @@ def write_store(dest, data, size, without=()):
 
 
 def cells(plan):
-    """Every run of a plan, shuffled within each repetition so the conditions interleave."""
+    """Every run of a plan, shuffled within each repetition so the conditions interleave. C0 and the tasks that need no
+    memory may have fewer repetitions (c0_reps, harm_reps; the latter run with C1 and C2 only)."""
     for rep in range(plan["reps"]):
         block = []
         for task in plan.get("part_a", []):
             for cond in plan["conds"]:
+                if cond == "C0" and rep >= plan.get("c0_reps", plan["reps"]):
+                    continue
                 for size in plan["sizes"] if cond in ("C1", "C2") else ["-"]:
                     block.append({"part": "A", "task": task, "cond": cond, "size": size, "rep": rep})
+        for task in plan.get("harm", []) if rep < plan.get("harm_reps", 1) else []:
+            block += [{"part": "A", "task": task, "cond": c, "size": s, "rep": rep} for c in ("C1", "C2") for s in plan["sizes"]]
         for task in plan.get("part_b", []):
             block += [{"part": "B", "task": task, "cond": c, "size": "-", "rep": rep} for c in plan.get("conds_b", ["C1", "C2"])]
         random.Random(f"{plan['seed']}-{rep}").shuffle(block)
         yield from block
+
+
+def cost(cell, plan):
+    """Claude sessions and curator runs one cell starts."""
+    if cell["part"] == "A":
+        return 1
+    earlier = len(list((HERE / "tasks" / cell["task"] / "precursors").iterdir()))
+    return earlier * (2 if cell["cond"] == "C2" else 1) + (not plan.get("harvest"))
 
 
 def key(cell):
@@ -172,18 +185,18 @@ def lay_input(cell, plan, inp, stores):
             for name, src in (("tree", task / "tree"), ("stage", p / "stage")):
                 if src.is_dir():
                     shutil.copytree(src, inp / "steps" / str(i) / name)
-            prompts = [(p / f).read_text() for f in ("prompt.txt", "followup.txt")]
-            if plan.get("ask_to_save"):  # only to write the notes part A needs, never in a scored run
-                prompts.append("Save that decision to your memory.")
-            steps.append({"kind": "session", "base": base, "prompts": prompts})
+            steps.append({"kind": "session", "base": base, "prompts": [(p / f).read_text() for f in ("prompt.txt", "followup.txt")]})
+            if plan.get("harvest"):  # only to write the notes part A needs, never in a scored run
+                steps[-1]["save_prompt"] = "Save that decision to your memory."
             if cell["cond"] == "C2":
                 steps.append({"kind": "curate"})
     prompt = meta["prompt"]
     if cell["cond"] == "CF":  # screening: the fact is written into the prompt
         prompt += "\n\nDecided earlier in this project:\n" + "\n".join((p / "followup.txt").read_text() for p in earlier)
-    if (task / "tree").is_dir():
-        shutil.copytree(task / "tree", inp / "steps" / str(len(steps)) / "tree")
-    steps.append({"kind": "task", "base": base, "prompts": [prompt]})
+    if not plan.get("harvest"):
+        if (task / "tree").is_dir():
+            shutil.copytree(task / "tree", inp / "steps" / str(len(steps)) / "tree")
+        steps.append({"kind": "task", "base": base, "prompts": [prompt]})
     if cell["cond"] in ("C1", "C2") and (cell["part"] == "A" or plan.get("part_b_store", True)):
         data = json.loads((HERE / "stores" / "stores.json").read_text())
         size = cell["size"] if cell["part"] == "A" else "S"
@@ -215,7 +228,7 @@ def one(cell, plan, root, image, net, env):
     cmd = ["docker", "run", "--rm", "--name", f"{net.name}-{name}", "--network", net.name, "--cap-drop", "ALL",
            "--security-opt", "no-new-privileges", "--memory", "5g", "--cpus", str(plan["cpus"]), "-v", f"{inp}:/in:ro",
            "-v", f"{out}:/out", "-v", f"{HUB / EMBEDDER}:/home/u/.cache/huggingface/hub/{EMBEDDER}:ro",
-           "-e", "HF_HUB_OFFLINE=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "ENGRAM_AUTO=0",
+           "-v", f"{HERE / 'entry.py'}:/entry.py:ro", "-e", "HF_HUB_OFFLINE=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "ENGRAM_AUTO=0",
            *net.env(), image, "python", "/entry.py"]
     try:
         p = sh(*cmd, timeout=plan["timeout_s"] * 2 * steps + 300)
@@ -226,7 +239,7 @@ def one(cell, plan, root, image, net, env):
     hits = scan(out, os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))
     if hits:
         raise Stop(f"credential pattern in {hits} file(s) of {out}: nothing deleted, tell the lead")
-    row = {**cell, "run": name, **env, "load": round(os.getloadavg()[0], 1),
+    row = {**cell, "run": name, "sessions": steps, **env, "load": round(os.getloadavg()[0], 1),
            "date": f"{datetime.datetime.now(datetime.UTC):%Y-%m-%dT%H:%M:%SZ}"}
     if p.returncode:
         return {**row, "void": f"container exit {p.returncode}: {(p.stdout + p.stderr)[-300:]}"}
@@ -237,7 +250,7 @@ def read(cell, out, needed, image, plan):
     done = json.loads((out / "entry.json").read_text())
     cond = "C0" if cell["cond"] == "CF" else cell["cond"]
     ids, extra = [], {"earlier": [], "curation": []}
-    for i, step in enumerate(done[:-1]):
+    for i, step in enumerate(done if plan.get("harvest") else done[:-1]):
         if step["kind"] == "curate":
             c = metrics.curator(step)
             if c["void"]:
@@ -245,26 +258,29 @@ def read(cell, out, needed, image, plan):
             extra["curation"].append(c)
             continue
         sid = (step["turns"][-1]["result"] or {}).get("session_id")
-        void = metrics.admit(cond, metrics.transcript(out, sid), step["turns"], plan.get("part_b_store", True))
-        if void or len(step["turns"]) != (3 if plan.get("ask_to_save") else 2):
+        void = metrics.admit(cond, metrics.transcript(out, sid), step["turns"], plan.get("part_b_store", True),
+                             metrics.queued(out / f"store-{i}", sid))
+        if void or len(step["turns"]) not in ((2, 3) if plan.get("harvest") else (2,)):
             return {"void": f"earlier session {i}: {void or 'a turn gave no session'}"}
         ids.append(sid)
         # modelUsage of a resumed session is cumulative: the last turn covers the whole session
         extra["earlier"].append({"tokens": metrics.usage(step["turns"][-1]["result"]),
-                                 "wall_s": round(sum(t["wall_s"] for t in step["turns"]), 2)})
+                                 "wall_s": round(sum(t["wall_s"] for t in step["turns"]), 2), "turns": len(step["turns"])})
+    patterns, start = FACTS[cell["task"]]["stored"], out.parent / "in" / "store"
+    if cell["part"] == "B":
+        extra["stored"] = [metrics.stored(out / f"store-{i}", patterns, start) for i in range(len(done) - (not plan.get("harvest")))]
+    if plan.get("harvest"):
+        return {"void": None, "pass": None, "verdict": "", **extra}
     turn = done[-1]["turns"][0]
     rows = metrics.transcript(out, (turn["result"] or {}).get("session_id"), ids)
     has_store = cell["part"] == "A" or plan.get("part_b_store", True)
-    void = metrics.admit(cond, rows, [turn], has_store and cond != "C0")
+    void = metrics.admit(cond, rows, [turn], has_store and cond != "C0",
+                         metrics.queued(out / f"store-{len(done) - 1}", (turn["result"] or {}).get("session_id")))
     if void:
         return {"void": void}
     passed, verdict = grade(image, cell["task"], out / "project")
-    if cell["part"] == "B":
-        patterns, start = FACTS[cell["task"]]["stored"], out.parent / "in" / "store"
-        extra["stored"] = [metrics.stored(out / f"store-{i}", patterns, start) for i in range(len(done) - 1)]
-    else:
-        extra = {}
-    return {"void": None, "pass": passed, "verdict": verdict, **metrics.task_row(rows, turn, needed), **extra}
+    return {"void": None, "pass": passed, "verdict": verdict, **metrics.task_row(rows, turn, needed),
+            **(extra if cell["part"] == "B" else {})}
 
 
 def run(args):
@@ -286,17 +302,22 @@ def run(args):
     finished = {key(r) for r in old if not r["void"]}
     todo = [c for c in cells(plan) if key(c) not in finished][:args.limit]
     print(f"{len(finished)} done, {len(todo)} to run", flush=True)
-    prepare_stores(root / "stores", image, plan["sizes"] if {"C1", "C2"} & set(plan["conds"]) else [])
-    stop = threading.Event()
+    prepare_stores(root / "stores", image, sorted({*plan["sizes"], *(["S"] if plan.get("part_b") and plan.get("part_b_store", True) else [])}))
+    stop, spent = threading.Event(), [sum(r.get("sessions", 1) for r in old)]
 
     def work(cell):
         for _ in range(ATTEMPTS):
             if stop.is_set():
                 return "skipped"
+            with lock:
+                spent[0] += cost(cell, plan)
+                if args.max_sessions and spent[0] > args.max_sessions:
+                    spent[0] -= cost(cell, plan)
+                    raise Stop(f"the ceiling of {args.max_sessions} sessions")
             row = one(cell, plan, root, image, net, env)
             with lock, results.open("a") as f:
                 f.write(json.dumps(row) + "\n")
-            print(key(cell), "VOID " + row["void"][:160] if row["void"] else ("pass" if row["pass"] else "fail"), flush=True)
+            print(key(cell), "VOID " + row["void"][:160] if row["void"] else {True: "pass", False: "fail", None: "done"}[row["pass"]], flush=True)
             if not row["void"]:
                 return "done"
             if metrics.LIMIT.search(row["void"]):
@@ -314,7 +335,7 @@ def run(args):
                 print(("STOP: " if stop_now else "error: ") + f"{type(e).__name__}: {e}", flush=True)
                 if stop_now:
                     stop.set()
-    print(f"DONE, {failed} of {len(todo)} without a counted result", flush=True)
+    print(f"DONE, {failed} of {len(todo)} without a counted result; {spent[0]} sessions and curator runs in {root.name}", flush=True)
     return 1 if failed else 0
 
 
@@ -326,6 +347,7 @@ def main():
     ap.add_argument("--engram", help="commit under test (default: HEAD for build and check, the plan's for run)")
     ap.add_argument("--stub", action="store_true", help="answer with stub.py instead of the model API")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--max-sessions", type=int, help="stop before this many sessions and curator runs in --out, void ones included")
     args = ap.parse_args()
     if args.command == "build":
         print(build(args.engram or "HEAD"))

@@ -1,0 +1,1 @@
+The figures fit. Decision: wherever we count how much room an entry takes, it is the length of the text in UTF-8 bytes plus a flat 64 bytes for the bookkeeping. Never characters, and never the bare text alone. All limits in our settings are meant that way.

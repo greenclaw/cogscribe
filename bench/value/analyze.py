@@ -25,7 +25,11 @@ MEASURES = {
     "input tokens, cache write": lambda r: r["tokens"]["cache_write"],
     "output tokens": lambda r: r["tokens"]["output"],
     "wall time, s": lambda r: r["wall_s"],
+    "wall time outside the model API, s": lambda r: r["wall_s"] - r["api_s"],
+    "engram's prompt hook, s": lambda r: r.get("hook_s"),
 }
+SCOPE = ("*engram can gain where a needed note is beyond the loaded part of the index or was never saved. A small store with a "
+         "short index may gain nothing.*")
 
 
 def mean(xs):
@@ -34,8 +38,8 @@ def mean(xs):
 
 
 def interval(diffs, level=95):
-    """None when it cannot be had: under two tasks, or every task has the same difference."""
-    if len(diffs) < 2 or len(set(diffs)) == 1:
+    """None when it cannot be had: under two tasks, or under ten that all have the same difference."""
+    if len(diffs) < 2 or (len(diffs) < 10 and len(set(diffs)) == 1):
         return None
     rng = random.Random(SEED)
     draws = sorted(mean(rng.choices(diffs, k=len(diffs))) for _ in range(DRAWS))
@@ -61,7 +65,8 @@ def verdict(ci):
 def by_task(rows, measure):
     groups = defaultdict(list)
     for r in rows:
-        groups[r["task"]].append(measure(r))
+        if measure(r) is not None:
+            groups[r["task"]].append(measure(r))
     return {t: mean(v) for t, v in groups.items()}
 
 
@@ -69,8 +74,8 @@ def num(x):
     return "-" if x is None else f"{x:,.0f}" if abs(x) >= 100 else f"{x:.1f}"
 
 
-def table(title, sides, level):
-    """sides: condition -> rows."""
+def table(title, sides, level, judge=True):
+    """sides: condition -> rows. judge=False: a description only, no verdict."""
     sides = {c: r for c, r in sides.items() if r}
     if not sides:
         return []
@@ -87,24 +92,32 @@ def table(title, sides, level):
             ci = interval(diffs, level)
             d = mean(diffs)
             line.append("-" if d is None else f"{num(d)} " + (f"[{num(ci[0])}, {num(ci[1])}]" if ci else "(no interval)"))
-            if name.startswith("success"):
+            if name.startswith("success") and judge:
                 notes.append(f"- {a} against {b}: **{verdict(ci)}** at {level}%, {len(diffs)} tasks")
         out.append("| " + " | ".join(line) + " |")
-    return [*out, "", *notes, ""]
+    return [*out, "", *notes, "", SCOPE, ""]
+
+
+def listed(rows):
+    """Tasks of the long index whose needed notes all stand in the part of the index that was loaded."""
+    tasks = {r["task"]: [n["index"] for n in r["needed"].values()] for r in rows if r["size"] == "L" and r.get("needed")}
+    return {t for t, v in tasks.items() if all(v)}, {t for t, v in tasks.items() if not all(v)}
 
 
 def context(rows):
     """How often all notes a task needs were in front of the model, and by which way."""
     out = ["### Was the needed note in context? (share of runs, all needed notes)", "",
-           "| condition, store | index | engram's hook | read by the model | any |", "|---|---|---|---|---|"]
-    groups = defaultdict(list)
+           "| condition, store | index | engram's hook | read by the model | any | recall printed nothing |", "|---|---|---|---|---|---|"]
+    groups, silent = defaultdict(list), defaultdict(list)
     for r in rows:
         if r.get("needed"):
             groups[r["cond"], r["size"]].append(list(r["needed"].values()))
+            silent[r["cond"], r["size"]].append(not r.get("hook_recall", r.get("hook_notes")))
     for (cond, size), runs in sorted(groups.items()):
         cells = [100 * mean(all(n[w] for n in needed) for needed in runs) for w in ("index", "hook", "read")]
         cells.append(100 * mean(all(any(n.values()) for n in needed) for needed in runs))
-        out.append(f"| {cond}, {size} | " + " | ".join(f"{c:.0f}%" for c in cells) + " |")
+        out.append(f"| {cond}, {size} | " + " | ".join(f"{c:.0f}%" for c in cells)
+                   + (f" | {sum(silent[cond, size])} of {len(runs)} |" if cond == "C2" else " | - |"))
     return [*out, ""] if groups else []
 
 
@@ -141,6 +154,10 @@ def report(rows, level=95):
             if any(r["size"] == size for r in mine):
                 sides = {c: [r for r in mine if r["cond"] == c and r["size"] in (size, "-")] for c in ("C0", "C1", "C2")}
                 out += table(f"Part A, {title}, {name}", sides, level)
+                for part, group in zip(("in the loaded part of the index", "beyond it"), listed(mine) if size == "L" else (), strict=False):
+                    if group and len({r["task"] for r in mine}) > len(group):
+                        out += table(f"Description, no verdict: {name}, needed notes {part}",
+                                     {c: [r for r in rs if r["task"] in group] for c, rs in sides.items()}, level, judge=False)
     out += context(part_a)
     part_b = [r for r in good if r["part"] == "B"]
     if part_b:

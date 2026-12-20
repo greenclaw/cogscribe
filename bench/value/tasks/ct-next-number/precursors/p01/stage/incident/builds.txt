@@ -1,0 +1,3 @@
+depot  __version__  sha256 of cachetools/__init__.py  origin
+3      8.0.4        1f0c...                           the original from the public index
+12     8.0.4        a94e...                           our copy, with the size report added

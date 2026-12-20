@@ -1,0 +1,7 @@
+[devices]
+stdout = "/dev/ttyS1"      # label printer
+stderr = "/dev/null"
+
+[forwarder]
+target = "office"
+loggers = ["depot.evict"]  # exact names; everything else is dropped on the unit

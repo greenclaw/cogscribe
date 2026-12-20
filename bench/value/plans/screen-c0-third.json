@@ -1,0 +1,18 @@
+{
+ "engram": "a4c5e14",
+ "model": "claude-sonnet-5-5",
+ "seed": 20261220,
+ "jobs": 3,
+ "cpus": 4,
+ "timeout_s": 900,
+ "reps": 3,
+ "conds": [
+  "C0"
+ ],
+ "sizes": [],
+ "part_a": [
+  "ts-ignore-gen",
+  "ts-schema-additive"
+ ],
+ "part_b": []
+}

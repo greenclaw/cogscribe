@@ -1,0 +1,1 @@
+So it is one cause for both. Decision: on the handhelds standard output belongs to the label printer, so our code never prints. Whatever the office should see goes through Python's logging to the logger named depot.evict, at any level. The forwarder takes that one name and drops all others, module names included.

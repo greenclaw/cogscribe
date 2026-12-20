@@ -2,7 +2,7 @@
 what the host needs. Input /in (read-only): spec.json, steps/<i>/{tree,stage}, store/, index/. Output /out.
 
 spec.json: {"cond", "model", "curator_model", "timeout_s", "steps": [{"kind": "session" | "task", "prompts": [...],
-"base": str | null} | {"kind": "curate"}]}"""
+"base": str | null, "save_prompt": str (optional: one more turn when the session changed no note)} | {"kind": "curate"}]}"""
 import json
 import os
 import shutil
@@ -59,6 +59,10 @@ def claude(prompt, spec, resume=None):
     return {"code": code, "wall_s": round(time.time() - start, 2), "result": result, "stderr": err[-2000:]}
 
 
+def notes():
+    return {f.name: f.read_bytes() for f in MEM.rglob("*.md")} if MEM.is_dir() else {}
+
+
 def curate(spec):
     env = {**os.environ, "ENGRAM_AUTO_IDLE_S": "0", "ENGRAM_CURATOR_MODEL": spec["curator_model"]}
     start = time.time()
@@ -85,8 +89,10 @@ def main():
         else:
             here = src / "steps" / str(i)
             lay(PROJ, here / "tree", step.get("base"), here / "stage")
-            row["turns"], session = [], None
-            for prompt in step["prompts"]:
+            row["turns"], session, before = [], None, notes()
+            for prompt in [*step["prompts"], step.get("save_prompt")]:
+                if prompt is None or (prompt == step.get("save_prompt") and notes() != before):
+                    continue
                 turn = claude(prompt, spec, session)
                 row["turns"].append(turn)
                 session = (turn["result"] or {}).get("session_id")

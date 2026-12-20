@@ -1,0 +1,1 @@
+Both explanations hold. Decision: pickle is out for good, because a renamed module makes the old state unreadable. One big JSON document is out as well, because a unit that loses power halfway leaves something nobody can parse. Saved state is text with one JSON array [key, value] per line and nothing else, so that every complete line survives.
