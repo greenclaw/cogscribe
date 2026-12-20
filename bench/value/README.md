@@ -135,7 +135,7 @@ No arm's 95% interval excluded zero, and the arm with meaningless filler text sc
 memory). That run used another model (deepseek-v4-flash), one seed per cell and 26 tasks. We pick the tasks a model
 without memory mostly fails, and screen each one again on the model under test.
 
-All companies, people, incidents and decisions in the tasks and notes are invented.
+All companies, people, incidents and decisions in the tasks and notes are invented. No real notes were used.
 
 ## Run it
 
