@@ -199,7 +199,7 @@ def lay_input(cell, plan, inp, stores):
 
 def scan(path, secret):
     """Count files that hold the credential or anything shaped like one."""
-    marks = [b"sk-ant-"] + ([secret.encode()] if secret else [])
+    marks = [b"sk-" + b"ant-"] + ([secret.encode()] if secret else [])
     return sum(any(m in f.read_bytes() for m in marks) for f in path.rglob("*") if f.is_file() and not f.is_symlink())
 
 
