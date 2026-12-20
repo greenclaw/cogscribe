@@ -245,6 +245,21 @@ def test_missing_stop_and_guard_hooks_are_named(box, capsys, where):
                                           f"skipped: hooks already registered in {f}")
 
 
+def test_stop_and_guard_hooks_of_one_project_only_are_named(box, capsys):
+    hooks = {"pending add": "Stop", "check-note": "PreToolUse"}
+    local = box.project / ".claude" / "settings.local.json"
+    box.user.write_text(_hook_settings("engram hook"))
+    for here, event in hooks.items():
+        local.write_text(_hook_settings(f"engram {here}", event))
+        rc, line, _ = _setup(capsys)
+        (other,) = set(hooks) - {here}
+        assert rc == 0 and f"`engram {here}` (in this project only; elsewhere " in line["hooks"]
+        assert f"`engram {other}` ({hooks[other]}: " in line["hooks"]
+    s = {"hooks": {e: json.loads(_hook_settings(f"engram {c}", e))["hooks"][e] for c, e in hooks.items()}}
+    box.user.write_text(json.dumps({"hooks": {**json.loads(_hook_settings("engram hook"))["hooks"], **s["hooks"]}}))
+    assert _setup(capsys)[1]["hooks"] == f"skipped: hooks already registered in {box.user}"
+
+
 def test_no_claude_names_the_two_lines_to_type(box, capsys):
     (box.root / "bin" / "claude").unlink()
     rc, line, _ = _setup(capsys)

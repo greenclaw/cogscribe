@@ -97,11 +97,16 @@ def _calls_engram(settings: dict, command: str = "hook") -> bool:
     return False
 
 
-def _missing(sources) -> str:
-    """What hand-registered hooks leave out, as the end of the step's line ('' when nothing)."""
+def _missing(sources, here=()) -> str:
+    """What hand-registered hooks leave out, as the end of the step's line ('' when nothing). `here`: this project's
+    settings, when `sources` are those every project sees; a hook found only there is named as such."""
     does = {"pending add": "Stop: no queue, journal or background curation",
             "check-note": "PreToolUse: no check of written notes"}
-    out = [f"`engram {c}` ({why})" for c, why in does.items() if not any(_calls_engram(s, c) for _, s in sources)]
+    def found(where, c):
+        return any(_calls_engram(s, c) for _, s in where)
+
+    out = [f"`engram {c}` ({'in this project only; elsewhere ' if found(here, c) else ''}{why})"
+           for c, why in does.items() if not found(sources, c)]
     return f" - not registered: {', '.join(out)}; see README, Manual setup" if out else ""
 
 
@@ -188,7 +193,8 @@ def _hooks(check: bool) -> str:
             raise StepFailed(f"{calling[0]} registers engram's hooks and the plugin {PLUGIN} is on too, so every recall "
                              "and commit runs twice; keep one: remove the engram hooks from that file, or run: "
                              f"claude plugin uninstall {PLUGIN}")
-        line = f"skipped: hooks already registered in {calling[0]}" + _missing([*managed, *own])
+        line = f"skipped: hooks already registered in {calling[0]}" 
+        line += _missing(wide, own) if wide_calls else _missing([*managed, *own])
         if not wide_calls and not wide_on:
             line += (" - this project only, every other project has no engram hooks; to cover them all, remove the "
                      "engram hooks from that file and run engram setup again")
