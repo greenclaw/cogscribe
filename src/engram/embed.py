@@ -13,6 +13,13 @@ from pathlib import Path
 
 import numpy as np
 
+# Both libraries report to their vendor unless told not to, and read these when they are imported: onnxruntime sends
+# usage events to Microsoft and keeps a device id, huggingface_hub adds facts about this machine to a download. So every
+# import of either goes through this module, or comes after it. A value the user set wins; an empty one is no choice.
+for _var in ("ORT_DISABLE_TELEMETRY", "HF_HUB_DISABLE_TELEMETRY"):
+    if not os.environ.get(_var, "").strip():
+        os.environ[_var] = "1"
+
 
 @dataclass(frozen=True)
 class Model:
@@ -60,8 +67,8 @@ class ModelMissing(FileNotFoundError):
 
 
 def _cached(m: Model) -> list[str] | None:
-    """The local paths of m's files, or None unless all are cached. Never online: unlike this lookup,
-    hf_hub_download(local_files_only=True) still fetches the hub's list of agent names once a day."""
+    """The local paths of m's files, or None unless all are cached. Never online, whatever the opt-out
+    above holds: with it off, hf_hub_download(local_files_only=True) fetches the hub's list of agent names once a day."""
     from huggingface_hub import try_to_load_from_cache
 
     # int8 only at its pinned revision; fp32 (and ENGRAM_EMBED_REPO) first at main, as installs cached it before the pin
