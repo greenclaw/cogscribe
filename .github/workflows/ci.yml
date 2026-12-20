@@ -49,7 +49,7 @@ jobs:
       - run: uv run pytest -q
       - run: uv tool install .
       - run: PATH="$(uv tool dir --bin):$PATH" HF_HOME=~/.cache/hf-int8 engram setup --no-plugin
-      - run: HF_HOME=~/.cache/hf-int8 uv run pytest -q tests/test_embed_golden.py tests/test_hook.py tests/test_recall.py
+      - run: HF_HOME=~/.cache/hf-int8 uv run pytest -q tests/test_embed_golden.py tests/test_hook.py tests/test_recall.py tests/test_relevance.py
 
   install-macos:
     # The two-command install on macOS with the marketplace of this checkout (added first, so setup refreshes it instead
