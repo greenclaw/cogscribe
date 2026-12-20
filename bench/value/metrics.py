@@ -135,15 +135,24 @@ def curator(step):
     return {"void": void, "tokens": usage(result), "wall_s": c["wall_s"], "turns": (result or {}).get("num_turns")}
 
 
+def changed(store, start=None):
+    """Notes that are new or different from the ones in `start`, the index left out."""
+    found = []
+    for f in sorted(store.rglob("*.md")) if store.is_dir() else []:
+        before = start / f.relative_to(store) if start else None
+        if f.name != "MEMORY.md" and not (before and before.is_file() and before.read_bytes() == f.read_bytes()):
+            found.append(f)
+    return found
+
+
 def stored(store, patterns, start=None):
     """Names of live notes that state the fact (every pattern matches); a note already in `start` unchanged is skipped.
     A pattern match, not a judgement: a note that states the fact in other words is missed."""
-    found = []
-    for f in sorted(store.rglob("*.md")) if store.is_dir() else []:
-        text = f.read_text(errors="replace")
-        before = start / f.relative_to(store) if start else None
-        if f.name == "MEMORY.md" or "invalidated_by:" in text or (before and before.is_file() and before.read_text() == text):
-            continue
-        if all(re.search(p, text, re.I | re.S) for p in patterns):
-            found.append(f.name)
-    return found
+    texts = {f.name: f.read_text(errors="replace") for f in changed(store, start)}
+    return [n for n, t in texts.items() if "invalidated_by:" not in t and all(re.search(p, t, re.I | re.S) for p in patterns)]
+
+
+def used(done):
+    """(sessions and curator runs, tokens) of everything a container did, for the ceilings; void runs included."""
+    spent = [usage(s["turns"][-1]["result"]) for s in done if s.get("turns")] + [curator(s)["tokens"] for s in done if s.get("curate")]
+    return len(spent), {k: sum(t[k] for t in spent) for k in usage(None)}

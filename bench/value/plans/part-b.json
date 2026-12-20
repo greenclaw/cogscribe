@@ -1,0 +1,37 @@
+{
+ "engram": null,
+ "model": "claude-sonnet-5-5",
+ "seed": 20261220,
+ "jobs": 3,
+ "cpus": 4,
+ "timeout_s": 900,
+ "embedder": "int8",
+ "reps": 1,
+ "sizes": [],
+ "keep": [
+  "ts-atomic-write",
+  "ts-base36-id",
+  "ts-casefold-sort",
+  "ts-config-layer",
+  "ts-crlf-export",
+  "ts-empty-input",
+  "ts-json-sorted",
+  "ts-log-mask",
+  "ts-nfc-count",
+  "ts-quote-shell",
+  "ts-round-money",
+  "ts-stable-sort",
+  "ct-class-name",
+  "ct-module-place",
+  "ct-user-notes",
+  "ct-sleeping-clock",
+  "ct-disk-form",
+  "ct-speak-up",
+  "ct-text-weight",
+  "ct-refusal"
+ ],
+ "starts": [
+  "empty",
+  "S"
+ ]
+}

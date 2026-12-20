@@ -48,6 +48,21 @@ assert analyze.verdict((-10, 12)).startswith("no meaningful difference")
 assert analyze.verdict((-5, 20)).startswith("cannot tell")
 assert analyze.interval([5, 5, 5]) is None
 assert analyze.verdict(analyze.interval([0] * 24, 99)) == "no meaningful difference [+0, +0]"
+assert analyze.share(0, 4) == "0 of 4 (0% to 49%)" and analyze.share(12, 13) == "12 of 13 (67% to 99%)"
+K = {"size": "empty", "saved": [], "own_notes": [], "kept": ["n.md"], "curator_notes": ["n.md", "x.md"], "pass": True, "verdict": "",
+     "curation": [{"tokens": {"fresh": 1, "cache_read": 5, "cache_write": 2, "output": 3}}]}
+text = "\n".join(analyze.kept_facts([{**K, "task": "a"}, {**K, "task": "b", "kept": [], "pass": False}, {"size": "empty", "task": "c", "saved": ["c.md"]}]))
+assert "| empty store | 1 of 3 (6% to 79%) | 1 of 2 (9% to 91%) | 1 of 1 (21% to 100%) | 1.5 |" in text, text
+assert metrics.used([{"turns": [turn()]}, {"curate": None}])[0] == 1
+with tempfile.TemporaryDirectory() as tmp:
+    old, new = Path(tmp) / "old", Path(tmp) / "new"
+    for d in (old, new):
+        d.mkdir()
+        (d / "same.md").write_text("the fact")
+        (d / "MEMORY.md").write_text(d.name)
+    (new / "n.md").write_text("The Fact")
+    assert [f.name for f in metrics.changed(new, old)] == ["n.md"] == metrics.stored(new, ["fact"], old)
+    assert metrics.stored(new, ["fact"]) == ["n.md", "same.md"]
 lo, hi = analyze.interval([0, 0, 100, 100] * 6)
 assert 25 < lo < 35 and 65 < hi < 75
 assert analyze.interval([0, 0, 100, 100] * 6, 99)[0] < lo

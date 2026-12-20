@@ -2,13 +2,17 @@
 what the host needs. Input /in (read-only): spec.json, steps/<i>/{tree,stage}, store/, index/. Output /out.
 
 spec.json: {"cond", "model", "curator_model", "timeout_s", "steps": [{"kind": "session" | "task", "prompts": [...],
-"base": str | null, "save_prompt": str (optional: one more turn when the session changed no note)} | {"kind": "curate"}]}"""
+"base": str | null, "save_prompt": str (optional: one more turn when the session changed no note)} | {"kind": "curate"} |
+{"kind": "keep", "patterns": [...]}]}. "keep" ends the cell when the notes already state the fact; else it hands the session to
+engram, curates, and turns engram's hooks on for the session after it."""
 import json
 import os
 import shutil
 import subprocess
 import time
 from pathlib import Path
+
+import metrics
 
 HOME = Path.home()
 PROJ = HOME / "proj"
@@ -72,6 +76,19 @@ def curate(spec):
             "log": log.read_text(errors="replace") if log.exists() else ""}
 
 
+def keep(spec, step, session_id):
+    start, index = Path("/in/store"), Path("/in/index")
+    if metrics.stored(MEM, step["patterns"], start if start.is_dir() else None):
+        return None
+    if index.is_dir():
+        shutil.copytree(index, MEM / ".engram", dirs_exist_ok=True)
+    stop = {"hook_event_name": "Stop", "session_id": session_id, "cwd": str(PROJ),
+            "transcript_path": str(CFG / "projects" / "-home-u-proj" / f"{session_id}.jsonl")}
+    subprocess.run(["engram", "pending", "add", "--dir", str(MEM)], input=json.dumps(stop), text=True, check=True)
+    (CFG / "settings.json").write_text(json.dumps(SETTINGS["C2"]))
+    return curate(spec)
+
+
 def main():
     src, out = Path("/in"), Path("/out")
     spec = json.loads((src / "spec.json").read_text())
@@ -81,11 +98,13 @@ def main():
         shutil.copytree(src / "store", MEM)  # copy2 keeps the mtimes the prebuilt index was made for
         if spec["cond"] == "C2" and (src / "index").is_dir():
             shutil.copytree(src / "index", MEM / ".engram")
-    done = []
+    done, session = [], None
     for i, step in enumerate(spec["steps"]):
         row = {"kind": step["kind"], "load": os.getloadavg()[0]}
         if step["kind"] == "curate":
             row["curate"] = curate(spec)
+        elif step["kind"] == "keep":
+            row["curate"] = keep(spec, step, session)
         else:
             here = src / "steps" / str(i)
             lay(PROJ, here / "tree", step.get("base"), here / "stage")
@@ -102,6 +121,8 @@ def main():
             shutil.copytree(MEM, out / f"store-{i}", ignore=shutil.ignore_patterns(".git", "*.npy"))
         done.append(row)
         (out / "entry.json").write_text(json.dumps(done))
+        if step["kind"] == "keep" and row["curate"] is None:
+            break
     shutil.copytree(PROJ, out / "project", symlinks=True)
     shutil.copytree(CFG / "projects", out / "transcripts", ignore=shutil.ignore_patterns("memory"))
 

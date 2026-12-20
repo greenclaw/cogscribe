@@ -24,9 +24,9 @@ note's line, and engram may gain nothing there. This belongs next to every numbe
 - **Part A, use of memory.** The store is given, the same files in C1 and C2. Size S has about 120 notes and an index that
   Claude Code loads whole. Size L has about 400 notes; Claude Code loads only the first 200 lines or 25 KB of the index,
   and half of the needed notes are listed beyond that cut.
-- **Part B, the whole loop.** The fact comes up in an earlier session, each condition saves what it saves by itself (C2
-  also runs `engram curate auto`), then a fresh session gets the job. The store starts with the S notes without the needed
-  one. The curator runs with `ENGRAM_AUTO_IDLE_S=0`; with the default it would skip a session that has just ended.
+- **Part B, keeping facts.** The fact comes up in an earlier session that runs with built-in memory only. Where the notes do not
+  hold it afterwards, engram's curator runs on that session, and a fresh session with engram on gets the job. This is done from an
+  empty store and from a store of 120 other notes. 20 tasks; the four whose fact develops over several sessions are left out.
 - **Harm.** Eight jobs that need no memory.
 
 Per run: pass or fail, tool calls (all, and before the first edit by the Edit or Write tool), tokens by kind, wall time,
@@ -36,14 +36,33 @@ hook found nothing or was late counts, and the table says how often recall print
 
 ## The verdict rule, fixed before the first scored run
 
-Two comparisons are judged, each on its own: C2 against C1 on the long index (part A, size L), and C2 against C1 in the whole loop
-(part B). Block 1 has 2 runs per cell and is judged on the 99% interval. It runs in two halves, part A first (`plans/block1-a.json`); the
-comparisons are separate, so this changes no rule. Time differences are not quoted from it: the machine is shared. A comparison it does not settle may get a third run and
-is then judged once more at 95%. There is no other look. All other tables are descriptions.
+One comparison is judged: C2 against C1 on the long index (part A, size L), `plans/block1-a.json`, 24 tasks with 2 runs per cell,
+on the 99% interval. If that does not settle it, a third run may follow, judged once more at 95%. There is no other look. All other
+tables are descriptions. Time differences are not quoted: the machine is shared.
 
 The smallest effect of interest is 15 points of success. With the bootstrap interval over tasks:
 above 0 is "better" (with a remark when the whole interval is under 15), inside -15 to +15 is "no meaningful difference", below 0 is "worse", anything else is "cannot tell".
 The word is never printed without its interval.
+
+## Part B has no verdict word
+
+The curator runs only where the fact is missing, so it cannot come out worse. Reported are shares with 95% Wilson intervals: facts
+Claude saved by itself, missed facts the curator kept, and fresh sessions that then passed (`plans/part-b.json`, 1 run per task and store).
+
+**How this form was chosen.** A pilot of the whole loop from the store of 120 notes passed 4 of 4 tasks with and 4 of 4 without
+engram: Claude had saved the fact each time, so the curator could change 0 of 4 outcomes (up to 49%). From an empty store Claude had
+saved the fact unasked in 10 of 24 tasks. The empty start was made the main question after seeing this, which is why both starts are
+run anew and shown side by side.
+
+**What it does not show:**
+
+- The empty start stands for a new project. Many new engram users bring a filled store, since Claude Code's memory is on by default.
+- The fact is an explicit decision in the last message of a session with two prompts. Facts said in passing and long sessions are not
+  measured.
+- Curation is forced right after the session (`ENGRAM_AUTO_IDLE_S=0`). As shipped it starts at a later Stop, after the idle time, so a
+  note usually helps from the session after next.
+- Every finished session costs a curator run, also when there is nothing to add. The tokens here are per curator run on a session
+  with a missed fact.
 
 ## Where the tasks come from
 
@@ -56,7 +75,7 @@ memory (two failures settle it) and passes in one run with the fact written into
 mig-name and container-keys (solved without memory), retry-cap and widen-manifest (failed with the fact in the prompt; for
 widen-manifest the fact does not give the wording of the last line). An eighth, dedup-key, was removed earlier: its fact leaves the
 decision open, and the check punished a model for saying so. Five of the 24 were written to replace dropped ones. The set is
-in `plans/block1.json`.
+in `plans/block1-a.json`.
 
 Read this before you trust any number here: **in that benchmark's own official run these tasks did not separate memory tools.**
 No arm's 95% interval excluded zero, and the arm with meaningless filler text scored highest (0.672, against 0.659 without
@@ -71,7 +90,7 @@ Needs Docker, Python 3.11+, `uv`, and the embedding model in the Hugging Face ca
 (`Xenova/bge-m3`), or `BAAI/bge-m3` for a plan without `"embedder": "int8"` (the pilots and the screening).
 
 ```bash
-python bench/value/run.py build                                   # image for the current commit
+python bench/value/run.py build --engram COMMIT                   # image of the engram version under test
 python bench/value/run.py check                                   # every task: naive fails, informed passes
 python bench/value/selftest.py                                    # admission and verdict logic
 python bench/value/run.py run bench/value/plans/pilot.json --out /path/outside/the/repo --stub    # no model, no credential
@@ -90,7 +109,6 @@ afterwards in a container without network. The credential is passed by name, and
   say something different, nine of those outdated (40 and ten before tasks were dropped; the five late tasks have none of their own).
 - The needed notes are what Claude itself saved in the earlier sessions. Where it saved nothing, it got one more request: "Save that
   decision to your memory." Part B has no such request.
-- Part B starts from a store of other notes, which may itself prompt Claude to save more than an empty store would.
 - The author of the tasks works on engram's side. The tasks and checks are frozen in a commit before the first scored run.
 - Whether a fact was "stored" in part B is a pattern match on the notes, not a judgement.
 - The model's prompt cache is shared between runs, so the split between cache reads and writes depends on the order of runs.

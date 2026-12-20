@@ -135,6 +135,48 @@ def whole_loop(rows):
     return [*out, ""]
 
 
+def share(k, n):
+    """k of n with the 95% Wilson interval."""
+    if not n:
+        return "0 of 0"
+    z, p = 1.959964, k / n
+    mid, half = p + z * z / (2 * n), z * ((p * (1 - p) + z * z / (4 * n)) / n) ** 0.5
+    low, high = (100 * (mid + s * half) / (1 + z * z / n) for s in (-1, 1))
+    return f"{k} of {n} ({max(low, 0):.0f}% to {min(high, 100):.0f}%)"
+
+
+def kept_facts(rows):
+    """Part B. No verdict word: the curator runs only where the fact is missing, so it cannot come out worse."""
+    out = ["### Part B: does the curator keep facts that Claude did not save?", "",
+           "One earlier session per task with built-in memory only. Where the notes lack the fact, the curator runs on that session and a",
+           "fresh session does the task with engram on. Shares with 95% intervals.", "",
+           "| start | saved by Claude itself | missed facts kept by the curator | kept, and the fresh session passed | other notes by the curator, per run |",
+           "|---|---|---|---|---|"]
+    starts = [(name, [r for r in rows if r["size"] == size]) for size, name in (("empty", "empty store"), ("S", "120 other notes"))]
+    for name, mine in starts:
+        missed = [r for r in mine if not r["saved"]]
+        kept = [r for r in missed if r["kept"]]
+        other = mean(len(set(r["curator_notes"]) - set(r["kept"])) for r in missed)
+        out.append(f"| {name} | {share(len(mine) - len(missed), len(mine))} | {share(len(kept), len(missed))} | "
+                   f"{share(sum(r['pass'] for r in kept), len(kept))} | {num(other)} |")
+    out += ["", "Tokens per curator run on a session with a missed fact, mean (lowest to highest):", "",
+            "| start | runs | cache read | cache write | output |", "|---|---|---|---|---|"]
+    for name, mine in starts:
+        spent = [r["curation"][0]["tokens"] for r in mine if not r["saved"]]
+        if spent:
+            out.append(f"| {name} | {len(spent)} | " + " | ".join(
+                f"{num(mean(t[k] for t in spent))} ({min(t[k] for t in spent):,} to {max(t[k] for t in spent):,})" for k in TOKENS[1:]) + " |")
+    out += ["", "Every session whose notes lacked the fact:", ""]
+    for name, mine in starts:
+        for r in sorted((r for r in mine if not r["saved"]), key=lambda r: r["task"]):
+            own = f"Claude's own notes {', '.join(r['own_notes'])} do not match the patterns" if r["own_notes"] else "Claude wrote no note"
+            out.append(f"- {name}, {r['task']}: {own}; curator: {'kept in ' + ', '.join(r['kept']) if r['kept'] else 'not kept'}; "
+                       f"fresh session {'passed' if r['pass'] else 'failed: ' + ' '.join(r['verdict'].split())[:160]}")
+    return [*out, "", "What this does not cover: the fact is an explicit decision in the last message of a short session, not said in passing or in a "
+            "long one. Curation was forced right after the session; as shipped it starts at a later Stop after the idle time, so a note "
+            "usually helps from the session after next. Every finished session costs a curator run, also when there is nothing to add.", ""]
+
+
 def report(rows, level=95):
     good = [r for r in rows if not r["void"]]
     voids = Counter(r["void"].split(":")[0] for r in rows if r["void"])
@@ -165,6 +207,9 @@ def report(rows, level=95):
             "C0": [r for r in part_a if r["cond"] == "C0" and r["task"] in {x["task"] for x in part_b}],
             "C1": [r for r in part_b if r["cond"] == "C1"], "C2": [r for r in part_b if r["cond"] == "C2"]}, level)
         out += whole_loop(part_b)
+    part_k = [r for r in good if r["part"] == "K"]
+    if part_k:
+        out += kept_facts(part_k)
     failed = [r for r in good if r["cond"] == "C2" and not r["pass"]]
     if failed:
         out += ["### Failed runs with engram", "", *(
