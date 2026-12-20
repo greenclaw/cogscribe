@@ -1,0 +1,268 @@
+"""`engram setup`: each step's line and exit code, with a scripted `claude` (its calls logged) and a fixture HOME."""
+import json
+import plistlib
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from engram import embed, setup
+from engram.cli import main
+
+CLAUDE = """#!{py}
+import json, sys
+from pathlib import Path
+d = Path({d!r})
+args = sys.argv[1:]
+with (d / "calls").open("a") as f:
+    f.write(" ".join(args) + "\\n")
+state = json.loads((d / "state").read_text())
+if args == ["plugin", "list", "--json"]:
+    on = state["plugin"]
+    print(json.dumps([{{"id": "x@builtin", "scope": "user", "enabled": True}}]
+                     + ([{{"id": "engram@engram", "scope": "user", "enabled": on}}] if on is not None else [])))
+elif args == ["plugin", "marketplace", "list", "--json"]:
+    print(json.dumps([{{"name": "engram"}}] if state["market"] else []))
+elif state.get("fail"):
+    print("Progress...")
+    sys.exit("network\\nunreachable")
+elif args[1:3] == ["marketplace", "add"]:
+    state["market"] = True
+elif args[1] == "install":
+    state["plugin"] = True
+(d / "state").write_text(json.dumps(state))
+"""
+READS = {"plugin list --json", "plugin marketplace list --json"}
+
+
+class Box:
+    def __init__(self, root):
+        self.root, self.home, self.project = root, root / "home", root / "project"
+        self.user = self.home / ".claude" / "settings.json"
+        self.managed = root / "managed" / "managed-settings.json"
+        for d in (self.user.parent, self.project / ".claude", self.managed.parent, root / "bin"):
+            d.mkdir(parents=True)
+        self.claude(plugin=None, market=False)
+
+    def claude(self, **state):
+        (self.root / "state").write_text(json.dumps({"plugin": None, "market": False, **state}))
+        f = self.root / "bin" / "claude"
+        f.write_text(CLAUDE.format(py=sys.executable, d=str(self.root)))
+        f.chmod(0o755)
+
+    def engram(self, body):
+        f = self.root / "bin" / "engram"
+        f.write_text("#!/bin/sh\n" + body + "\n")
+        f.chmod(0o755)
+
+    def calls(self, writes=True):
+        p = self.root / "calls"
+        got = p.read_text().splitlines() if p.exists() else []
+        p.unlink(missing_ok=True)
+        return [c for c in got if not writes or c not in READS]
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    b = Box(tmp_path)
+    monkeypatch.setenv("HOME", str(b.home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("ENGRAM_DISABLE", raising=False)
+    monkeypatch.setenv("PATH", f"{b.root / 'bin'}:/usr/bin:/bin")
+    monkeypatch.chdir(b.project)
+    monkeypatch.setattr(setup, "_managed_files", lambda: [b.managed])
+    monkeypatch.setattr(embed, "model_available", lambda: True)
+    monkeypatch.setattr(embed, "download", lambda: pytest.fail("downloaded"))
+    b.engram('cat >/dev/null; echo "- [project] setup-probe-harbor — x (y)"')
+    return b
+
+
+def _setup(capsys, *flags):
+    rc = main(["setup", *flags])
+    out = capsys.readouterr().out
+    return rc, {ln.split(": ", 1)[0]: ln.split(": ", 1)[1] for ln in out.splitlines() if ": " in ln}, out
+
+
+def _hook_settings(command, event="UserPromptSubmit", **entry):
+    return json.dumps({"hooks": {event: [{"hooks": [{"type": "command", "command": command, **entry}]}]}})
+
+
+def test_first_run_installs_second_run_only_refreshes(box, capsys):
+    rc, line, out = _setup(capsys)
+    assert rc == 0 and line["model"] == line["path"] == "ok"
+    assert line["hooks"] == "ok (plugin engram@engram)" and line["self-test"].startswith("ok (")
+    assert box.calls() == ["plugin marketplace add greenclaw/engram", "plugin install engram@engram"]
+    assert "new Claude Code session" in out and "ENGRAM_AUTO=0" in out and "Uninstall:" in out
+    before = box.user.parent.stat().st_mtime_ns, (box.root / "state").read_text()
+    rc, line, _ = _setup(capsys)
+    assert rc == 0 and line["hooks"] == "ok (plugin engram@engram)"
+    assert box.calls() == ["plugin marketplace update engram", "plugin update engram@engram"]
+    assert before == (box.user.parent.stat().st_mtime_ns, (box.root / "state").read_text())
+    assert not box.user.exists()  # setup itself never writes a settings file
+
+
+def test_a_disabled_plugin_is_turned_on_again(box, capsys):
+    box.claude(plugin=False, market=True)
+    rc, line, _ = _setup(capsys, "--check")
+    assert rc == 1 and "is disabled; run: engram setup" in line["hooks"] and box.calls() == []
+    assert _setup(capsys)[0] == 0
+    assert box.calls() == ["plugin marketplace update engram", "plugin install engram@engram"]
+
+
+FORMS = ["engram hook", "/Users/x/.local/bin/engram hook", "~/.local/bin/engram hook", '"/Users/a b/bin/engram" hook',
+         "uv run --project /abs/path/to/engram engram hook --dir /m", "ENGRAM_RELEVANCE_FLOOR=0.4 engram hook -k 5"]
+
+
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("where", ["user", "managed", "project", "local"])
+def test_a_registered_hook_means_no_plugin(box, capsys, form, where):
+    f = {"user": box.user, "managed": box.managed, "project": box.project / ".claude" / "settings.json",
+         "local": box.project / ".claude" / "settings.local.json"}[where]
+    f.write_text(_hook_settings(form))
+    rc, line, _ = _setup(capsys)
+    assert rc == 0 and line["hooks"] == f"skipped: hooks already registered in {f}" and box.calls(False) == []
+
+
+def test_exec_form_and_the_repository_root_are_seen(box, capsys, monkeypatch):
+    f = box.project / ".claude" / "settings.json"
+    f.write_text(_hook_settings("/opt/engram", args=["hook", "-k", "5"]))
+    (box.project / ".git").mkdir()
+    (box.project / "src").mkdir()
+    monkeypatch.chdir(box.project / "src")
+    assert _setup(capsys)[1]["hooks"] == f"skipped: hooks already registered in {f}"
+
+
+@pytest.mark.parametrize("other", ["engram hooks", "my-engram hook", "engram pending add", "echo hook"])
+def test_other_commands_do_not_count_as_registered(box, capsys, other):
+    box.user.write_text(_hook_settings(other))
+    assert _setup(capsys)[0] == 0
+    assert "plugin install engram@engram" in box.calls()
+
+
+def test_managed_hooks_only(box, capsys):
+    box.managed.write_text(json.dumps({"allowManagedHooksOnly": True}))
+    box.user.write_text(_hook_settings("engram hook"))  # would not run: no excuse to report ready
+    rc, line, _ = _setup(capsys)
+    assert rc == 1 and line["hooks"].startswith("failed: ") and "administrator" in line["hooks"]
+    box.managed.write_text(json.dumps({"allowManagedHooksOnly": True, **json.loads(_hook_settings("/x/engram hook"))}))
+    rc, line, _ = _setup(capsys)
+    assert rc == 0 and line["hooks"] == f"ok (managed hooks in {box.managed})"
+    assert box.calls(False) == []
+
+
+def test_managed_sources_order(box, capsys, monkeypatch):
+    drop, plist = box.root / "managed" / "50-x.json", box.root / "managed" / "com.anthropic.claudecode.plist"
+    box.managed.write_text(json.dumps({"allowManagedHooksOnly": True}))
+    drop.write_text(json.dumps({"allowManagedHooksOnly": False}))  # a later drop-in replaces the value
+    monkeypatch.setattr(setup, "_managed_files", lambda: [plist, box.managed, drop])
+    assert _setup(capsys)[0] == 0
+    plist.write_bytes(plistlib.dumps({"allowManagedHooksOnly": True}, fmt=plistlib.FMT_BINARY))
+    rc, line, _ = _setup(capsys)
+    assert rc == 1 and str(plist) in line["hooks"]
+
+
+@pytest.mark.parametrize("which", ["managed", "user"])
+def test_an_unreadable_settings_file_fails(box, capsys, which):
+    f = getattr(box, which)
+    f.write_text("{nope")
+    rc, line, _ = _setup(capsys)
+    assert rc == 1 and line["hooks"].startswith(f"failed: cannot read {f}") and box.calls(False) == []
+
+
+def test_managed_drop_in_directory_is_read_in_name_order(tmp_path, monkeypatch):
+    real = setup._managed_files()
+    assert real[-1].name.endswith(".json") and all(p.is_absolute() for p in real)
+    monkeypatch.setattr(setup.os, "listdir", lambda d: ["20-b.json", "notes.txt", "10-a.json"])
+    assert [p.name for p in setup._managed_files()][-3:] == ["managed-settings.json", "10-a.json", "20-b.json"]
+
+
+def test_disable_all_hooks_is_not_ready(box, capsys):
+    box.user.write_text(json.dumps({"disableAllHooks": True}))
+    rc, line, _ = _setup(capsys)
+    assert rc == 1 and "disableAllHooks" in line["hooks"] and box.calls(False) == []
+
+
+def test_no_claude_names_the_two_lines_to_type(box, capsys):
+    (box.root / "bin" / "claude").unlink()
+    rc, line, _ = _setup(capsys)
+    assert rc == 1
+    assert "/plugin marketplace add greenclaw/engram" in line["hooks"] and "/plugin install engram@engram" in line["hooks"]
+
+
+def test_a_failing_claude_command_is_one_line(box, capsys):
+    box.claude(fail=True)
+    rc, line, _ = _setup(capsys)
+    assert rc == 1
+    assert line["hooks"] == "failed: `claude plugin marketplace add greenclaw/engram` exited 1: network unreachable"
+    assert line["self-test"].startswith("ok")  # the later steps still run
+
+
+def test_check_changes_nothing(box, capsys, monkeypatch):
+    monkeypatch.setattr(embed, "model_available", lambda: False)
+    rc, line, out = _setup(capsys, "--check")
+    assert rc == 1 and "run: engram setup" in line["model"] and "run: engram setup" in line["hooks"]
+    assert line["self-test"] == "skipped: needs the model" and "is ready" not in out
+    assert box.calls() == []
+
+
+def test_model_download_and_its_failure(box, capsys, monkeypatch):
+    have = []
+    monkeypatch.setattr(embed, "model_available", lambda: bool(have))
+    monkeypatch.setattr(embed, "_resolve", lambda: ("m", "t"))
+    monkeypatch.setattr(embed, "download", lambda: have.append(1))
+    rc, line, out = _setup(capsys, "--no-plugin")
+    assert rc == 0 and f"downloading {embed.MODEL_REPO} ({embed.MODEL_SIZE}) to " in out and "\nmodel: ok\n" in out
+    have.clear()
+
+    def boom():
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(embed, "download", boom)
+    rc, line, _ = _setup(capsys, "--no-plugin")
+    assert rc == 1 and line["model"].startswith("failed: OSError: No space left on device; check")
+
+
+def test_no_plugin_never_touches_claude_or_path(box, capsys):
+    rc, line, out = _setup(capsys, "--no-plugin")
+    assert rc == 0 and set(line) == {"model", "self-test"} and box.calls(False) == []
+
+
+def test_engram_off_path_fails_with_the_fix(box, capsys):
+    (box.root / "bin" / "engram").rename(box.root / "engram")
+    rc, line, _ = _setup(capsys)
+    assert rc == 1 and "uv tool update-shell" in line["path"]
+
+
+@pytest.mark.parametrize("body", ["cat >/dev/null", "cat >/dev/null; echo 'engram: semantic recall is OFF - X: y'", "exit 3"])
+def test_self_test_failure(box, capsys, body):
+    box.engram(body)
+    rc, line, _ = _setup(capsys)
+    assert rc == 1 and line["self-test"].startswith("failed: ")
+
+
+def test_self_test_removes_its_store_and_ignores_the_kill_switch(box, capsys, monkeypatch):
+    monkeypatch.setenv("ENGRAM_DISABLE", "1")
+    box.engram('cat >/dev/null; echo "$3" > %s; echo "$ENGRAM_DISABLE - [project] setup-probe-harbor — x"' % (box.root / "dir"))
+    assert _setup(capsys)[0] == 0
+    assert not Path((box.root / "dir").read_text().strip()).exists()
+
+
+def test_auto_memory_directory_note(box, capsys):
+    box.user.write_text(json.dumps({"autoMemoryDirectory": "~/notes"}))
+    rc, line, _ = _setup(capsys)
+    assert rc == 0 and "~/notes" in line["note"] and "does not read" in line["note"]
+
+
+def test_interrupt_is_clean(box, capsys, monkeypatch):
+    def stop(**k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(setup, "run", stop)
+    assert main(["setup"]) == 130
+
+
+@pytest.mark.skipif(not embed.model_available(), reason="bge-m3 not in local HF cache")
+def test_the_real_hook_passes_the_self_test():
+    r = subprocess.run([sys.executable, "-m", "engram.cli", "setup", "--no-plugin"], capture_output=True, text=True)
+    assert r.returncode == 0 and "self-test: ok (" in r.stdout, r.stdout + r.stderr

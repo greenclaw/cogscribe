@@ -69,3 +69,16 @@ def test_missing_model_names_engram_setup(tmp_path, monkeypatch, capsys):
     assert out.count("\n") == 1
     assert main(["recall", "where is it deployed", "--dir", str(mem)]) == 1  # a clean error, not a traceback
     assert "engram setup" in capsys.readouterr().err
+
+
+def test_download_uses_the_resumable_transfer(monkeypatch):
+    import huggingface_hub
+    from huggingface_hub import constants
+    from huggingface_hub.utils import is_xet_available
+
+    seen = []
+    monkeypatch.setattr(constants, "HF_HUB_DISABLE_XET", False)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download",
+                        lambda repo, f, local_files_only: seen.append((f, local_files_only, is_xet_available())) or f)
+    embed.download()
+    assert seen == [(f, False, False) for f in embed.MODEL_FILES]

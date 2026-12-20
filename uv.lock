@@ -60,11 +60,11 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "huggingface-hub", specifier = ">=2.7.0" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "onnxruntime", specifier = ">=1.32.0" },
-    { name = "pyyaml", specifier = ">=6.0.4" },
-    { name = "tokenizers", specifier = ">=1.0" },
+    { name = "huggingface-hub", specifier = ">=2.7.0,<3" },
+    { name = "numpy", specifier = ">=1.26,<3" },
+    { name = "onnxruntime", specifier = ">=1.32.0,<2" },
+    { name = "pyyaml", specifier = ">=6.0.4,<7" },
+    { name = "tokenizers", specifier = ">=1.0,<2" },
 ]
 
 [package.metadata.requires-dev]

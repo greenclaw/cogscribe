@@ -54,6 +54,11 @@ def _resolve() -> tuple[str, str]:
 
 def download() -> None:
     """Fetch the missing model files into the HF cache. `engram setup` is the only caller: nothing else downloads."""
+    from huggingface_hub import constants
+
+    # Plain HTTP: it keeps <etag>.incomplete and resumes from it. The default xet transfer keeps nothing of an
+    # interrupted file (2026-12-20: 704 MB thrown away, the 2.3 GB file started over).
+    constants.HF_HUB_DISABLE_XET = True
     _files(local_files_only=False)
 
 
