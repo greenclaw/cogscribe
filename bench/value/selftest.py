@@ -40,4 +40,5 @@ assert analyze.verdict((-5, 20)).startswith("cannot tell")
 assert analyze.interval([5, 5, 5]) is None
 lo, hi = analyze.interval([0, 0, 100, 100] * 6)
 assert 25 < lo < 35 and 65 < hi < 75
+assert analyze.interval([0, 0, 100, 100] * 6, 99)[0] < lo
 print("ok")

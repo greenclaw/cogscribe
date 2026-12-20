@@ -1,0 +1,21 @@
+{
+ "engram": "48dce1a",
+ "model": "claude-sonnet-5-5",
+ "seed": 20261220,
+ "reps": 1,
+ "jobs": 3,
+ "cpus": 4,
+ "timeout_s": 900,
+ "conds": [],
+ "conds_b": [
+  "C1"
+ ],
+ "part_b_store": false,
+ "sizes": [],
+ "part_a": [],
+ "part_b": [
+  "fa-dedup-key",
+  "xs-evolve-lease"
+ ],
+ "ask_to_save": true
+}

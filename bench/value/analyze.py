@@ -1,12 +1,13 @@
 """Builds the result tables from per-run rows. Standard library only.
 
-  python bench/value/analyze.py results.jsonl [more.jsonl ...] > TABLE.md
+  python bench/value/analyze.py [--level 99] results.jsonl [more.jsonl ...] > TABLE.md
 
-Every figure is a mean of task means, so each task weighs the same. Intervals: 95% percentile bootstrap over tasks
-(10,000 draws, fixed seed) of the paired difference. The verdict rule was fixed before the first scored run."""
+Every figure is a mean of task means, so each task weighs the same. Intervals: percentile bootstrap over tasks (10,000
+draws, fixed seed) of the paired difference, 95% unless --level says otherwise (99 is for the early look after the first
+block). The verdict rule was fixed before the first scored run."""
+import argparse
 import json
 import random
-import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -32,13 +33,14 @@ def mean(xs):
     return sum(xs) / len(xs) if xs else None
 
 
-def interval(diffs):
+def interval(diffs, level=95):
     """None when it cannot be had: under two tasks, or every task has the same difference."""
     if len(diffs) < 2 or len(set(diffs)) == 1:
         return None
     rng = random.Random(SEED)
     draws = sorted(mean(rng.choices(diffs, k=len(diffs))) for _ in range(DRAWS))
-    return draws[int(0.025 * DRAWS)], draws[int(0.975 * DRAWS) - 1]
+    tail = round((100 - level) / 200 * DRAWS)
+    return draws[tail], draws[-tail - 1]
 
 
 def verdict(ci):
@@ -67,7 +69,7 @@ def num(x):
     return "-" if x is None else f"{x:,.0f}" if abs(x) >= 100 else f"{x:.1f}"
 
 
-def table(title, sides):
+def table(title, sides, level):
     """sides: condition -> rows."""
     sides = {c: r for c, r in sides.items() if r}
     if not sides:
@@ -82,11 +84,11 @@ def table(title, sides):
         line = [name, *(num(mean(v.values())) for v in values.values())]
         for a, b in pairs:
             diffs = [values[a][t] - values[b][t] for t in sorted(values[a].keys() & values[b].keys())]
-            ci = interval(diffs)
+            ci = interval(diffs, level)
             d = mean(diffs)
             line.append("-" if d is None else f"{num(d)} " + (f"[{num(ci[0])}, {num(ci[1])}]" if ci else "(no interval)"))
             if name.startswith("success"):
-                notes.append(f"- {a} against {b}: **{verdict(ci)}**, {len(diffs)} tasks")
+                notes.append(f"- {a} against {b}: **{verdict(ci)}** at {level}%, {len(diffs)} tasks")
         out.append("| " + " | ".join(line) + " |")
     return [*out, "", *notes, ""]
 
@@ -120,7 +122,7 @@ def whole_loop(rows):
     return [*out, ""]
 
 
-def report(rows):
+def report(rows, level=95):
     good = [r for r in rows if not r["void"]]
     voids = Counter(r["void"].split(":")[0] for r in rows if r["void"])
     first = good[0] if good else {}
@@ -138,13 +140,13 @@ def report(rows):
             mine = [r for r in part_a if tasks(r["task"])]
             if any(r["size"] == size for r in mine):
                 sides = {c: [r for r in mine if r["cond"] == c and r["size"] in (size, "-")] for c in ("C0", "C1", "C2")}
-                out += table(f"Part A, {title}, {name}", sides)
+                out += table(f"Part A, {title}, {name}", sides, level)
     out += context(part_a)
     part_b = [r for r in good if r["part"] == "B"]
     if part_b:
         out += table("Part B, the whole loop (C0 from part A)", {
             "C0": [r for r in part_a if r["cond"] == "C0" and r["task"] in {x["task"] for x in part_b}],
-            "C1": [r for r in part_b if r["cond"] == "C1"], "C2": [r for r in part_b if r["cond"] == "C2"]})
+            "C1": [r for r in part_b if r["cond"] == "C1"], "C2": [r for r in part_b if r["cond"] == "C2"]}, level)
         out += whole_loop(part_b)
     failed = [r for r in good if r["cond"] == "C2" and not r["pass"]]
     if failed:
@@ -156,6 +158,8 @@ def report(rows):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
-    print(report([json.loads(x) for f in sys.argv[1:] for x in Path(f).read_text().splitlines() if x.strip()]))
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("results", nargs="+", type=Path)
+    ap.add_argument("--level", type=float, default=95)
+    args = ap.parse_args()
+    print(report([json.loads(x) for f in args.results for x in f.read_text().splitlines() if x.strip()], args.level))

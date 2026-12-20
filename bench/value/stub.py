@@ -26,11 +26,11 @@ def plan(messages):
 
 def answer(body):
     done, text = plan(body.get("messages", []))
-    clear = re.search(r"`(engram pending clear --dir [^`]+)`", text)
+    clear = re.findall(r"`(engram pending clear --dir [^`]+)`", text)  # the skill shows a template first
     if not body.get("tools") or done >= (1 if clear else 2):
         return "text", "stub answer"
     if clear:
-        return "Bash", {"command": clear[1], "description": "clear"}
+        return "Bash", {"command": clear[-1], "description": "clear"}
     if done == 0:
         return "Bash", {"command": "ls", "description": "list"}
     target, content = (MEMORY, NOTE) if "ecision" in text else ("/home/u/proj/stub.txt", "stub\n")

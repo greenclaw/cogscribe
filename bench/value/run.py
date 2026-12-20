@@ -118,7 +118,7 @@ def prepare_stores(root, image, sizes):
         write_store(dest / "store", data, size)
         (dest / "index").mkdir()
         p = sh("docker", "run", "--rm", "--network", "none", "-v", f"{dest / 'store'}:/src:ro", "-v", f"{dest / 'index'}:/index",
-               "-v", f"{HUB / EMBEDDER}:/home/u/.cache/huggingface/hub/{EMBEDDER}:ro", "-e", "HF_HUB_OFFLINE=1", image, "sh", "-c",
+               "-v", f"{HUB / EMBEDDER}:/home/u/.cache/huggingface/hub/{EMBEDDER}:ro", "-e", "HF_HUB_OFFLINE=1", image, "bash", "-c",
                "cp -a /src /tmp/m && time engram index --dir /tmp/m && cp /tmp/m/.engram/index.npy /tmp/m/.engram/meta.json /index/")
         if p.returncode:
             raise RuntimeError(f"index of store {size}: {p.stderr[-600:]}")
@@ -172,7 +172,10 @@ def lay_input(cell, plan, inp, stores):
             for name, src in (("tree", task / "tree"), ("stage", p / "stage")):
                 if src.is_dir():
                     shutil.copytree(src, inp / "steps" / str(i) / name)
-            steps.append({"kind": "session", "base": base, "prompts": [(p / f).read_text() for f in ("prompt.txt", "followup.txt")]})
+            prompts = [(p / f).read_text() for f in ("prompt.txt", "followup.txt")]
+            if plan.get("ask_to_save"):  # only to write the notes part A needs, never in a scored run
+                prompts.append("Save that decision to your memory.")
+            steps.append({"kind": "session", "base": base, "prompts": prompts})
             if cell["cond"] == "C2":
                 steps.append({"kind": "curate"})
     prompt = meta["prompt"]
@@ -243,11 +246,12 @@ def read(cell, out, needed, image, plan):
             continue
         sid = (step["turns"][-1]["result"] or {}).get("session_id")
         void = metrics.admit(cond, metrics.transcript(out, sid), step["turns"], plan.get("part_b_store", True))
-        if void or len(step["turns"]) != 2:
-            return {"void": f"earlier session {i}: {void or 'first turn gave no session'}"}
+        if void or len(step["turns"]) != (3 if plan.get("ask_to_save") else 2):
+            return {"void": f"earlier session {i}: {void or 'a turn gave no session'}"}
         ids.append(sid)
-        extra["earlier"].append({"tokens": [metrics.usage(t["result"]) for t in step["turns"]],
-                                 "wall_s": [t["wall_s"] for t in step["turns"]]})
+        # modelUsage of a resumed session is cumulative: the last turn covers the whole session
+        extra["earlier"].append({"tokens": metrics.usage(step["turns"][-1]["result"]),
+                                 "wall_s": round(sum(t["wall_s"] for t in step["turns"]), 2)})
     turn = done[-1]["turns"][0]
     rows = metrics.transcript(out, (turn["result"] or {}).get("session_id"), ids)
     has_store = cell["part"] == "A" or plan.get("part_b_store", True)
@@ -270,8 +274,9 @@ def run(args):
         sys.exit("--out must lie outside the repository: it holds transcripts")
     if not args.stub and not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
         sys.exit("CLAUDE_CODE_OAUTH_TOKEN is not set")
-    image = f"engram-bench:{commit(args.engram)}-{CLAUDE_CODE}"
-    env = {"claude_code": CLAUDE_CODE, "model": plan["model"], "engram": commit(args.engram), "embedder": EMBEDDER,
+    engram = commit(args.engram or plan["engram"])
+    image = f"engram-bench:{engram}-{CLAUDE_CODE}"
+    env = {"claude_code": CLAUDE_CODE, "model": plan["model"], "engram": engram, "embedder": EMBEDDER,
            "image": ok("docker", "images", "--no-trunc", "-q", image), "stub": args.stub, "jobs": plan["jobs"]}
     if not env["image"]:
         sys.exit(f"no image {image}: run.py build")
@@ -318,15 +323,15 @@ def main():
     ap.add_argument("command", choices=["build", "check", "run"])
     ap.add_argument("plan", nargs="?")
     ap.add_argument("--out", type=Path)
-    ap.add_argument("--engram", default="HEAD", help="commit under test")
+    ap.add_argument("--engram", help="commit under test (default: HEAD for build and check, the plan's for run)")
     ap.add_argument("--stub", action="store_true", help="answer with stub.py instead of the model API")
     ap.add_argument("--limit", type=int)
     args = ap.parse_args()
     if args.command == "build":
-        print(build(args.engram))
+        print(build(args.engram or "HEAD"))
         return 0
     if args.command == "check":
-        image = f"engram-bench:{commit(args.engram)}-{CLAUDE_CODE}"
+        image = f"engram-bench:{commit(args.engram or 'HEAD')}-{CLAUDE_CODE}"
         return subprocess.run([*sealed(), image, "python", "/bench/check.py", "--all"]).returncode
     if not args.plan or not args.out:
         ap.error("run needs PLAN.json and --out")

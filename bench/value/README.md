@@ -12,7 +12,8 @@ session, and compares three conditions with the same model, prompts and reposito
 C1 is the baseline that counts. C0 only shows how large the problem is. Every job is graded by a script on inputs the
 agent never sees; no language model judges anything.
 
-**State: the harness is built. No scored run exists yet, so there is no result to quote.**
+**State: pilot only.** `results/pilot-a.md` holds 20 runs on 4 tasks. They show that the harness works; they are not a result.
+No scored run exists yet, so there is nothing to quote.
 
 ## What is measured
 
@@ -67,7 +68,8 @@ afterwards in a container without network. The credential is passed by name, and
 
 - The reused projects hold 2 to 6 files, so a note can save few exploration calls there.
 - The distractor notes were written by a model (Claude Sonnet) on request; 40 of them are close in topic to a needed note
-  and say something different, ten of those outdated. The needed notes are what Claude itself saved in the earlier sessions.
+  and say something different, ten of those outdated. The needed notes are what Claude itself saved in the earlier sessions; where it saved nothing, the session was repeated
+  with a request to save the decision (two of the four pilot tasks).
 - The author of the tasks works on engram's side. The tasks and checks are frozen in a commit before the first scored run.
 - Whether a fact was "stored" in part B is a pattern match on the notes, not a judgement.
 - The model's prompt cache is shared between runs, so the split between cache reads and writes depends on the order of runs.
