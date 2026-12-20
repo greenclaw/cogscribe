@@ -106,7 +106,9 @@ other notes.
 
 A store whose index fits the loaded part sees few lines. Most prompts that no note helps get
 none, though not all. Lines that record a rejected option (`[rejected]`, at most two) have a gate of their
-own. A hook failure never blocks the prompt: it prints one `engram: semantic recall is OFF - …` line instead.
+own. A line the session still has in context is not printed again until a compaction, and automatic notices
+(background task results, agent inbox messages; `ENGRAM_SKIP_PREFIXES` adds your own prefixes, one per line) get
+no recall. A hook failure never blocks the prompt: it prints one `engram: semantic recall is OFF - …` line instead.
 
 When `--dir` is omitted, Engram uses the directory the session started in (`CLAUDE_PROJECT_DIR`, which
 Claude Code sets for hooks; by hand, the working directory) and finds the store Claude Code itself uses:

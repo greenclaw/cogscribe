@@ -481,7 +481,10 @@ def main(argv=None) -> int:
             if bad_payload:
                 raise bad_payload
             prompt = (payload.get("prompt") or "").strip()
-            if len(prompt) < 15 or prompt.startswith("/"):
+            from engram import shown
+
+            if len(prompt) < 15 or prompt.startswith("/") or shown.is_notice(prompt):
+                shown.advance(args.dir, payload)
                 return 0
             if not Path(args.dir).is_dir():
                 return 0  # no store: silent, like the global-hook mode without one
@@ -508,9 +511,13 @@ def main(argv=None) -> int:
                 out += surface(found)
             except Exception as e:  # noqa: BLE001
                 off = _recall_off("rejection", e)
+            # as late as possible: Claude Code writes a compaction's record up to 0.2 s after the fact
+            known, state = shown.seen(args.dir, payload)
+            out = [ln for ln in out if shown.digest(ln) not in known]
             if out:  # the header only over real hit lines: no hits keeps an off-topic prompt's context clean
-                print("engram semantic recall (background context; verify before asserting — read the full note at its path if it matters):")
+                print(shown.HEADER)
                 print("\n".join(out))
+            shown.save(args.dir, payload, state)
             if off:
                 print(off)
             if building := getattr(found, "building", None):
