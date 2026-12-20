@@ -187,11 +187,34 @@ def test_only_the_store_claude_code_loads_has_a_loaded_index(tmp_path, monkeypat
     assert hook("--dir", str(older)) is False
 
 
+@pytest.mark.parametrize("model", embed.MODELS, ids=lambda m: m.name)
+def test_every_embedder_has_its_own_calibration(monkeypatch, model):
+    monkeypatch.delenv("ENGRAM_EMBED_REPO", raising=False)
+    monkeypatch.setattr(embed, "_chosen", {})
+    monkeypatch.setattr(embed, "_cached", lambda m: ["graph", "tokenizer"] if m is model else None)
+    assert relevance.calibration() == (model.name, relevance.CALIBRATION[model.name])
+
+
 def test_unknown_model_has_no_calibration(monkeypatch):
-    if hasattr(embed, "active"):
-        pytest.skip("the model is chosen by embed.active()")
     monkeypatch.setenv("ENGRAM_EMBED_REPO", "someone/else")
     assert relevance.calibration() is None
+
+
+def test_hidden_gates_keep_the_fitted_silence():
+    """Between the best off-topic cosine to silence and the lowest expected note of the bench sets (PREC-1 sweep)."""
+    assert 0.42465 < relevance.CALIBRATION["fp32"].hidden <= 0.42485
+    assert 0.43079 < relevance.CALIBRATION["int8"].hidden <= 0.43766
+
+
+def test_an_unreadable_index_is_an_error_not_an_empty_one(tmp_path):
+    index = tmp_path / "MEMORY.md"
+    index.write_text("- [n](n.md)")
+    index.chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            visible_files(tmp_path)
+    finally:
+        index.chmod(0o600)
 
 
 def test_neutral_vectors_ship_for_every_calibrated_model():

@@ -40,15 +40,14 @@ class Calibration:
 
 
 CALIBRATION = {
-    "fp32": Calibration((-5.449, 0.4425, 0.9737, 0.5258), -1.890, 0.424),
+    "fp32": Calibration((-5.449, 0.4425, 0.9737, 0.5258), -1.890, 0.4248),
     "int8": Calibration((-5.4617, 0.4546, 0.9634, 0.5265), -1.931, 0.437),
 }
 
 
 def calibration() -> tuple[str, Calibration] | None:
     """The active embedder's name and numbers; None for a model nobody calibrated (ENGRAM_EMBED_REPO)."""
-    active = getattr(embed, "active", None)  # SETUP-1 names the model; before it only the repo variable chooses
-    name = active().name if active else "fp32" if os.environ.get("ENGRAM_EMBED_REPO", "BAAI/bge-m3") == "BAAI/bge-m3" else ""
+    name = embed.active().name
     return (name, CALIBRATION[name]) if name in CALIBRATION else None
 
 
@@ -97,13 +96,13 @@ def visible_files(mem_dir: Path) -> set[tuple[int, int]]:
 
     try:
         text = (Path(mem_dir) / INDEX_FILE).read_text(encoding="utf-8", errors="replace")
-    except OSError:  # no index: every note is hidden
+    except (FileNotFoundError, NotADirectoryError):  # no index: every note is hidden; any other failure must show
         return set()
     out = set()
     for a, b in INDEX_LINK.findall(loaded_part(text)):
         try:
             st = os.stat(Path(mem_dir) / unquote(a or b))
-        except (OSError, ValueError):  # a missing target, a URL, an embedded NUL
+        except (OSError, ValueError):  # a missing target, a URL, an embedded NUL: no note (select's own stat is strict)
             continue
         out.add((st.st_dev, st.st_ino))
     return out
