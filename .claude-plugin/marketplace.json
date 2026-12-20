@@ -1,0 +1,14 @@
+{
+  "name": "engram",
+  "owner": {
+    "name": "greenclaw"
+  },
+  "description": "engram: curated, git-native, plain-text memory for Claude Code",
+  "plugins": [
+    {
+      "name": "engram",
+      "source": "./src/engram",
+      "description": "Semantic recall on every prompt, a write guard for memory notes, a git journal and automatic curation"
+    }
+  ]
+}

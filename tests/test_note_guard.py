@@ -549,3 +549,30 @@ def test_wrapped_invalidated_by_is_scanned_up_to_the_next_key():
     note = GOOD.replace("type: project", "invalidated_by: 'superseded by the consolidation of the pool notes\n"
                                          "  after the review in PR #3\n  and #4'\ntype: project\nsource: '#5'")
     assert bare_refs(note) == ["#3", "#4"]
+
+
+@pytest.mark.parametrize("front", [
+    'description: "\\tKEY"', 'description: "x\\nKEY"', 'description: "x\\aKEY"', 'description: "\\x41KIAEXAMPLE0EXAMPLE0"',
+    'description: d\nretires: ["old\\tKEY"]', 'description: d\ninvalidated_by: "\\tKEY"',
+    "description: >\n  a -----BEGIN RSA\n  PRIVATE KEY-----"])
+def test_check_note_refuses_a_key_hidden_by_yaml(tmp_path, monkeypatch, capsys, front):
+    key = "AKIA" + "EXAMPLE0" * 2
+    mem = tmp_path / "memory"
+    mem.mkdir()
+    text = f"---\nname: n\n{front.replace('KEY', key) if 'PRIVATE' not in front else front}\ntype: project\n---\nb\n"
+    rc, _, err = _check(monkeypatch, capsys, _write(mem / "n.md", text))
+    assert rc == 2 and "holds what looks like a secret" in err and key not in err
+
+
+@pytest.mark.parametrize("esc", ["\\U00110000", "\\UFFFFFFFF"])
+def test_index_with_an_out_of_range_yaml_escape_is_still_checked(tmp_path, monkeypatch, capsys, esc):
+    idx = tmp_path / "memory" / "MEMORY.md"
+    rc, _, err = _check(monkeypatch, capsys, _write(idx, f'---\nx: "{esc}"\n---\n- [k](k.md) — fixed in #7\n'))
+    assert rc == 2 and "#7" in err and "internal error" not in err
+
+
+@pytest.mark.parametrize("line", ['description: "\\U00110000"', 'description: "\\UFFFFFFFF"', "description: d\nupdated: 2026-02-30"])
+def test_note_yaml_cannot_build_is_refused_not_passed_unchecked(tmp_path, monkeypatch, capsys, line):
+    content = GOOD.replace("description: postgres pool size is 20", line)
+    rc, _, err = _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", content))
+    assert rc == 2 and "x.md" in err and "internal error" not in err

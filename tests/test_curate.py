@@ -571,7 +571,7 @@ def test_add_with_retires_writes_it(tmp_path):
 def test_bad_retires_is_rejected(tmp_path, bad):
     mem = tmp_path / "m"
     _note(mem, "host-off")
-    for ch in ({"op": "ADD", "name": "new", "retires": bad}, {"op": "UPDATE", "target": "host-off", "retires": bad}):
+    for ch in ({"op": "ADD", "name": "new", "description": "d", "body": "b", "retires": bad}, {"op": "UPDATE", "target": "host-off", "retires": bad}):
         with pytest.raises(CurateError, match="retires"):
             apply(mem, {"changes": [ch]})
 
@@ -614,10 +614,10 @@ def test_changeset_carrying_a_key_fails_whole(tmp_path, op):
     mem = tmp_path / "m"
     _note(mem, "a")
     key = "AKIA" + "EXAMPLE0" * 2
-    ch = {"ADD": {"op": op, "name": "b", "body": f"aws key {key}"},
+    ch = {"ADD": {"op": op, "name": "b", "description": "d", "body": f"aws key {key}"},
           "UPDATE": {"op": op, "target": "a", "body": f"aws key {key}"},
           "INVALIDATE": {"op": op, "target": "a", "invalidated_by": key}}[op]
-    cs = {"changes": [{"op": "ADD", "name": "ok", "body": "fine"}, ch]}
+    cs = {"changes": [{"op": "ADD", "name": "ok", "description": "d", "body": "fine"}, ch]}
     with pytest.raises(CurateError, match="aws access key id") as e:
         apply(mem, cs)
     assert key not in str(e.value) and not (mem / "ok.md").exists()
@@ -756,3 +756,128 @@ def test_invalidate_with_a_long_wrapped_reason_still_fails(tmp_path):
     why = "superseded by the consolidation of the pool notes after the long review that happened in PR #3"
     with pytest.raises(CurateError, match=r"bare #N reference\(s\) #3;"):
         apply(mem, {"changes": [{"op": "INVALIDATE", "target": "old", "invalidated_by": why}]})
+
+
+# --- ADD-1: description and body are required -------------------------------------------------------------
+
+_ABSENT = object()
+_GOOD = {"op": "ADD", "name": "good", "description": "d", "body": "b"}
+_BAD = [(op, f, v) for op in ("ADD", "UPDATE") for f in ("description", "body")
+        for v in (_ABSENT, "", " \n\t", "\u200b\ufeff", None, 42, ["x"])
+        if not (op == "UPDATE" and v is _ABSENT)]  # absent on UPDATE: see the untouched test below
+
+
+@pytest.mark.parametrize("op,field,value", _BAD)
+def test_blank_or_non_string_text_refuses_the_whole_changeset(tmp_path, capsys, op, field, value):
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    _git(mem, "init", "-q")  # no commit yet: a refusal must not snapshot either
+    before = (mem / "a.md").read_bytes()
+    bad = {"op": "ADD", "name": "bad", "description": "d", "body": "b"} if op == "ADD" else {"op": "UPDATE", "target": "a"}
+    if value is _ABSENT:
+        del bad[field]
+    else:
+        bad[field] = value
+    cs = tmp_path / "cs.json"
+    cs.write_text(json.dumps({"changes": [_GOOD, bad]}))
+    assert main(["curate", "apply", str(cs), "--dir", str(mem)]) == 1
+    err = capsys.readouterr().err
+    assert f"{op} {'bad' if op == 'ADD' else 'a'}:" in err and f"'{field}'" in err
+    assert sorted(p.name for p in mem.iterdir()) == [".git", "a.md"] and (mem / "a.md").read_bytes() == before
+    assert subprocess.run(["git", "-C", str(mem), "rev-list", "--all"], capture_output=True, text=True).stdout == ""
+
+
+@pytest.mark.parametrize("change", [{"description": "new"}, {"body": "new"}, {"type": "feedback"}])
+def test_update_leaves_an_omitted_description_or_body_untouched(tmp_path, change):
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    assert apply(mem, {"changes": [{"op": "UPDATE", "target": "a", **change}]}) is True
+    meta, body = _split_frontmatter((mem / "a.md").read_text(), mem / "a.md")
+    assert meta["description"] == change.get("description", "old desc")
+    assert body.strip() == change.get("body", "body")
+
+
+@pytest.mark.parametrize("name", ["", "  ", "\u200b", "learnings/", "learnings/ "])
+def test_add_with_a_blank_name_writes_nothing(tmp_path, name):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    with pytest.raises(CurateError, match="'name'"):
+        apply(mem, {"changes": [{**_GOOD, "name": name}]})
+    assert list(mem.iterdir()) == []
+
+
+@pytest.mark.parametrize("extra", [{"body": ""}, {"retires": "x"}, {}])  # field, retires and secret errors
+def test_error_does_not_echo_a_key_shaped_or_multiline_name(tmp_path, extra):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    key = "AKIA" + "EXAMPLE0" * 2
+    for name, leak in ((key, key), ("a\nforged line", "\n")):
+        ch = {**_GOOD, "name": name, **(extra or {"body": f"key {key}"})}
+        with pytest.raises(CurateError) as e:
+            apply(mem, {"changes": [ch]})
+        assert leak not in str(e.value)
+
+
+@pytest.mark.parametrize("change", [{"body": ""}, {"retires": "x"}, {"body": "fixed in #7"}])
+def test_update_error_names_the_target_not_a_stray_name(tmp_path, change):
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    with pytest.raises(CurateError, match=r"^UPDATE a: "):
+        apply(mem, {"changes": [{"op": "UPDATE", "target": "a", "name": "new-slug", **change}]})
+
+
+_KEY = "AKIA" + "EXAMPLE0" * 2
+
+
+@pytest.mark.parametrize("change", [{"op": "x\n" + _KEY}, {"retires": "x\n" + _KEY}, {"retires": ["a\n" + _KEY, 1]},
+                                    {"retires": {"k": ["\t" + _KEY]}}, {"retires": "y" * 45 + " " + _KEY}])
+def test_error_does_not_echo_a_key_from_a_repr_value(tmp_path, change):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    with pytest.raises(CurateError) as e:
+        apply(mem, {"changes": [{**_GOOD, **change}]})
+    assert "AKIA" not in str(e.value)
+
+
+@pytest.mark.parametrize("change", [{**_GOOD, "name": ["x\n" + _KEY]}, {**_GOOD, "name": {"k": "x\n" + _KEY}},
+                                    {"op": "UPDATE", "target": ["x\n" + _KEY], "body": "b"},
+                                    {"op": "INVALIDATE", "target": ["x\n" + _KEY], "invalidated_by": "n"}])
+def test_non_string_name_or_target_is_refused_by_type_not_echoed(tmp_path, change):
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    with pytest.raises(CurateError, match="string, got (list|dict)") as e:
+        apply(mem, {"changes": [change]})
+    assert "AKIA" not in str(e.value)
+
+
+_PEM = "word " * 12 + "-----BEGIN RSA " + "PRIVATE KEY-----"  # long enough for YAML to wrap inside the header
+_HIDDEN = ["x\t" + _KEY, "x\n" + _KEY, "x\x07\n" + _KEY, "x\x07" + _KEY, _PEM]
+
+
+@pytest.mark.parametrize("value", _HIDDEN)
+@pytest.mark.parametrize("change", [
+    {**_GOOD, "name": "bad", "description": None}, {**_GOOD, "name": "bad", "type": None},
+    {**_GOOD, "name": "bad", "retires": [None]}, {**_GOOD, "name": "bad", "body": None},
+    {"op": "UPDATE", "target": "a", "description": None}, {"op": "UPDATE", "target": "a", "importance": None},
+    {"op": "INVALIDATE", "target": "a", "invalidated_by": None}])
+def test_apply_refuses_a_key_that_yaml_escapes_or_wraps(tmp_path, capsys, change, value):
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    before = (mem / "a.md").read_bytes()
+    change = {k: value if v is None else [value] if v == [None] else v for k, v in change.items()}
+    cs = tmp_path / "cs.json"
+    cs.write_text(json.dumps({"changes": [_GOOD, change]}))
+    assert main(["curate", "apply", str(cs), "--dir", str(mem)]) == 1
+    res = capsys.readouterr()
+    assert "holds what looks like a secret" in res.err and "AKIA" not in res.out + res.err
+    assert [p.name for p in mem.iterdir()] == ["a.md"] and (mem / "a.md").read_bytes() == before
+
+
+@pytest.mark.parametrize("esc", ["\\U00110000", "\\UFFFFFFFF"])  # chr() ValueError, OverflowError inside yaml.scan
+def test_add_whose_body_starts_with_an_out_of_range_yaml_escape_is_written(tmp_path, capsys, esc):
+    mem = tmp_path / "m"
+    mem.mkdir()
+    cs = tmp_path / "cs.json"
+    cs.write_text(json.dumps({"changes": [{**_GOOD, "body": f'---\nx: "{esc}"\n---\ntext'}]}))
+    assert main(["curate", "apply", str(cs), "--dir", str(mem)]) == 0
+    assert esc in (mem / "good.md").read_text()
