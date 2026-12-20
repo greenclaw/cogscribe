@@ -384,10 +384,11 @@ def main(argv=None) -> int:
 
     from engram.auto import knobs_help
 
-    pcu = pcs.add_parser("auto", help="curate the store's idle queued sessions with a headless claude (the Stop hook "
+    pcu = pcs.add_parser("auto", help="curate the store's queued sessions with a headless claude (the Stop hook "
                                       "starts it detached)",
                          description="One automatic curation run: fix-links, then one headless `claude -p` with the "
-                                     "engram-curate skill over the idle queued sessions; a failure is recorded in "
+                                     "engram-curate skill over the settled unread text of the queued sessions, "
+                                     "a long one in parts, one per run; a failure is recorded in "
                                      ".engram/auto-error, which `engram hook` shows. Busy (another run holds a lock): "
                                      "exit 0. ENGRAM_AUTO=0 stops only the Stop hook's spawn.",
                          epilog=knobs_help(), formatter_class=argparse.RawDescriptionHelpFormatter)

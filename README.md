@@ -57,8 +57,10 @@ You need:
 
 What happens next: in a project that has notes, every prompt is compared with them. Engram shows Claude the notes that fit
 and that it does not see yet, and repeats one it already sees in the index only on a strong match. Many prompts therefore
-get no note. Notes are markdown files in `~/.claude/projects/<project>/memory`. After a session has been idle for half an
-hour, a later one starts a headless Claude run in the background that turns its learnings into notes. Those runs use your
+get no note. Notes are markdown files in `~/.claude/projects/<project>/memory`. Once a session has been idle for half an
+hour, or one still in use has gathered enough conversation older than that, the next finished response in the project
+starts a headless Claude run in the background that turns what was learned into notes. A long session is read in parts,
+one per run. Those runs use your
 Claude plan, at most once an hour per project.
 
 Engram does nothing at all in two cases. If Claude Code's auto memory is turned off and the project has no `memory` directory
@@ -122,13 +124,17 @@ is still building (<done>/<total> notes)`, and leaves the rest to a detached pro
 shows as `engram: index build failed - ...` on the next prompt.
 
 The Stop hook is cheap: it only queues the finished session's transcript path for later curation,
-deduplicated per session. The LLM work happens offline: once another queued session of the same store
-has gone idle, the Stop hook starts one detached `engram curate auto` run, which fixes near-miss links
-and runs a headless `claude -p` with the engram-curate skill over those transcripts, then clears them
-from the queue. A failed run shows on every prompt in that store (`engram: auto-curation is OFF - ...`)
-until a later run succeeds. `/engram:engram-curate` (the plugin's skill) still drains the queue by hand; `engram pending list` /
-`clear` inspect it, `ENGRAM_AUTO=0` stops only the automatic runs, and `engram curate auto --help`
-lists the knobs.
+deduplicated per session. The LLM work happens offline: once a queued session of the same store
+has gone idle, or a session still in use has enough text older than half an hour, the Stop hook starts one
+detached `engram curate auto` run. It fixes near-miss links and runs a headless `claude -p` with the
+engram-curate skill over an extract of the conversation (what you and Claude said, not the tool output). A
+long session is read in parts of bounded size, one per run, each from where the last run stopped, so a
+session that never ends is curated too. A failed run shows on every prompt in that store (`engram:
+auto-curation is OFF - ...`) until a later run succeeds. `/engram:engram-curate` (the plugin's skill) still
+drains the queue by hand; `engram pending list` / `clear` inspect it, and `ENGRAM_AUTO=0` stops only the
+automatic runs. `engram curate auto --help` lists the knobs, among them `ENGRAM_AUTO_IDLE_S` (how old text must
+be, 1800 s), `ENGRAM_AUTO_MIN_CHARS` (how much of it starts a run for a session still in use, 20000) and
+`ENGRAM_AUTO_MAX_CHARS` (how much one run reads, 400000).
 
 The same Stop hook keeps a git journal of the store: the store directory becomes its own repository
 on first use (`.engram/` is ignored), and every Stop commits the notes that changed (`*.md` at any
