@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>engram: long-term memory for Claude Code</title>
+<meta name="description" content="Engram gives Claude Code a long-term memory made of plain markdown files in git.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/svg+xml" href="site/favicon.svg">
+<!-- link previews need absolute addresses; the page itself never loads these -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="engram">
+<meta property="og:title" content="engram: long-term memory for Claude Code">
+<meta property="og:description" content="Engram gives Claude Code a long-term memory made of plain markdown files in git.">
+<meta property="og:url" content="https://greenclaw.github.io/engram/">
+<meta property="og:image" content="https://greenclaw.github.io/engram/site/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Memory you can read, diff and undo. A note card stands in an open drawer of an iron card catalogue.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="engram: long-term memory for Claude Code">
+<meta name="twitter:description" content="Engram gives Claude Code a long-term memory made of plain markdown files in git.">
+<meta name="twitter:image" content="https://greenclaw.github.io/engram/site/social.png">
+<style>
+/* Besley and Courier Prime: SIL OFL 1.1, Latin subsets, licences in site/fonts/ */
+@font-face{font-family:"Besley";font-weight:400 900;font-style:normal;font-display:block;src:url(site/fonts/Besley.woff2) format("woff2")}
+@font-face{font-family:"Courier Prime";font-weight:400;font-style:normal;font-display:block;src:url(site/fonts/CourierPrime-400.woff2) format("woff2")}
+@font-face{font-family:"Courier Prime";font-weight:700;font-style:normal;font-display:block;src:url(site/fonts/CourierPrime-700.woff2) format("woff2")}
+/* ---------- tokens ---------- */
+/* brass, copper and iron are materials on drawn parts only; text, links and buttons use --acc */
+:root{--coral:var(--acc);--plate:var(--iron);--head:"Besley","Clarendon","Rockwell","Georgia",serif;--type:"Courier Prime","Courier New",Courier,monospace;--pad:clamp(16px,3.7vw,64px);--max:1480px;--br-hi:#f7eab0;--br:#cbab4c;--br-lo:#80641f;--dial:#fbfdfd;--steam:#f4f9fa;--red:#c8102e}
+:root{--page:#e4e9ed;--text:#0d1520;--text-2:#41525f;--field:#cdd5dc;--on-field:#0d1520;--on-field-2:#33434f;--wall:#a3b1bd;--wall-hi:#c0cbd4;--wall-line:#73848f;--desk:#b7c2cc;--deep:#1c2833;--line:#111b25;--card:#eef2f6;--card-2:#cbd5de;--card-3:#9fb0be;--card-hi:#ffffff;--rule:#c5d0da;--ink:#0d1520;--ink-2:#33465a;--stamp:#ae0f28;--mark:#b0eee4;--shadow:#1c2833;--focus:#0a655c;--acc:#0a655c;--acc-ink:#ffffff;--iron-hi:#93a5b5;--iron:#566879;--iron-lo:#2f3c49;--cu-hi:#f0b99d;--cu:#b56b4b;--cu-lo:#683525;--glass:#dcefee;--btn-line:#33434f;--link-u:#0a655c}
+@media (prefers-color-scheme:dark){:root{--page:#070b11;--text:#dfe6ee;--text-2:#a3b1c0;--field:#0c131d;--on-field:#e6edf4;--on-field-2:#a9b8c7;--wall:#202d3b;--wall-hi:#31414f;--wall-line:#111a24;--desk:#0a1018;--deep:#03060a;--line:#04080d;--card:#eef2f6;--card-2:#cbd5de;--card-3:#9fb0be;--card-hi:#ffffff;--rule:#c5d0da;--ink:#0d1520;--ink-2:#33465a;--stamp:#ae0f28;--mark:#b0eee4;--shadow:#000;--focus:#43d1bc;--acc:#43d1bc;--acc-ink:#04201c;--iron-hi:#7b8fa3;--iron:#42536a;--iron-lo:#222d3b;--cu-hi:#f0b99d;--cu:#b56b4b;--cu-lo:#683525;--glass:#9fe6da;--btn-line:#8fa1b1;--link-u:#43d1bc}}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--page);color:var(--text);font:400 17px/1.55 var(--type);overflow-wrap:break-word}
+h1,h2,h3,p,pre,ul{margin:0;padding:0}
+ul{list-style:none}
+h1,h2,h3{font-family:var(--head);font-weight:800;text-wrap:balance}
+@media (min-width:1100px){#why-t{font-size:clamp(26px,2.4vw,42px)}}
+h2{font-size:clamp(30px,3.1vw,48px);line-height:1.08;letter-spacing:-.02em}
+pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+a{color:inherit}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+.field :focus-visible{outline-color:var(--coral)}
+.wrap{max-width:calc(var(--max) + 2*var(--pad));margin-inline:auto;padding-inline:var(--pad)}
+.field{background:var(--field);color:var(--on-field)}
+.defs{position:absolute;width:0;height:0}
+
+/* ---------- hero ---------- */
+.hero{overflow:hidden;overflow:clip;position:relative}
+/* the cornice: a dark iron rail over the full page width, in the space the menu always had, so nothing below it moves */
+.hero{--rail:57px}
+.hero::before{content:"";position:absolute;z-index:2;inset:0 0 auto;height:var(--rail);background:linear-gradient(var(--iron-hi) 0 2px,transparent 2px calc(100% - 12px),var(--line) calc(100% - 12px) calc(100% - 10px),var(--iron-hi) calc(100% - 10px) calc(100% - 8px),var(--iron) calc(100% - 8px) calc(100% - 3px),var(--line) calc(100% - 3px)),var(--iron-lo);box-shadow:0 5px 0 color-mix(in srgb,var(--deep) 45%,transparent)}
+.nav{position:relative;z-index:3;display:flex;justify-content:space-between;align-items:flex-start;height:63px;--coral:#43d1bc}
+.mark-tab{display:block;background:var(--card);color:var(--ink);font:900 26px/1 var(--head);letter-spacing:-.02em;padding:22px 22px 15px;text-decoration:none;border-radius:0 0 9px 9px;box-shadow:5px 5px 0 var(--deep)}
+.nav ul{display:flex;gap:8px;margin:1px -14px 0 0}
+.nav li a{display:flex;align-items:center;min-height:44px;padding:0 14px;text-decoration:none;color:#fff;background:var(--iron-lo) padding-box;border-top:1px solid transparent}
+.nav li a:hover{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:6px;text-decoration-color:var(--coral)}
+.nav li a:focus-visible{outline-offset:-3px}
+@media (min-width:1101px){.mark-tab{padding-bottom:24px}}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,72px);align-items:end}
+.hero-copy{align-self:center;position:relative;z-index:2;padding-bottom:28px}
+h1{font-weight:900;font-size:clamp(44px,5.1vw,84px);line-height:1.02;letter-spacing:-.03em}
+.lede{font-size:clamp(17px,1.3vw,20px);margin-top:26px;max-width:33em}
+.btns{display:flex;flex-wrap:wrap;gap:16px;margin-top:30px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:0 24px;font:700 17px/1 var(--type);letter-spacing:.01em;text-decoration:none;border-radius:5px;cursor:pointer;border:2px solid var(--card);background:transparent;color:var(--on-field)}
+.btn.solid{background:var(--card);color:var(--ink);box-shadow:5px 5px 0 var(--deep)}
+.btn:hover{background:var(--card-hi);color:var(--ink);border-color:var(--card-hi)}
+.btn:active{transform:translate(3px,3px)}
+.btn[aria-disabled=true]{border-style:dashed;border-color:var(--card-3);background:transparent;color:var(--on-field-2);cursor:default}
+
+/* ---------- drawn scenes: 1 drawing unit = --u ---------- */
+.frame{container-type:inline-size;position:relative}
+.scene{--view:640;--u:calc(100cqw / var(--view));position:relative;height:calc(560 * var(--u))}
+.scene svg{position:absolute;top:0;left:0;height:calc(560 * var(--u));overflow:visible;display:block;pointer-events:none}
+.hero .inner{position:absolute;top:0;left:calc(50cqw - 300 * var(--u));width:calc(800 * var(--u));height:100%}
+.hero .inner svg{width:calc(800 * var(--u))}
+.clip,.slider{position:absolute;inset:0}
+.slider{transform-origin:calc(300 * var(--u)) calc(270 * var(--u))}
+svg text{font-family:var(--type);fill:var(--ink)}
+svg .t{font-family:var(--head);font-weight:800}
+svg .lit{fill:#fff;font-weight:700}svg .wh{fill:#fff;font-weight:700}svg .on{fill:var(--acc-ink);font-weight:700}
+
+.card{position:absolute;top:0;left:0;width:calc(430 * var(--u));height:calc(272 * var(--u));color:var(--ink);font:400 calc(17 * var(--u))/calc(23 * var(--u)) var(--type)}
+.hero .card{transform:translate(calc(85 * var(--u)),calc(140 * var(--u)))}
+.face{position:absolute;inset:0;background-color:var(--card);border:max(1.5px,calc(2 * var(--u))) solid var(--line);border-radius:calc(7 * var(--u));box-shadow:calc(7 * var(--u)) calc(7 * var(--u)) 0 var(--deep);
+  background-image:repeating-linear-gradient(transparent 0 calc(22 * var(--u)),var(--rule) calc(22 * var(--u)) calc(23 * var(--u)));background-position:0 calc(43 * var(--u));background-size:100% calc(138 * var(--u));background-repeat:no-repeat}
+.txt{position:absolute;inset:calc(10 * var(--u)) calc(15 * var(--u)) auto}
+.raw{top:calc(43 * var(--u))}
+.raw .rest{opacity:0}
+.ttl{display:block;font:800 calc(20 * var(--u))/calc(30 * var(--u)) var(--head);letter-spacing:-.01em;margin-bottom:calc(3 * var(--u));white-space:nowrap}
+.kind{position:absolute;right:calc(16 * var(--u));bottom:calc(100% - 2 * var(--u));background:var(--card-2);border:max(1.5px,calc(2 * var(--u))) solid var(--ink);border-bottom:0;border-radius:calc(6 * var(--u)) calc(6 * var(--u)) 0 0;padding:0 calc(12 * var(--u));line-height:calc(25 * var(--u))}
+.hole{position:absolute;left:50%;bottom:calc(13 * var(--u));width:calc(24 * var(--u));height:calc(24 * var(--u));margin-left:calc(-12 * var(--u));border-radius:50%;background:var(--deep);border:calc(3 * var(--u)) solid var(--card-3)}
+.stamp{display:inline-block;font:900 calc(23 * var(--u))/1.05 var(--head);letter-spacing:.07em;color:var(--stamp);border:calc(3.5 * var(--u)) solid;border-radius:calc(5 * var(--u));padding:calc(6 * var(--u)) calc(9 * var(--u)) calc(5 * var(--u));filter:url(#ink);white-space:nowrap;text-align:center}
+.face .stamp{position:absolute}
+.s-add{right:calc(22 * var(--u));bottom:calc(36 * var(--u));transform:rotate(-7deg);font-size:calc(30 * var(--u))}
+.s-com{left:calc(14 * var(--u));bottom:calc(20 * var(--u));transform:rotate(-4deg);font-size:calc(18 * var(--u))}
+.s-inv{left:calc(36 * var(--u));top:calc(42 * var(--u));transform:rotate(-3deg);font-size:calc(37 * var(--u));border-width:calc(5 * var(--u))}
+.band{position:absolute;left:calc(-5 * var(--u));right:calc(-5 * var(--u));top:calc(186 * var(--u));height:calc(30 * var(--u));line-height:calc(29 * var(--u));text-align:center;font-weight:700;background:var(--card-hi);border:max(1.5px,calc(2 * var(--u))) solid var(--ink)}
+.slip{position:absolute;left:calc(34 * var(--u));width:calc(292 * var(--u));top:calc(-68 * var(--u));height:calc(100 * var(--u));padding:calc(7 * var(--u)) calc(10 * var(--u));background:var(--card-hi);border:max(1.5px,calc(2 * var(--u))) solid var(--ink);border-radius:calc(3 * var(--u));font-size:calc(16 * var(--u));line-height:calc(19 * var(--u))}
+
+/* ---------- the player: 560 units high; stations one pitch apart ---------- */
+.stagewrap{container-type:inline-size;position:relative}
+.stage{--view:800;overflow:hidden;overflow:clip;background:var(--wall);touch-action:pan-y}
+.world{position:absolute;inset:0;transform:translateX(calc(var(--cam,0) * -1 * var(--u)))}
+.fact{transform:translate(calc(var(--x) * var(--u)),calc(var(--y) * var(--u))) rotate(var(--r,0deg)) scale(1)}
+.newcard{transform:translate(calc(var(--nx) * var(--u)),calc(246 * var(--u))) rotate(0deg) scale(1)}
+.stage:not([data-step="6"]) .newcard{opacity:0}
+.fact :is(.note,.kind,.slip,.rej,.stamp){opacity:0}
+.stage:is([data-step="3"],[data-step="4"],[data-step="5"],[data-step="6"]) .fact :is(.note,.kind,.s-add){opacity:1}
+.stage:is([data-step="3"],[data-step="4"],[data-step="5"],[data-step="6"]) .fact .raw{opacity:0}
+.stage:is([data-step="4"],[data-step="5"],[data-step="6"]) .fact :is(.rej,.s-com){opacity:1}
+.stage[data-step="5"] .fact .slip,.stage[data-step="6"] .fact .s-inv{opacity:1}
+.stage[data-step="6"] .fact .note p{opacity:.15}
+.stage[data-step="6"] .fact .face{background-color:var(--card-2)}
+.stage[data-step="6"] .fact :is(.s-add,.s-com){opacity:0}
+.tool{position:absolute;top:0;left:0;opacity:0}
+.tool{width:calc(150 * var(--u));height:calc(480 * var(--u))}
+.scene .tool svg{width:100%;height:100%}
+.drw{transform-box:view-box;transform-origin:300px 270px}
+svg .en{font-family:var(--type);font-weight:700;fill:#0f1d24}
+
+/* the next control: gauge, label, valve wheel, at the edge of the next station */
+.next{--edge:8px;--side:color-mix(in srgb,var(--acc) 52%,#04120f);font:700 16px/1.2 var(--head);color:var(--acc-ink);background:var(--acc);border:3px solid var(--br);outline:2px solid var(--line);border-radius:10px;display:flex;align-items:center;gap:9px;padding:7px 9px;min-height:66px;text-align:left;text-decoration:none;cursor:pointer;
+  box-shadow:inset 0 3px 0 color-mix(in srgb,#fff 38%,transparent),inset 0 -4px 0 color-mix(in srgb,#000 22%,transparent),0 var(--edge) 0 0 var(--side),0 var(--edge) 0 2px var(--line),7px calc(var(--edge) + 7px) 0 1px color-mix(in srgb,var(--deep) 45%,transparent)}
+.next b{display:flex;align-items:center;gap:8px;font:800 21px/1.1 var(--head)}
+.next .go{width:25px;height:16px;margin-bottom:-3px}
+.next:focus-visible{outline:4px solid var(--focus);outline-offset:3px}
+.field .next:focus-visible{outline-color:var(--on-field)}
+.next small{display:block;font:600 14.5px/1.2 var(--head);text-wrap:balance}
+.next span{flex:1;min-width:0}
+.next svg{flex:none;display:block;overflow:visible}
+.next .dial{width:46px;height:46px}.next .whl{width:38px;height:38px}
+.next .n-needle{transform:rotate(-120deg);transform-origin:24px 24px}
+.next.full .n-needle{transform:rotate(52deg)}
+.next .whl g{transform-origin:20px 20px}
+.next:hover,.stagewrap:has(.zone:hover) .next{--edge:12px;transform:translateY(-4px);background:color-mix(in srgb,var(--acc) 86%,#fff)}
+.next:hover .whl g,.stagewrap:has(.zone:hover) .next .whl g{transform:rotate(50deg)}
+.next:active,.stagewrap:has(.zone:active) .next{--edge:1px;transform:translateY(7px)}
+.next[hidden]{display:none}
+.zone{position:absolute;inset:0 0 auto;height:calc(560 * 100cqw / 800);cursor:pointer}
+.vent{position:absolute;right:22px;top:-4px;width:0;height:0}
+.vent i{position:absolute;width:20px;height:20px;margin:-10px;border-radius:50%;background:var(--steam);opacity:0}
+@media (min-width:761px){.next{position:absolute;right:1cqw;top:calc(140 * 100cqw / 800);width:33cqw}}
+.js .controls{display:flex;gap:12px;align-items:center;padding:12px 18px;min-height:74px;flex-wrap:wrap}
+.controls .btn{min-height:48px}
+.play{gap:10px;min-width:116px}.play i{width:14px;height:16px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)}
+.play.on i{clip-path:polygon(0 0,35% 0,35% 100%,65% 100%,65% 0,100% 0,100% 100%,0 100%)}
+.hint{display:none;align-items:center;gap:8px;font:500 15px/1.3 var(--head);color:var(--on-field-2);margin-left:auto}
+.hint kbd{font:700 17px/1 var(--type);border:2px solid currentColor;border-bottom-width:4px;border-radius:5px;padding:5px 9px 3px}
+@media (hover:hover) and (pointer:fine){.hinting .hint{display:flex}}
+.ends{display:flex;gap:12px;flex-wrap:wrap;margin-left:auto}
+/* tabs: done ones are stamped, the current one is pulled out, the next one sticks up */
+.tabs button{position:relative;transform-origin:50% 100%}
+.tabs button.done{background:var(--card-2)}
+.tabs button.done b{color:var(--stamp);border:3px double;border-radius:50%;width:32px;height:32px;display:grid;place-items:center;padding-top:3px;flex:none;margin:-3px -2px -3px -5px;transform:rotate(-9deg)}
+.tabs button.up{min-height:62px;background:var(--acc);color:var(--acc-ink)}
+.btn{border-color:var(--btn-line)}
+.btn.solid{background:var(--acc);color:var(--acc-ink);border-color:var(--br)}
+/* cards are typed, everything around them is printed */
+.lede,.say,.follow-head p,.disk-intro p,.needs,.small,footer,.nav li a,.btn{font-family:var(--head)}
+.nav li a,.btn{font-weight:600;letter-spacing:0}
+.hero-scene .scene{--view:690}
+
+/* ---------- why ---------- */
+.why{padding-block:26px 72px}
+.why-grid{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1fr) minmax(0,1.28fr);gap:clamp(24px,2.6vw,44px);align-items:start}
+.ask{margin-top:20px;background:var(--card-hi);color:var(--ink);border:2px solid var(--ink);border-top-width:10px;padding:14px 18px 16px;font-weight:700;font-size:18px;line-height:1.45}
+.side h3{display:inline-block;font-size:19px;line-height:1.2;padding:9px 18px 7px;border:2px solid;border-bottom:0;border-radius:8px 8px 0 0;margin-left:14px}
+.side .sheet{border:2px solid;border-radius:7px;padding:18px 22px 20px}
+.without h3,.without .sheet{border-style:dashed;border-color:var(--text-2)}
+.with h3{background:var(--card-2);color:var(--ink);border-color:var(--ink)}
+.with .sheet{background:var(--card);color:var(--ink);border-color:var(--ink);box-shadow:8px 8px 0 var(--shadow)}
+.recalled{position:relative;background:var(--card-hi);border:2px solid var(--ink);border-radius:6px;padding:11px 16px 12px 46px;margin:0 -8px 14px -34px;transform:rotate(-.8deg);line-height:1.4;box-shadow:4px 4px 0 var(--ink)}
+.recalled::before{content:"";position:absolute;left:15px;top:50%;width:17px;height:17px;margin-top:-8px;border-radius:50%;background:var(--coral);border:3px solid var(--ink)}
+.read{font-weight:700;margin-bottom:8px;color:var(--ink-2)}
+.under{margin-top:14px;font:700 17px/1.4 var(--head)}
+.with .under{margin-top:22px}
+.small{margin-top:20px;font-size:15px;color:var(--text-2)}
+
+/* ---------- follow ---------- */
+.follow{padding-block:44px 84px}
+.follow-head{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px clamp(28px,4vw,72px);align-items:center;margin-bottom:24px}
+.follow-head h2{white-space:nowrap}
+.follow-head p{max-width:72ch;color:var(--on-field-2);font-size:17px}
+.tabs,.controls,.main-frame{display:none}
+.js .tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;padding-inline:14px;align-items:end}
+.tabs button{font:700 15px/1.2 var(--head);text-align:left;color:var(--ink);background:var(--card-3);border:2px solid var(--deep);border-bottom:0;border-radius:10px 10px 0 0;min-height:56px;padding:8px 12px;cursor:pointer;display:flex;gap:9px;align-items:center}
+.tabs b{font:700 22px/1 var(--type)}
+.tabs button:hover{background:var(--card)}
+.tabs button[aria-selected=true]{background:var(--card-hi);min-height:66px}
+.js .tray{border:3px solid var(--deep);border-top-width:10px;border-radius:8px;background:var(--desk);display:grid;grid-template-columns:minmax(0,1.36fr) minmax(0,1fr);grid-template-rows:auto 1fr;box-shadow:10px 10px 0 var(--deep)}
+.js .main-frame{display:block}
+.js .controls{display:flex;gap:12px;align-items:center;padding:12px 18px}
+.js .steps{grid-column:2;grid-row:1/3;display:grid;padding:22px 26px 26px}
+.js .step{grid-area:1/1;visibility:hidden;min-width:0}
+.js .step.on{visibility:visible}
+.step h3{font-size:clamp(25px,2vw,31px);line-height:1.15;letter-spacing:-.01em}
+.say{margin-top:9px;font-size:clamp(17px,1.2vw,19px);line-height:1.5}
+.out{margin-top:20px;color:var(--ink);font-size:clamp(15px,1.2vw,19px);line-height:1.48}
+.lbl{display:inline-block;background:var(--card-2);border:2px solid var(--ink);border-bottom:0;border-radius:7px 7px 0 0;padding:5px 14px 3px;margin-left:12px;font-weight:700}
+.out pre,.talk{background:var(--card);border:2px solid var(--ink);border-radius:6px;padding:13px 15px 14px}
+.talk p+p{margin-top:12px}
+.cap2{margin:14px 0 8px;color:var(--on-field-2);font:500 16px/1.4 var(--head)}
+.out pre+pre{margin-top:10px;background:var(--card-hi)}
+mark{background:var(--mark);color:var(--ink);padding:1px 0;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.cmd{font-weight:700}
+.nb{white-space:nowrap}
+.row{display:block;padding-left:4.6em}
+.row b{float:left;margin-left:-4.6em;color:var(--stamp)}
+.row+.row{margin-top:8px}
+
+/* ---------- on disk ---------- */
+.disk{padding-block:88px 104px}
+.disk-intro,.disk-grid{display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr);gap:16px clamp(32px,5vw,88px);align-items:end}
+.disk-grid{row-gap:48px}
+.disk-intro{margin-bottom:48px}
+.disk-intro p{max-width:60ch}
+.files{filter:drop-shadow(8px 8px 0 var(--shadow))}
+.root{display:inline-block;background:var(--field);color:var(--on-field);font-weight:700;border:2px solid var(--ink);border-bottom:0;border-radius:9px 9px 0 0;padding:9px 20px 6px;margin-left:18px}
+.files ul{border:2px solid var(--ink);border-radius:6px;background:var(--field);color:var(--on-field);overflow:hidden;padding:12px 12px 0}
+.files li{position:relative;background:var(--card);color:var(--ink);border:2px solid var(--ink);border-bottom:0;border-radius:6px 6px 0 0;padding:9px 16px 10px;margin-bottom:-1px;line-height:1.35}
+.files li:nth-child(even){background:var(--card-2)}
+.files li.pull{background:var(--card-hi);font-weight:700;margin-inline:-6px;padding-inline:22px}
+.files li.gone{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.files .stamp{--u:.66px;transform:rotate(-3deg);letter-spacing:.06em;font-size:15px}
+.files li.box{background:var(--field);color:var(--on-field);border:0;border-top:2px solid var(--plate);border-radius:0;margin-inline:-12px;padding-inline:30px}
+.bigcard{position:relative;color:var(--ink);background:var(--card-hi);border:2px solid var(--ink);border-radius:8px;box-shadow:10px 10px 0 var(--shadow);padding:0 24px 74px;font-size:16.5px;line-height:30px;
+  background-image:repeating-linear-gradient(transparent 0 29px,var(--rule) 29px 30px);background-position:0 56px;background-repeat:no-repeat}
+.bigcard h3{font-size:21px;line-height:54px;height:56px;border-bottom:4px double var(--ink);margin-inline:-24px;padding-inline:24px;white-space:nowrap;background:var(--card-2);border-radius:6px 6px 0 0}
+.bigcard .hole{--u:1.3px}
+
+/* ---------- install ---------- */
+.install{padding-block:76px 0;position:relative;overflow:hidden;overflow:clip}
+.install-grid{display:grid;grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr);gap:24px clamp(32px,5vw,88px);align-items:center}
+.install h2{font-size:clamp(44px,5.4vw,84px);font-weight:900}
+.needs{margin-top:16px;max-width:36ch}
+.order{position:relative;background:var(--card);color:var(--ink);border:2px solid var(--ink);border-radius:8px;box-shadow:10px 10px 0 var(--deep);padding:30px 30px 92px;font-weight:700;font-size:clamp(17px,1.65vw,25px);line-height:1.5}
+.order code{font:inherit;display:block;border-bottom:2px solid var(--rule);padding-block:8px;overflow-wrap:anywhere}
+.order code span{-webkit-user-select:none;user-select:none;color:var(--stamp)}
+.order .hole{--u:1.7px;bottom:22px;z-index:1}
+/* the steam pipe enters from the right page edge and stops at a flange on the card */
+.rod{position:absolute;left:50%;width:100vw;height:24px;bottom:31px;background:linear-gradient(var(--cu-hi) 0 26%,var(--cu) 26% 70%,var(--cu-lo) 70%);border-block:2.5px solid var(--line)}
+.rod::before,.rod::after{content:"";position:absolute;left:0;top:-9px;width:16px;height:37px;border:2.5px solid var(--line);border-radius:3px;background:linear-gradient(var(--br-hi) 0 22%,var(--br) 22% 72%,var(--br-lo) 72%)}
+.rod::after{left:18vw}
+footer{margin-top:56px;border-top:2px solid var(--plate);padding-block:22px 28px;font-size:16px}
+footer a{display:inline-block;padding-block:10px}
+
+/* ---------- responsive ---------- */
+@media (max-width:1100px){
+  .why-grid{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}
+  .why-intro{grid-column:1/-1}
+  .js .tray{grid-template-columns:minmax(0,1fr)}
+  .js .steps{grid-column:1;grid-row:auto}
+  .follow-head,.disk-grid,.disk-intro{grid-template-columns:minmax(0,1fr)}
+  .tabs button{font-size:13px;padding-inline:8px}
+}
+@media (max-width:760px){
+  .hero-grid,.why-grid,.install-grid{grid-template-columns:minmax(0,1fr)}
+  /* phone: the links fill the rail, the tab hangs under it */
+  .nav{flex-direction:column-reverse;justify-content:flex-end;height:104px}
+  .nav ul{width:100%;justify-content:space-between;gap:0;margin:1px 0 12px;font-size:14px}
+  .nav li a{padding:0 2px}
+  .mark-tab{padding:10px 18px 11px}
+  .hero-copy{padding-block:24px 0}
+  .hero-scene .scene{--view:520}
+  .stage{--view:560}
+  .zone{height:100cqw}
+  .js .next{width:calc(100% - 20px);margin:10px 10px 0;min-height:68px;font-size:18px;position:relative;margin-bottom:22px}
+  .tabs button.up{min-height:54px}
+  .hinting .hint{display:none}
+  .js .controls{flex-wrap:nowrap}.controls :is(#prev,#play){flex:none;padding:0 14px}
+  .ends{flex:1;margin:0;gap:8px;flex-wrap:nowrap}.ends .btn{flex:1;padding:0 8px;font-size:16px;white-space:nowrap}
+  .js .player:not(.static) .step:not(.on){display:none}
+  .hero-scene{margin-inline:calc(-1*var(--pad));overflow:hidden;overflow:clip}
+  .why{padding-block:36px 64px}
+  .side .sheet{padding:16px}
+  .recalled{margin-left:-8px;margin-right:-6px}
+  .tabs button{justify-content:center;min-height:48px}
+  .tabs button span{display:none}
+  .tabs button[aria-selected=true]{min-height:56px}
+  .js .tabs{padding-inline:6px;gap:3px}
+  .js .steps{padding:18px 14px 22px}
+  .follow .wrap{padding-inline:12px}
+  .follow-head{margin-inline:4px}
+  .js .controls{flex-wrap:wrap;padding:12px 14px}
+  .rodbar{flex:1 0 100%;order:-1;margin-inline:0}
+  .controls .btn{flex:1}
+  .disk{padding-block:64px 80px}
+  .bigcard{padding-inline:16px;font-size:15.5px}
+  .bigcard h3{margin-inline:-16px;padding-inline:16px;font-size:18px}
+  .files li{font-size:15.5px;padding-inline:12px}
+  .order{padding:20px 18px 88px}
+}
+
+/* ---------- motion ---------- */
+@media (prefers-reduced-motion:no-preference){
+  html{scroll-behavior:smooth}
+  .btn{transition:transform .15s ease-out}
+  .world{transition:transform .85s .1s cubic-bezier(.45,0,.4,1)}
+  .shooting .world{transition-delay:.42s}
+  .tabs button{transition:min-height .25s}
+  .next{transition:transform .12s ease-out,box-shadow .12s ease-out,background-color .12s}
+  .next .whl g{transition:transform .35s cubic-bezier(.3,1.4,.5,1)}
+  /* at the mark the control presses itself in and puffs once */
+  .push .next{animation:push .46s}
+  .push .next .whl g{animation:turn .9s cubic-bezier(.4,0,.3,1)}
+  .push .vent i{animation:vent 1.1s .12s ease-out}
+  .push .vent i:nth-child(2){animation-delay:.2s;--dx:16px}
+  .push .vent i:nth-child(3){animation-delay:.28s;--dx:-14px}
+  /* the visitor has taken over: one calm beckon when a step has played, then rest */
+  .invite .next .go{animation:beckon 1.1s .1s 2}
+  .invite .tabs button.up{animation:nudge 1.5s}
+  .js .hero .clip{animation:mouth 1.5s linear}
+  .js .hero .slider{animation:open 1.05s .35s cubic-bezier(.2,.85,.25,1) both}
+  .js .hero .card{animation:rise 1s 1.5s cubic-bezier(.25,1.25,.4,1) both,unseen 1.5s}
+}
+@keyframes turn{0%,20%{transform:none}70%,100%{transform:rotate(90deg)}}
+@keyframes push{40%,62%{--edge:1px;transform:translateY(7px);box-shadow:inset 0 4px 0 color-mix(in srgb,#000 30%,transparent),0 1px 0 0 var(--side),0 1px 0 2px var(--line)}}
+@keyframes beckon{45%{transform:translateX(7px)}}
+@keyframes vent{0%{opacity:0;transform:scale(.3)}20%{opacity:.95}100%{opacity:0;transform:translate(var(--dx,0px),-56px) scale(1.9)}}
+@keyframes nudge{0%,100%{transform:none}40%{transform:translateY(-7px)}65%{transform:translateY(1px)}}
+@keyframes mouth{from,to{clip-path:inset(calc(250 * var(--u)) -20cqw -20cqw -20cqw)}}
+@keyframes open{from{transform:translateY(calc(-190 * var(--u))) scale(.72)}}
+@keyframes unseen{from,to{visibility:hidden}}
+@keyframes rise{from{transform:translate(calc(85 * var(--u)),calc(424 * var(--u)))}}
+
+/* reduced motion: nothing moves, all six steps drawn one under another, each with its next control */
+.js .static :is(.tabs,.controls,.main-frame){display:none}
+.static .next{position:relative;right:auto;top:auto;width:auto;max-width:440px;margin:12px 14px}
+.js .static .tray,.js .static .steps{display:block;padding:0}
+.js .static .step{visibility:visible;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+.static .step+.step{border-top:8px solid var(--deep)}
+.static .body{padding:22px 26px 26px}
+@media (max-width:1100px){.js .static .step{grid-template-columns:minmax(0,1fr)}}
+html:not(.js) .step{padding-block:22px}
+</style>
+</head>
+<body>
+<script>document.documentElement.classList.add('js')</script>
+
+<svg class="defs" aria-hidden="true" focusable="false">
+  <filter id="ink" x="-5%" y="-10%" width="110%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".32 .38" numOctaves="2" seed="11" result="n"/><feColorMatrix in="n" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -6 0 0 0 4.2" result="m"/><feComposite in="SourceGraphic" in2="m" operator="in"/></filter>
+</svg>
+
+<header class="hero field" id="top">
+  <nav class="nav wrap" aria-label="Main">
+    <a class="mark-tab" href="#top">engram</a>
+    <ul>
+      <li><a href="#follow">Follow one fact</a></li>
+      <li><a href="#disk">On disk</a></li>
+      <li><a href="#install">Install</a></li>
+      <li><a href="https://github.com/greenclaw/engram">GitHub</a></li>
+    </ul>
+  </nav>
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <h1>Memory you can read, diff and undo.</h1>
+      <p class="lede">Engram gives Claude Code a long-term memory made of plain markdown files in git. A curator writes the notes after you finish, and recall brings up the ones that match your prompt.</p>
+      <div class="btns"><a class="btn solid" href="#install">Install</a><a class="btn" href="#follow">Follow one fact</a></div>
+    </div>
+    <div class="frame hero-scene" aria-hidden="true">
+      <div class="scene"><div class="inner">
+        <svg viewBox="0 0 800 560" data-draw="cabinet"></svg>
+        <div class="clip"><div class="slider">
+          <svg viewBox="0 0 800 560" data-draw="drawerBack"></svg>
+          <div class="card">
+            <div class="kind">[gotcha]</div>
+            <div class="face">
+              <div class="txt"><b class="ttl">tests-run-on-real-postgres</b><p>Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...</p></div>
+              <span class="stamp s-com">COMMITTED<br>f634084</span><i class="hole"></i>
+            </div>
+          </div>
+          <svg viewBox="0 0 800 560" data-draw="drawerFront"></svg>
+        </div></div>
+      </div></div>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="why" aria-labelledby="why-t">
+  <div class="wrap why-grid">
+    <div class="why-intro">
+      <h2 id="why-t">One question, asked weeks later</h2>
+      <p class="ask">CI takes 14 minutes. How can we make the test suite faster?</p>
+      <p class="small">Example answers, written by hand. The recalled note is real engram output.</p>
+    </div>
+    <div class="side without">
+      <h3>Without engram</h3>
+      <div class="sheet"><p>Starting Postgres is the slow part. I can switch the test settings to in-memory SQLite. Then no server is needed. Shall I do it?</p></div>
+      <p class="under">You turned this down weeks ago. Now you explain it again.</p>
+    </div>
+    <div class="side with">
+      <h3>With engram</h3>
+      <div class="sheet">
+        <p class="recalled">[gotcha] <b>tests-run-on-real-postgres</b> — Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...</p>
+        <p class="read">Read tests-run-on-real-postgres.md</p>
+        <p>Not SQLite: it ignores SELECT ... FOR UPDATE, and you rejected it for that. I can keep Postgres and run the suite in parallel, one database per worker. Shall I do it?</p>
+      </div>
+      <p class="under">The note came up by itself. Claude starts from it.</p>
+    </div>
+  </div>
+</section>
+
+<section class="follow field" id="follow" aria-labelledby="follow-t">
+  <div class="wrap">
+    <div class="follow-head">
+      <h2 id="follow-t">Follow one fact</h2>
+      <p>One sentence from a session in a project called shop-api, from the moment you say it to the day it stops being true. The session is an example. The outputs are real: engram ran on a small example store. Long paths and some lines are cut.</p>
+    </div>
+    <div class="player" id="player" data-player>
+      <div class="tabs" role="tablist" aria-label="Follow one fact"></div>
+      <div class="tray">
+        <div class="main-frame"><div class="stagewrap">
+          <div class="scene stage" data-step="1" aria-hidden="true"><div class="world">
+            <svg data-draw="back"></svg>
+            <div class="card fact">
+              <div class="slip">CI takes 14 minutes. How can we make the test suite faster?</div>
+              <div class="kind">[gotcha]</div>
+              <div class="face">
+                <p class="txt raw">No, not SQLite. We tried it: SQLite ignores SELECT ... FOR UPDATE, so the tests stayed green while two checkouts sold the same last item. Tests run on real Postgres.</p>
+                <div class="txt note"><b class="ttl">tests-run-on-real-postgres</b><p>Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...</p><p class="rej">Rejected (2026-12-18): switching the test settings to in-memory SQLite - SQLite ignores `SELECT ... FOR UPDATE`, ...</p></div>
+                <i class="hole"></i>
+                <span class="stamp s-com">COMMITTED<br>f634084</span><span class="stamp s-add">ADD</span><span class="stamp s-inv">INVALIDATED</span>
+              </div>
+            </div>
+            <div class="card newcard">
+              <div class="kind">[decision]</div>
+              <div class="face"><div class="txt"><b class="ttl">tests-run-on-in-memory-sqlite</b><p>shop-api tests run on in-memory SQLite via `uv run pytest`, no database server; ...</p></div><i class="hole"></i></div>
+            </div>
+            <div class="tool"><svg viewBox="0 0 150 480"><path d="M75 262a30 30 0 0 1 30 30c0 20-14 26-14 48v46H59v-46c0-22-14-28-14-48A30 30 0 0 1 75 262z" fill="var(--iron)" stroke="var(--line)" stroke-width="3.5"/><path d="M52 372H98V396H52Z" fill="var(--iron-lo)" stroke="var(--line)" stroke-width="3"/><path d="M16 394H134V446H16Z" fill="var(--br)" stroke="var(--line)" stroke-width="3.5"/><path d="M18 396H42V444H18Z" fill="var(--br-hi)"/><path d="M104 396H132V444H104Z" fill="var(--br-lo)"/><path d="M24 446H126V466H24Z" fill="var(--red)" stroke="var(--line)" stroke-width="3.5"/></svg></div>
+            <svg data-draw="front"></svg>
+          </div></div>
+          <div class="zone" aria-hidden="true"></div>
+          <button class="next" type="button" id="next"><svg class="dial" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="var(--br)" stroke="var(--line)" stroke-width="2.5"/><path d="M6 17A20 20 0 0 1 30 5" fill="none" stroke="var(--br-hi)" stroke-width="3"/><circle cx="24" cy="24" r="16.5" fill="var(--dial)" stroke="var(--line)" stroke-width="2"/><path d="M32.5 15.5A12 12 0 0 1 32.5 32.5" fill="none" stroke="var(--cu)" stroke-width="5"/><path d="M14 34l2.5-2.5M11 24h3M14 14l2.500 2.500M24 11v3" stroke="#0f1d24" stroke-width="2"/><g class="n-needle"><path d="M22.500 27L24 10L25.500 27Z" fill="var(--red)" stroke="var(--red)" stroke-width="1.500"/></g><circle cx="24" cy="24" r="3.500" fill="#0f1d24"/></svg><span><b>Next<svg class="go" viewBox="0 0 25 16" aria-hidden="true"><path d="M0 8H19M13 2l7 6-7 6" fill="none" stroke="currentColor" stroke-width="4"/></svg></b><small id="nextname"></small></span><svg class="whl" viewBox="0 0 40 40" aria-hidden="true"><g><path d="M20 4V36M4 20H36" stroke="var(--line)" stroke-width="8"/><path d="M20 4V36M4 20H36" stroke="var(--br)" stroke-width="4"/><circle cx="20" cy="20" r="15" fill="none" stroke="var(--line)" stroke-width="8"/><circle cx="20" cy="20" r="15" fill="none" stroke="var(--br)" stroke-width="4"/><path d="M6.500 14A15 15 0 0 1 18 5" fill="none" stroke="var(--br-hi)" stroke-width="3"/></g><circle cx="20" cy="20" r="5" fill="var(--iron)" stroke="var(--line)" stroke-width="2"/></svg><i class="vent" aria-hidden="true"><i></i><i></i><i></i></i></button>
+        </div></div>
+        <div class="controls" role="group" aria-label="Player">
+          <button class="btn" type="button" id="prev">Back</button>
+          <button class="btn play" type="button" id="play"><i aria-hidden="true"></i><span>Play</span></button>
+          <p class="hint" aria-hidden="true"><kbd>&#8592;</kbd><kbd>&#8594;</kbd> keys work too</p>
+          <div class="ends" hidden><a class="btn solid" id="inst" href="#install">Install engram</a><button class="btn" type="button" id="again">Run it again</button></div>
+        </div>
+        <div class="steps" aria-live="off">
+          <article class="step"><div class="body">
+            <h3>You say it once</h3>
+            <p class="say">You turn an idea down and say why. You do not ask Claude to remember anything.</p>
+            <div class="out"><span class="lbl">session, shop-api</span><div class="talk">
+              <p><b>Claude:</b> I can switch the test settings to in-memory SQLite, then no server is needed and the suite also runs faster.</p>
+              <p><b>You:</b> <mark>No, not SQLite. We tried it: SQLite ignores SELECT ... FOR UPDATE, so the tests stayed green while two checkouts sold the same last item. Tests run on real Postgres.</mark></p></div></div>
+          </div></article>
+          <article class="step"><div class="body">
+            <h3>The session ends</h3>
+            <p class="say">The Stop hook queues the transcript for later and commits the notes that changed. This step uses no model.</p>
+            <div class="out"><pre><span class="cmd">$ engram pending list</span>
+<mark>"7d3f0b1e-52c4-4a8e-9b60-2f1c8ad4e713"</mark>: { "transcript_path": ".../7d3f0b1e-52c4-4a8e-9b60-2f1c8ad4e713.jsonl" }</pre><pre><span class="cmd">$ git log -1 --oneline --stat</span>
+6737498 engram: journal 7d3f0b1e (1 files)
+ payment-webhooks-replay.md | 2 +-</pre></div>
+          </div></article>
+          <article class="step"><div class="body">
+            <h3>The curator reads it</h3>
+            <p class="say">Later, a headless Claude run reads the transcript, compares it with the notes you have and writes a change-set. Each entry is ADD, UPDATE, INVALIDATE or NOOP.</p>
+            <div class="out"><span class="lbl">changeset.json, shortened</span><pre><span class="row"><b>ADD </b><mark>tests-run-on-real-postgres   Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...</mark></span><span class="row"><b>UPDATE </b>order-export-is-streamed   Order and invoice exports stream rows; building the list in memory killed both</span><span class="row"><b>NOOP </b>amounts in cents, the invoice CSV included, is already in money-in-integer-cents</span></pre></div>
+          </div></article>
+          <article class="step"><div class="body">
+            <h3>Code checks it, git keeps it</h3>
+            <p class="say">Engram checks paths, required fields and secrets before it writes anything. Then the change-set lands as one commit, and git revert undoes exactly that.</p>
+            <div class="out"><pre><span class="cmd">$ engram curate apply changeset.json</span>
++++ b/tests-run-on-real-postgres.md
+<mark>+description: Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...
++Rejected (2026-12-18): switching the test settings to in-memory SQLite - SQLite ignores `SELECT ... FOR UPDATE`, ...</mark>
+committed f634084 in .../memory (undo: git -C .../memory revert f634084)</pre><p class="cap2">A change-set with a key in it is refused:</p><pre>engram curate: ADD backup-bucket-access: backup-bucket-access.md: holds what looks like a secret (aws access key id); ...</pre></div>
+          </div></article>
+          <article class="step"><div class="body">
+            <h3>Weeks later, you ask</h3>
+            <p class="say">You ask about slow CI and never say Postgres or SQLite. Recall finds the note by meaning and puts it into Claude's context.</p>
+            <div class="out"><pre>CI takes 14 minutes. How can we make the test suite faster?</pre><pre><span class="cmd">engram semantic recall</span>
+<mark>- [gotcha] tests-run-on-real-postgres — Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...</mark></pre></div>
+          </div></article>
+          <article class="step"><div class="body">
+            <h3>The fact changes</h3>
+            <p class="say">Checkout no longer takes row locks, so you move the tests to SQLite. The curator adds a new note and marks the old one invalidated. The old file stays in git, and recall stops showing it.</p>
+            <div class="out"><pre>ad6171c engram: curate (ADD, INVALIDATE)
+<mark>--- a/tests-run-on-real-postgres.md
++invalidated_by: tests-run-on-in-memory-sqlite</mark></pre><pre><span class="cmd">the same prompt now recalls:</span>
+- [decision] tests-run-on-in-memory-sqlite — shop-api tests run on in-memory SQLite via `uv run pytest`, no database server; ...</pre></div>
+          </div></article>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="disk" id="disk" aria-labelledby="disk-t">
+  <div class="wrap">
+    <div class="disk-intro">
+      <h2 id="disk-t">A folder you can open</h2>
+      <p>Each note is a markdown file with a short header. You can read, edit and grep it without engram. The search index is rebuilt from these files.</p>
+    </div>
+    <div class="disk-grid">
+      <div class="files"><span class="root">memory/</span>
+        <ul>
+          <li>MEMORY.md</li><li>errors-use-problem-json.md</li><li>migrations-before-deploy.md</li>
+          <li class="pull">money-in-integer-cents.md</li>
+          <li>order-export-is-streamed.md</li><li>payment-webhooks-replay.md</li><li>small-pull-requests.md</li><li>tests-run-on-in-memory-sqlite.md</li>
+          <li class="gone"><span>tests-run-on-real-postgres.md</span><span class="stamp">INVALIDATED</span></li>
+          <li class="box">.git/</li><li class="box">.engram/ (index, rebuilt from the notes)</li>
+        </ul>
+      </div>
+      <div class="bigcard">
+        <h3>money-in-integer-cents.md</h3>
+<pre>---
+name: money-in-integer-cents
+description: Amounts are integer cents everywhere; floats made refunds one cent short
+type: gotcha
+importance: 0.8
+updated: 2026-11-12
+---
+
+All amounts in shop-api are integer cents (`amount_cents`), in the database, in the API and in events.
+
+**Why:** a float total made partial refunds one cent short and the payment provider rejected them.
+**How to apply:** format to a decimal string only in the HTTP layer.</pre>
+        <i class="hole"></i>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<div class="install field" id="install">
+  <section class="wrap install-grid" aria-labelledby="install-t">
+    <div><h2 id="install-t">Install</h2>
+      <p class="needs">Needs macOS 14 or later (Apple silicon) or Linux, Claude Code, Python 3.11 or later and uv. Runs on your machine, with no service and no database. Setup downloads a 0.6 GB model once, and curation runs on your own Claude Code account.</p></div>
+    <div class="order">
+      <code><span>$ </span>uv tool install git+https://github.com/<wbr>greenclaw/<wbr>engram</code>
+      <code><span>$ </span>engram setup</code>
+      <i class="hole"></i><i class="rod"></i>
+    </div>
+  </section>
+  <footer><div class="wrap">Apache-2.0, <a href="https://github.com/greenclaw/engram">github.com/greenclaw/engram</a></div></footer>
+</div>
+
+<script>
+(() => {
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const calm = matchMedia('(prefers-reduced-motion: reduce)'), narrow = matchMedia('(max-width:760px)');
+
+/* ---------- drawing. Units, 560 high. Light falls from the upper left: every part is
+   three flat tones (hi, mid, lo) inside one ink outline. m = 'iron' | 'br' | 'cu' | 'wall' ---------- */
+const O = (w = 3) => 'stroke="var(--line)" stroke-width="' + w + '" stroke-linejoin="round"';
+const R = (x, y, w, h, f, o = O(), rx = 0) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + rx + '" fill="var(--' + f + ')" ' + o + '/>';
+const P = (d, f, o = O()) => '<path d="' + d + '" fill="' + (f ? 'var(--' + f + ')' : 'none') + '" ' + o + '/>';
+const C = (x, y, r, f, o = O()) => '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + (f ? 'var(--' + f + ')' : 'none') + '" ' + o + '/>';
+const T = (x, y, s, size = 16, c = 'en', a = 'middle') => '<text class="' + c + '" x="' + x + '" y="' + y + '" font-size="' + size + '" text-anchor="' + a + '">' + s + '</text>';
+const G = (x, y, s, r = 0, k = 1) => '<g transform="translate(' + x + ' ' + y + ') rotate(' + r + ') scale(' + k + ')">' + s + '</g>';
+const N = 'stroke="none"';
+const rivet = (x, y, m = 'iron') => C(x, y, 4, m + '-lo', O(1.5)) + C(x - 1, y - 1, 1.8, m + '-hi', N);
+const rivets = (x0, x1, y, n, m) => Array.from({ length: n }, (_, i) => rivet(x0 + (x1 - x0) * i / (n - 1), y, m)).join('');
+/* a flat riveted plate, an upright cylinder, a lying cylinder */
+const plate = (x, y, w, h, m = 'iron', b = 7) => R(x, y, w, h, m) + P('M' + (x + 1.5) + ' ' + (y + h - 1.5) + 'V' + (y + 1.5) + 'H' + (x + w - 1.5) + 'l-' + b + ' ' + b + 'H' + (x + b) + 'V' + (y + h - b) + 'z', m + '-hi', N) + P('M' + (x + w - 1.5) + ' ' + (y + 1.5) + 'V' + (y + h - 1.5) + 'H' + (x + 1.5) + 'l' + b + '-' + b + 'H' + (x + w - b) + 'V' + (y + b) + 'z', m + '-lo', N) + R(x, y, w, h, 'x', 'fill-opacity="0" ' + O());
+const post = (x, y, w, h, m = 'iron') => R(x, y, w, h, m, N) + R(x, y, w * .28, h, m + '-hi', N) + R(x + w * .7, y, w * .3, h, m + '-lo', N) + R(x, y, w, h, 'x', 'fill-opacity="0" ' + O());
+const drum = (x, y, w, h, m = 'cu') => R(x, y, w, h, m, N, 14) + P('M' + (x + 12) + ' ' + y + 'H' + (x + w - 12) + 'Q' + (x + w) + ' ' + y + ' ' + (x + w) + ' ' + (y + h * .26) + 'H' + x + 'Q' + x + ' ' + y + ' ' + (x + 12) + ' ' + y + 'z', m + '-hi', N) + P('M' + x + ' ' + (y + h * .7) + 'H' + (x + w) + 'Q' + (x + w) + ' ' + (y + h) + ' ' + (x + w - 12) + ' ' + (y + h) + 'H' + (x + 12) + 'Q' + x + ' ' + (y + h) + ' ' + x + ' ' + (y + h * .7) + 'z', m + '-lo', N) + R(x, y, w, h, 'x', 'fill-opacity="0" ' + O(3.5), 14);
+/* an opaque pipe along a path, and the flange that joins it to something */
+const stroke = (d, c, w, o = '', k = 0) => '<path d="' + d + '" fill="none" stroke="var(--' + c + ')" stroke-width="' + w + '" ' + o + (k ? ' transform="translate(-' + k + ' -' + k + ')"' : '') + '/>';
+const pipe = (d, w = 18, m = 'cu') => stroke(d, 'line', w + 6) + stroke(d, m + '-lo', w) + stroke(d, m, w * .62, '', w * .13) + stroke(d, m + '-hi', w * .22, '', w * .24);
+const flange = (x, y, w, h, m = 'br') => h > w ? drum(x, y, w, h, m).replace(/rx="14"/g, 'rx="3"') : post(x, y, w, h, m);
+const enamel = (x, y, w, s, sub, h = sub ? 44 : 28) => R(x + 3, y + 4, w, h, 'iron-lo', N, 5) + R(x, y, w, h, 'dial', O(2.5), 5) + T(x + w / 2, y + 19, s, 17) + (sub ? T(x + w / 2, y + 36, sub, 13) : '');
+const pol = (x, y, r, a) => [x + r * Math.sin(a * Math.PI / 180), y - r * Math.cos(a * Math.PI / 180)].map(v => v.toFixed(1)).join(' ');
+/* a dial: zone [from,to] in degrees, needle at a */
+const gauge = (x, y, r, a, zone, cls = '', red) => C(x + 3, y + 4, r, 'iron-lo', N) + C(x, y, r, 'br', O(3)) + '<path d="M' + pol(x, y, r * .88, -110) + 'A' + r * .88 + ' ' + r * .88 + ' 0 0 1 ' + pol(x, y, r * .88, 15) + '" fill="none" stroke="var(--br-hi)" stroke-width="' + r * .12 + '"/>' + C(x, y, r * .76, 'dial', O(2))
+  + (zone ? '<path d="M' + pol(x, y, r * .58, zone[0]) + 'A' + r * .58 + ' ' + r * .58 + ' 0 ' + (zone[1] - zone[0] > 180 ? 1 : 0) + ' 1 ' + pol(x, y, r * .58, zone[1]) + '" fill="none" stroke="var(--' + (red ? 'red' : 'cu') + ')" stroke-width="' + r * .2 + '"/>' : '')
+  + [-120, -80, -40, 0, 40, 80, 120].map(t => '<path d="M' + pol(x, y, r * .7, t) + 'L' + pol(x, y, r * .56, t) + '" stroke="#0f1d24" stroke-width="2"/>').join('')
+  + '<g class="needle ' + cls + '" style="transform:rotate(' + a + 'deg);transform-origin:' + x + 'px ' + y + 'px"><path d="M' + (x - r * .07) + ' ' + (y + r * .18) + 'L' + x + ' ' + (y - r * .6) + 'L' + (x + r * .07) + ' ' + (y + r * .18) + 'z" fill="var(--red)" stroke="var(--red)"/></g>' + C(x, y, r * .12, 'line', N);
+const inked = (x, y, w, word, r, id = '') => '<g ' + id + ' transform="translate(' + x + ' ' + y + ') rotate(' + r + ')" filter="url(#ink)"><rect width="' + w + '" height="36" rx="5" fill="none" stroke="var(--stamp)" stroke-width="3.5"/><text class="t" x="' + w / 2 + '" y="26" font-size="21" text-anchor="middle" letter-spacing="1.4" style="fill:var(--stamp);font-weight:900">' + word + '</text></g>';
+const mini = (x, y, r, w, h, a, b, st) => G(x, y, R(5, 6, w, h, 'deep', N, 6) + R(0, 0, w, h, 'card', O(2.5), 6) + '<path d="M0 60H' + w + 'M0 82H' + w + 'M0 104H' + w + '" stroke="var(--rule)" stroke-width="1.5"/>' + T(14, 26, a, 18, 't', 'start') + T(14, 48, b, 18, 't', 'start') + st, r);
+
+/* ---------- the card catalogue. Each station returns [behind the card, in front of the card] ---------- */
+const bench = (x = 20, w = 570) => plate(x, 516, w, 22, 'iron', 5) + R(x + 26, 538, 22, 30, 'iron-lo') + R(x + w - 48, 538, 22, 30, 'iron-lo');
+const sheet = (x, y, r, c) => G(x, y, R(0, 0, 400, 240, c, O(2.5)) + '<path d="M20 26H330M20 46H370M20 66H290" stroke="var(--iron)" stroke-width="3" opacity=".6"/>', r);
+const tick = (x, s) => '<path d="M' + x + ' 64l7 8 13-19" fill="none" stroke="var(--stamp)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>' + T(x + 27, 70, s, 17, 'en', 'start');
+const catalogue = [
+  /* 1 the fact is typed on a card */
+  () => [enamel(206, 60, 196, 'agent', 'Claude Code session'),
+    R(72, 360, 456, 24, 'deep', O()) + R(48, 354, 30, 36, 'br') + R(522, 354, 30, 36, 'br') + R(48, 354, 30, 10, 'br-hi', N) + R(522, 354, 30, 10, 'br-hi', N)
+    + plate(58, 378, 484, 138) + rivets(76, 524, 392, 9) + rivets(76, 524, 503, 9) + enamel(241, 406, 118, 'shop-api')
+    + [0, 1].map(j => Array.from({ length: 11 - j }, (_, i) => C(130 + j * 17 + i * 34, 457 + j * 28, 12, 'iron-lo', O(2.5)) + C(130 + j * 17 + i * 34, 453 + j * 28, 12, 'card', O(2.5))).join('')).join('') + bench()],
+  /* 2 it waits; the ledger takes the journal commit */
+  () => [enamel(201, 60, 196, 'Stop hook', 'queue, journal commit') + sheet(112, 138, 3, 'card-3') + sheet(84, 156, -4, 'card-2'),
+    plate(44, 384, 512, 134) + R(44, 384, 512, 13, 'br') + rivets(62, 538, 410, 9) + rivets(62, 538, 505, 9)
+    + R(88, 432, 176, 48, 'br', O()) + R(94, 438, 164, 36, 'dial', O(2)) + T(176, 463, 'pending', 23) + G(330, 428, R(4, 5, 176, 62, 'deep', N, 4) + R(0, 0, 176, 62, 'card', O(2.5), 4) + T(12, 18, 'journal', 14, 'ink', 'start'))
+    + '<g class="journal">' + inked(392, 458, 104, '6737498', -2).replace('font-size="21"', 'font-size="18"').replace('height="36"', 'height="30"').replace('y="26"', 'y="21"') + '</g>' + bench()],
+  /* 3 the curator writes the note; UPDATE and NOOP cards lie behind */
+  () => [enamel(206, 34, 190, 'curator', 'headless Claude run') + mini(98, 116, -2, 204, 170, 'order-export-', 'is-streamed', inked(58, 55, 112, 'UPDATE', 3)) + mini(300, 110, 2, 204, 170, 'money-in-', 'integer-cents', inked(52, 54, 86, 'NOOP', 3)) + plate(40, 496, 520, 24),
+    plate(40, 508, 520, 44) + ['ADD', 'UPDATE', 'INVALIDATE', 'NOOP'].map((s, i) => { const x = [62, 156, 270, 416][i], w = [82, 102, 134, 88][i]; return R(x, 517, w, 26, i ? 'iron-lo' : 'acc', O(2.5), 5) + T(x + w / 2, 536, s, 16, i ? 'lit' : 'on'); }).join('')],
+  /* 4 the checks, the refused card, the commit */
+  () => [post(44, 60, 22, 470) + post(536, 60, 22, 470),
+    plate(36, 34, 530, 62) + R(54, 44, 494, 42, 'dial', O(2.5), 4) + tick(76, 'paths') + tick(196, 'required fields') + tick(420, 'secrets')
+    + bench(30, 540) + '<g class="blown">' + G(170, 440, R(5, 6, 254, 70, 'deep', N, 6) + R(0, 0, 254, 70, 'card-2', O(2.5), 6) + T(14, 25, 'backup-bucket-access', 17, 't', 'start') + T(14, 45, 'looks like a secret', 13, 'ink', 'start') + T(14, 60, '(aws access key id)', 13, 'ink', 'start') + R(168, 36, 76, 25, 'red', O(2.5), 4) + T(206, 54, 'refused', 15, 'wh'), -5) + '</g>'],
+  /* 5 and 6 one drawer of many */
+  () => [drawerBack(), enamel(318, 12, 190, 'memory', 'markdown notes in git') + drawerFront()]
+];
+/* drawer, drawn around x 300; the rows of card edges come from the catalogue */
+const hw = y => 190 + (y - 270) * .37, TABS = { 2: ['errors', -135], 20: ['money', 18], 22: ['payments', 92], 24: ['tests', -172] };
+const row = (y, i, h) => {
+  const w = hw(y) - 13, t = TABS[i], c = ['card', 'card-2', 'card', 'card-3', 'card-2'][i % 5];
+  const tab = t ? P('M' + (300 + t[1]) + ' ' + (y + 2) + 'v-21q0-6 6-6h' + (t[0].length * 9.6 + 12) + 'q6 0 6 6v21z', 'card-hi', O(2)) + T(312 + t[1], y - 7, t[0], 16, 'ink', 'start') : '';
+  return tab + R(300 - w, y, 2 * w, h, c, O(2), 4);
+};
+const rows = (y, end, i, h) => { let s = ''; for (; y < end; i++) { s += row(y, i, h); y += 5.5 + (y - 260) * .03; } return s; };
+const mouth = R(106, 214, 388, 70, 'deep', O());
+const drawerBack = () => mouth + '<g class="drw">' + P('M102 270H498L566 478H34z', 'iron') + P('M104 272H114L48 476H37z', 'iron-hi', N) + P('M114 272H486L548 478H52z', 'deep')
+  + rows(278, 346, 0, 24) + P('M' + (313 - hw(362)) + ' 364h' + (2 * hw(362) - 26) + 'l12 44H' + (301 - hw(362)) + 'z', 'deep', N) + post(293, 352, 14, 66, 'br') + '</g>';
+const drawerFront = () => '<g class="drw">' + rows(404, 462, 20, 60) + P('M42 478h530v90H42z', 'deep', N) + plate(34, 470, 532, 100, 'iron', 8) + rivets(52, 548, 486, 11)
+  + R(226, 494, 148, 36, 'br', O()) + R(232, 499, 136, 26, 'dial', O(2)) + T(300, 518, 'memory/', 21) + P('M262 538h76v6q-8 16-38 16t-38-16z', 'br') + P('M266 540h68v4H268z', 'br-hi', N) + '</g>';
+const valve = () => P('M534 190h26v34h-26z', 'iron') + '<g class="needle lever" style="transform-origin:547px 206px">' + pipe('M547 206V150', 8, 'iron') + C(547, 146, 12, 'red', O(2.5)) + '</g>' + C(547, 206, 11, 'br', O(2.5)) + R(502, 232, 88, 40, 'dial', O(2.5), 5) + T(546, 249, 'recall', 15) + T(546, 264, 'valve', 15);
+const sweep = x => post(x - 9, 300, 18, 240) + plate(x - 46, 528, 92, 16, 'iron', 4) + gauge(x, 280, 52, -70, [30, 120], 'sweep', 1) + R(x - 56, 342, 112, 44, 'dial', O(2.5), 5) + T(x, 361, 'sweep gauge', 15) + T(x, 378, 'finds stale', 13);
+
+/* the tank wall: riveted plates of closed drawers behind station 5, plain plates elsewhere */
+const closed = (x0, x1, y0 = -6) => {
+  let s = '';
+  for (let y = y0; y < 560; y += 71) for (let x = x0; x < x1; x += 132) s += R(x + 4, y + 4, 124, 63, 'wall', O(2.5), 3) + P('M' + (x + 6) + ' ' + (y + 65) + 'V' + (y + 6) + 'H' + (x + 126) + 'l-5 5H' + (x + 11) + 'V' + (y + 60) + 'z', 'wall-hi', N) + R(x + 40, y + 14, 48, 18, 'br', O(2)) + R(x + 44, y + 17, 40, 12, 'dial', N) + '<path d="M' + (x + 48) + ' ' + (y + 23) + 'h30" stroke="var(--iron)" stroke-width="2"/>' + P('M' + (x + 48) + ' ' + (y + 42) + 'h32v3q-16 14-32 0z', 'br', O(2));
+  return s;
+};
+const plates = (x0, x1) => {
+  let s = '';
+  for (let x = x0; x < x1; x += 320) s += '<path d="M' + x + ' -10V570M' + x + ' 300H' + (x + 320) + '" stroke="var(--wall-line)" stroke-width="5"/><path d="M' + (x + 4) + ' 296V-10M' + (x + 4) + ' 305H' + (x + 316) + '" fill="none" stroke="var(--wall-hi)" stroke-width="3"/>' + Array.from({ length: 10 }, (_, i) => C(x + 18, 16 + i * 60, 4, 'wall-line', N) + C(x + 17, 15 + i * 60, 1.8, 'wall-hi', N)).join('') + [80, 140, 200, 260].map(k => C(x + k, 284, 4, 'wall-line', N) + C(x + k - 1, 283, 1.8, 'wall-hi', N)).join('');
+  return s;
+};
+
+/* ---------- build the world for this width ---------- */
+let pitch = 640, cams = [];
+const stage = $('.stage'), world = $('.world');
+function build() {
+  pitch = narrow.matches ? 540 : 640;
+  const off = narrow.matches ? 60 : 0, W = pitch * 4 + 900, edge = -28, L = { back: '', front: '' };
+  cams = [0, 1, 2, 3, 4, 4].map(i => i * pitch + off);
+  L.back = R(0, -10, W, 580, 'wall', N) + R(edge, -10, W, 580, 'wall-line', N) + closed(edge + 4, W) + R(0, 534, 4 * pitch + 14, 40, 'desk', O());
+  catalogue.forEach((f, i) => { const [a, b] = f(); L.back += G(i * pitch, 0, a); L.front += G(i * pitch, 0, b); });
+  for (const k in L) { const s = $('[data-draw=' + k + ']', world); s.setAttribute('viewBox', '0 0 ' + W + ' 560'); s.style.width = 'calc(' + W + ' * var(--u))'; s.innerHTML = L[k]; }
+}
+const hero = { cabinet: R(-22, -240, 2400, 810, 'wall-line', N) + closed(-18, 1500, -219) + mouth, drawerBack: drawerBack(), drawerFront: drawerFront() };
+$$('.hero [data-draw]').forEach(s => s.innerHTML = hero[s.dataset.draw] || '');
+
+/* ---------- player ---------- */
+const player = $('#player'), fact = $('.fact', stage), neu = $('.newcard', stage), tool = $('.tool', stage), raw = $('.raw', stage);
+const steps = $$('.step', player), tablist = $('.tabs', player), next = $('#next'), prevBtn = $('#prev'), ends = $('.ends'), zone = $('.zone', player);
+const rawText = raw.textContent, LAST = steps.length;
+const NAMES = ['you say it once', 'the session ends', 'the curator reads it', 'code checks it, git keeps it', 'weeks later, you ask', 'the fact changes'];
+const Y = [146, 142, 234, 148, 140, 140], TILT = [0, 0, 0, 0, 0, -1];
+/* reading time per step, in ms, counted from the end of the step's animation; step 6 stays */
+const READ = [7000, 8000, 9500, 10000, 8000];
+const needle = $('.n-needle', next), playBtn = $('#play'), box = $('.steps', player);
+let cur = 1, typing = 0, seen = false, timers = [], clock = null, auto = true, reading = false, inView = false;
+
+const tabs = steps.map((s, i) => {
+  const b = document.createElement('button'), n = document.createElement('b'), t = document.createElement('span');
+  n.textContent = i + 1; t.textContent = $('h3', s).textContent; b.append(n, t);
+  b.type = 'button'; b.dataset.go = i + 1; b.id = 'tab' + (i + 1); s.id = 'step' + (i + 1);
+  b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', s.id); b.setAttribute('aria-label', (i + 1) + ' ' + t.textContent);
+  b.onclick = () => act(i + 1);
+  tablist.append(b); return b;
+});
+const unit = () => stage.clientWidth / +getComputedStyle(stage).getPropertyValue('--view');
+const pose = (el, n = cur) => { const u = unit(), st = Math.min(n, 5) - 1; return el === neu ? { x: (4 * pitch + 85) * u, y: 246 * u, r: 0 } : { x: (st * pitch + 85) * u, y: Y[n - 1] * u, r: TILT[n - 1] }; };
+const css = (p, sx = 1, sy = sx) => 'translate(' + p.x + 'px,' + p.y + 'px) rotate(' + p.r + 'deg) scale(' + sx + ',' + sy + ')';
+const show = (el, at, ms = 1) => el.animate([{ opacity: 0 }, { opacity: 1 }], { delay: at, duration: ms, fill: 'backwards' });
+/* the stamp on its rod comes down from the beam, lifts, and leaves its mark */
+const press = (m, at, u) => {
+  const p = pose(fact), x = p.x + m.offsetLeft + m.offsetWidth / 2 - 75 * u, y = p.y + m.offsetTop + m.offsetHeight / 2 - 452 * u;
+  const k = (dy, opacity, offset) => ({ transform: 'translate(' + x + 'px,' + (y + dy * u) + 'px)', opacity, offset });
+  tool.animate([k(-330, 1, 0), k(-60, 1, .25), k(0, 1, .42), k(0, 1, .55), k(-330, 1, 1)], { delay: at, duration: 950 });
+  show(m, at + 430);
+};
+/* the card is carried by hand to the next station */
+const ease = (t, a = 0, b = 1) => { t = Math.min(1, Math.max(0, (t - a) / (b - a))); return t * t * (3 - 2 * t); };
+const carry = (el, a, b, u) => el.animate(Array.from({ length: 31 }, (_, i) => {
+  const t = i / 30, lift = 24 * u;
+  return { transform: css({ x: a.x + (b.x - a.x) * ease(t, .2, .9), y: t < .5 ? a.y + (lift - a.y) * ease(t, 0, .4) : lift + (b.y - lift) * ease(t, .62, 1), r: a.r + (b.r - a.r) * ease(t) + Math.sin(Math.PI * t) * 2.5 }) };
+}), { duration: SHOOT });
+const SHOOT = 1500;
+const typeOut = () => {
+  const u = unit(), ms = 2400, p = pose(fact), t0 = performance.now(), me = ++typing, rest = document.createElement('span');
+  rest.className = 'rest'; rest.textContent = rawText; raw.replaceChildren(document.createTextNode(''), rest);
+  fact.animate([{ transform: css({ ...p, y: p.y + 160 * u }) }, { transform: css(p) }], { duration: ms, easing: 'steps(6)' });
+  const beat = now => {
+    if (me !== typing) return;
+    const n = Math.max(0, Math.min(rawText.length, Math.round((now - t0) / ms * rawText.length)));
+    raw.firstChild.data = rawText.slice(0, n); rest.textContent = rawText.slice(n);
+    if (n < rawText.length) requestAnimationFrame(beat); else raw.textContent = rawText;
+  };
+  requestAnimationFrame(beat);
+  return ms;
+};
+
+/* ---------- autoplay. The needle's climb IS the timer: pausing it pauses the story, its end presses the control ---------- */
+const LOW = { transform: 'rotate(-120deg)' }, MARK = { transform: 'rotate(52deg)' };
+/* the timer waits while someone reads or works in the player, or cannot see it. Focus on Pause / Play itself does not count */
+const waiting = () => { const f = document.activeElement; return !inView || document.hidden || reading || (player.contains(f) && f !== playBtn && f.matches(':focus-visible')); };
+function sync() {
+  playBtn.classList.toggle('on', auto); $('span', playBtn).textContent = auto ? 'Pause' : 'Play';
+  playBtn.setAttribute('aria-label', auto ? 'Pause the automatic steps' : 'Play the steps automatically');
+  if (clock) { if (auto && !waiting()) clock.play(); else clock.pause(); }
+}
+function rest() { timers.forEach(clearTimeout); timers = []; if (clock) { clock.cancel(); clock = null; } player.classList.remove('push', 'invite', 'shooting'); }
+function push() {
+  clock = null; next.classList.add('full'); player.classList.add('push');
+  timers.push(setTimeout(() => { box.setAttribute('aria-live', 'off'); go(cur + 1); player.classList.add('push'); timers.push(setTimeout(() => player.classList.remove('push'), 1100)); }, 300));
+}
+/* after: how long the step's own animation still runs */
+function prime(after) {
+  if (cur === LAST) { auto = false; return sync(); }
+  if (!auto) { next.classList.add('full'); timers.push(setTimeout(() => player.classList.add('invite'), after)); return sync(); }
+  const high = next.classList.contains('full'); next.classList.remove('full');
+  clock = needle.animate([LOW, MARK], { delay: after, duration: READ[cur - 1], fill: 'both' });
+  if (high) needle.animate([MARK, LOW], { duration: 450, easing: 'ease-in' });
+  clock.onfinish = push; sync();
+}
+/* the visitor acts: autoplay is off until they press Play, the gauge goes to full pressure */
+function takeOver() {
+  const at = getComputedStyle(needle).transform; auto = false; seen = true; rest();
+  player.classList.remove('hinting'); next.classList.add('full'); needle.animate([{ transform: at }, MARK], { duration: 500, easing: 'ease-out' }); sync();
+}
+playBtn.onclick = () => {
+  if (auto) { auto = false; if (!clock) rest(); return sync(); }   // no clock: the needle is at the mark and a push is on its way, so stop that too
+  auto = true; seen = true;
+  if (clock) return sync();
+  if (cur === LAST) { box.setAttribute('aria-live', 'off'); go(1); } else { rest(); prime(0); }
+};
+box.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { reading = true; sync(); } });
+box.addEventListener('pointerleave', () => { reading = false; sync(); });
+player.addEventListener('focusin', sync); player.addEventListener('focusout', () => setTimeout(sync));
+document.addEventListener('visibilitychange', sync);
+
+function place(st, n) { const s = Math.min(n, 5) - 1; st.dataset.step = n; st.style.setProperty('--cam', cams[n - 1]); st.style.setProperty('--x', s * pitch + 85); st.style.setProperty('--nx', 4 * pitch + 85); st.style.setProperty('--y', Y[n - 1]); st.style.setProperty('--r', TILT[n - 1] + 'deg'); }
+function paint(n) {
+  place(stage, n); player.dataset.step = n;
+  tabs.forEach((t, i) => { const on = i === n - 1; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; t.classList.toggle('done', i < n - 1); t.classList.toggle('up', i === n); });
+  steps.forEach((s, i) => s.classList.toggle('on', i === n - 1));
+  prevBtn.setAttribute('aria-disabled', n === 1);
+  const last = n === LAST, had = document.activeElement === next;
+  if (!last) $('#nextname').textContent = NAMES[n];
+  next.hidden = zone.hidden = last; ends.hidden = !last;
+  if (last && had) $('#inst').focus({ preventScroll: true });
+}
+function go(n) {
+  n = Math.min(LAST, Math.max(1, n));
+  if (n === cur) return;
+  const was = cur, fwd = n === was + 1, from = pose(fact), u = unit();
+  seen = true; rest(); typing++; raw.textContent = rawText;
+  stage.getAnimations({ subtree: true }).forEach(a => { if (!(a instanceof CSSTransition)) a.cancel(); });
+  if (fwd && n < LAST) player.classList.add('shooting');
+  cur = n; paint(n);
+  if (calm.matches) return;
+  const to = pose(fact); let t = 800;
+  if (fwd && n < LAST) { carry(fact, from, to, u); t = SHOOT; }
+  else if (!fwd) { fact.animate([{ opacity: 0, transform: css(to, .94) }, { opacity: 1, transform: css(to) }], { delay: was === LAST && n === LAST - 1 ? 0 : 450, duration: 350, fill: 'backwards' }); if (n !== LAST) return prime(t); }
+  if (n === 1) t = typeOut();
+  if (n === 2) { show($('.journal', stage), t + 700); t += 1000; }
+  if (n === 3) {
+    raw.animate([{ opacity: 1 }, { opacity: 0 }], { delay: t, duration: 250, fill: 'backwards' });
+    show($('.note', fact), t + 250, 300); show($('.kind', fact), t + 250, 300); press($('.s-add', fact), t + 500, u); t += 1500;
+  }
+  if (n === 4) {
+    show($('.rej', fact), t + 100, 300); press($('.s-com', fact), t + 800, u);
+    $('.blown', stage).animate([{ opacity: 0, transform: 'translate(-30px,40px) scale(.5)' }, { opacity: 1, transform: 'none' }], { delay: t + 1900, duration: 420, easing: 'cubic-bezier(.2,1.2,.4,1)', fill: 'backwards' }); t += 2400;
+  }
+  if (n === 5) {                                              // the drawer slides out, the card is filed, the question pulls it up again
+    $$('.drw', stage).forEach(g => g.animate([{ opacity: 0, transform: 'translateY(-170px) scale(.74)' }, { opacity: 1, transform: 'translateY(-170px) scale(.74)', offset: .01 }, { opacity: 1, transform: 'none' }], { delay: 350, duration: 750, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' }));
+    const down = { ...to, y: 410 * u };
+    fact.animate([{ transform: css(to), easing: 'ease-in' }, { transform: css(down), offset: .28 }, { transform: css(down), offset: .6, easing: 'cubic-bezier(.2,.9,.3,1)' }, { transform: css(to) }], { delay: t + 250, duration: 1500 });
+    show($('.slip', fact), t + 250 + 950, 200); t += 1900;
+  }
+  if (n === 6) {
+    press($('.s-inv', fact), 350, u);
+    if (fwd) fact.animate([{ transform: css({ ...from, r: 0 }) }, { transform: css(to) }], { duration: 300 });
+    $$('.note p', fact).forEach(p => p.animate([{ opacity: 1 }, { opacity: 1, offset: .6 }, { opacity: .15 }], { duration: 1300 }));
+    $('.face', fact).animate([{ backgroundColor: 'var(--card)' }, { backgroundColor: 'var(--card)', offset: .7 }, {}], { duration: 1500 });
+    const p = pose(neu); neu.animate([{ opacity: 1, transform: css({ ...p, y: 440 * u }) }, { opacity: 1, transform: css(p) }], { delay: 1700, duration: 700, easing: 'cubic-bezier(.25,.9,.3,1)' }); neu.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 1700 }); t = 2400;
+  }
+  prime(t);
+}
+/* every action of the visitor goes through here; a step they pick is announced, one that comes by itself is not */
+function act(n) {
+  takeOver(); if (n < 1 || n > LAST) return;
+  box.setAttribute('aria-live', 'polite'); go(n);
+  if (tablist.contains(document.activeElement)) tabs[cur - 1].focus({ preventScroll: true });
+}
+next.onclick = zone.onclick = () => act(cur + 1);
+prevBtn.onclick = () => act(cur - 1);
+$('#again').onclick = () => { playBtn.focus({ preventScroll: true }); playBtn.click(); };
+addEventListener('keydown', e => {
+  const inside = player.contains(document.activeElement);
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || calm.matches || !(inView || inside)) return;
+  const to = { ArrowRight: cur + 1, ArrowLeft: cur - 1, ...(inside && { Home: 1, End: LAST }) }[e.key];
+  if (to === undefined) return;
+  e.preventDefault(); act(to);
+});
+let tx = 0, ty = 0;
+stage.parentNode.addEventListener('touchstart', e => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
+stage.parentNode.addEventListener('touchend', e => { const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty; if (Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) { e.preventDefault(); act(cur + (dx < 0 ? 1 : -1)); } });
+new IntersectionObserver(([e]) => {
+  inView = e.isIntersecting;
+  if (calm.matches) return;
+  if (inView && !seen) { seen = true; player.classList.add('hinting'); prime(typeOut() + 300); } else sync();
+}, { threshold: .5 }).observe(stage);
+
+/* reduced motion: every step drawn at once, each with its next control, which leads to the next step */
+function setMode() {
+  const on = calm.matches; rest(); if (on) auto = false; sync();
+  $$('.still').forEach(f => f.remove());
+  if (on) steps.forEach((s, i) => {
+    const f = document.createElement('div'); f.className = 'still'; f.innerHTML = '<div class="stagewrap"></div>';
+    const st = stage.cloneNode(true); place(st, i + 1); $('.raw', st).textContent = rawText; f.firstChild.append(st);
+    if (i < LAST - 1) { const a = document.createElement('a'); a.className = 'next full'; a.href = '#step' + (i + 2); a.innerHTML = next.innerHTML; const t = $('small', a); t.removeAttribute('id'); t.textContent = NAMES[i + 1]; f.append(a); }
+    s.prepend(f);
+  });
+  player.classList.toggle('static', on);
+  steps.forEach((s, i) => { if (on) { s.removeAttribute('role'); s.removeAttribute('aria-labelledby'); } else { s.setAttribute('role', 'tabpanel'); s.setAttribute('aria-labelledby', 'tab' + (i + 1)); } });
+}
+build(); paint(1); setMode(); calm.addEventListener('change', setMode);
+/* setMode stops the timer; a story that was playing starts this step's reading time again */
+narrow.addEventListener('change', () => { build(); paint(cur); setMode(); if (auto && seen) prime(0); });
+
+})();
+</script>
+</body>
+</html>
