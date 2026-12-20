@@ -86,11 +86,21 @@ From then on, every prompt in every project is recalled against that project's s
 notes land in context. Off-topic prompts stay silent thanks to an abstention floor, and a hook
 failure never blocks the prompt: it prints one `engram: semantic recall is OFF - …` line instead.
 
-When `--dir` is omitted, Engram derives the store from the working directory: the Claude Code
-auto-memory path `~/.claude/projects/<slug>/memory`, with worktree sessions mapped to their main
-project. Projects without a store are simply skipped. If hooks can't see your PATH, use the
+When `--dir` is omitted, Engram uses the directory the session started in (`CLAUDE_PROJECT_DIR`, which
+Claude Code sets for hooks; by hand, the working directory) and finds the store Claude Code itself uses:
+`~/.claude/projects/<slug>/memory`, named after the main repository root. So every subdirectory and git
+worktree of a repository shares one store, a session keeps its store when Claude changes directory, a
+submodule or nested repository has its own, and outside a repository the start directory counts.
+`CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PROJECT_DIR_NAME` are honored; the `autoMemoryDirectory` setting is
+not. Claude Code creates the store of a new project itself unless auto memory is turned off; projects
+without a store are skipped silently. If hooks can't see your PATH, use the
 binary's absolute path (`~/.local/bin/engram`) — a failing UserPromptSubmit hook would otherwise
 block the prompt.
+
+The first index of a large store takes longer than a prompt may wait, so the hook stops after
+`ENGRAM_HOOK_BUDGET_S` seconds (default 10), recalls over the notes indexed so far, prints `engram: index
+is still building (<done>/<total> notes)`, and leaves the rest to a detached process. A build that failed
+shows as `engram: index build failed - ...` on the next prompt.
 
 The Stop hook is cheap: it only queues the finished session's transcript path for later curation,
 deduplicated per session. The LLM work happens offline: once another queued session of the same store
@@ -198,7 +208,8 @@ A few design notes:
 - **Abstention.** Hits below a raw-cosine floor (`ENGRAM_RELEVANCE_FLOOR`, default 0.35) are
   dropped, so an off-topic query returns nothing instead of a confidently wrong note.
 - **The index is disposable.** `.engram/` rebuilds from the markdown whenever notes are added,
-  edited, or deleted. The files remain the authority.
+  edited, or deleted, and is saved batch by batch, so an interrupted build resumes where it stopped.
+  The files remain the authority.
 - **Change-sets are untrusted input.** Paths are contained to the store, duplicate targets and
   missing fields fail loudly, and commits use explicit pathspecs so your staged files are never
   swept up.
