@@ -1,5 +1,5 @@
-"""The embedder's constant block (embed.py) is the one place that names the model: the reuse key, the staleness check
-and the missing-model message read it from there."""
+"""embed.py's model block is the one place that names the embedders: which one is used, the reuse key, the staleness check,
+the reject floor and the missing-model message all follow it."""
 import hashlib
 import io
 import json
@@ -7,8 +7,10 @@ import json
 import numpy as np
 import pytest
 
-from engram import embed, store
+from engram import embed, rejections, store
 from engram.cli import main
+
+FP32_KEY, INT8_KEY = "BAAI/bge-m3", "Xenova/bge-m3/onnx/sentence_transformers_int8.onnx"
 
 
 class _Fake:
@@ -20,52 +22,79 @@ class _Fake:
 
 
 @pytest.fixture
-def mem(tmp_path, monkeypatch):
+def cache(monkeypatch):
+    """Set which models the local cache holds, as a new process finds it."""
     monkeypatch.delenv("ENGRAM_EMBED_REPO", raising=False)
-    monkeypatch.setattr(store, "Embedder", _Fake)
-    (tmp_path / "a.md").write_text("---\nname: a\ndescription: the a note\ntype: project\n---\nbody\n")
-    store.build_index(tmp_path)
-    return tmp_path
+    monkeypatch.delenv("ENGRAM_REJECT_SURFACE_FLOOR", raising=False)
+
+    def _set(*names):
+        monkeypatch.setattr(embed, "_chosen", {})
+        monkeypatch.setattr(embed, "_cached", lambda m: ["graph", "tokenizer"] if m.name in names else None)
+
+    return _set
 
 
-def test_key_of_the_released_model_is_unchanged(monkeypatch):
-    # stores indexed before the constant block keep their vectors
-    monkeypatch.delenv("ENGRAM_EMBED_REPO", raising=False)
-    monkeypatch.setattr(embed, "MODEL_REPO", "BAAI/bge-m3")
-    monkeypatch.setattr(embed, "MODEL_FILES", ("onnx/model.onnx", "onnx/model.onnx_data", "tokenizer.json"))
+@pytest.mark.parametrize(("names", "key", "available"), [
+    (["fp32", "int8"], FP32_KEY, True), (["fp32"], FP32_KEY, True), (["int8"], INT8_KEY, True), ([], INT8_KEY, False)])
+def test_fp32_where_cached_else_int8(cache, names, key, available):
+    cache(*names)
+    assert embed.model_key() == key and embed.model_available() is available
+
+
+def test_key_of_existing_installs_is_unchanged(cache, monkeypatch):
+    cache("fp32")  # stores indexed before there were two models keep their vectors
     assert store._text_key("x") == hashlib.sha256(b"BAAI/bge-m3\0x").hexdigest()
+    cache("int8")
+    assert store._text_key("x") != hashlib.sha256(b"BAAI/bge-m3\0x").hexdigest()
+    monkeypatch.setenv("ENGRAM_EMBED_REPO", "someone/fp32-export")
+    assert store._text_key("x") == hashlib.sha256(b"someone/fp32-export\0x").hexdigest()
 
 
-def test_another_model_file_changes_the_key(monkeypatch):
-    before = store._text_key("x")
-    monkeypatch.setattr(embed, "MODEL_FILES", ("onnx/model_int8.onnx", "tokenizer.json"))
-    assert store._text_key("x") != before
+def test_one_process_keeps_its_model(cache, monkeypatch):
+    cache("int8")
+    embed.active()
+    monkeypatch.setattr(embed, "_cached", lambda m: ["graph", "tokenizer"])  # fp32 arrives meanwhile
+    assert embed.active() is embed.INT8
 
 
-@pytest.mark.parametrize("switch", ["file", "repo"])
-def test_a_model_switch_rebuilds_an_unchanged_store(mem, monkeypatch, switch):
-    old = np.load(mem / ".engram" / "index.npy")
-    assert not store._is_stale(mem)
-    if switch == "file":
-        monkeypatch.setattr(embed, "MODEL_FILES", ("onnx/model_int8.onnx", "tokenizer.json"))
+@pytest.mark.parametrize(("before", "after"), [
+    (["fp32"], ["int8"]), (["int8"], ["int8", "fp32"]), (["fp32"], "ENGRAM_EMBED_REPO")])
+def test_a_model_switch_re_embeds_an_unchanged_store(tmp_path, monkeypatch, cache, before, after):
+    monkeypatch.setattr(store, "Embedder", _Fake)
+    for n in "ab":
+        (tmp_path / f"{n}.md").write_text(f"---\nname: {n}\ndescription: note {n * 3}\ntype: project\n---\nbody\n")
+    cache(*before)
+    store.build_index(tmp_path)
+    old = np.load(tmp_path / ".engram" / "index.npy")
+    assert not store._is_stale(tmp_path)
+    if isinstance(after, str):
+        monkeypatch.setenv(after, "someone/other")
     else:
-        monkeypatch.setenv("ENGRAM_EMBED_REPO", "someone/other")
-    assert store._is_stale(mem)
-    store._ensure_fresh(mem)
-    assert not np.array_equal(old, np.load(mem / ".engram" / "index.npy"))
-    assert not store._is_stale(mem)
+        cache(*after)
+    assert store._is_stale(tmp_path)
+    store._ensure_fresh(tmp_path)
+    new = np.load(tmp_path / ".engram" / "index.npy")
+    assert not (old == new).all(axis=1).any()  # no row of the old model is left
+    assert not store._is_stale(tmp_path)
+
+
+def test_reject_floor_is_the_models_unless_set(cache, monkeypatch):
+    cache("fp32")
+    assert rejections.floor() == 0.525
+    cache("int8")
+    assert rejections.floor() == embed.INT8.reject_floor != 0.525
+    monkeypatch.setenv("ENGRAM_REJECT_SURFACE_FLOOR", "0.3")
+    assert rejections.floor() == 0.3
 
 
 def test_missing_model_names_engram_setup(tmp_path, monkeypatch, capsys):
-    mem = tmp_path / "m"
-    mem.mkdir()
-    (mem / "a.md").write_text("---\nname: a\ndescription: the a note\ntype: project\n---\nbody\n")
+    (tmp_path / "a.md").write_text("---\nname: a\ndescription: the a note\ntype: project\n---\nbody\n")
     monkeypatch.setattr(embed.Embedder, "_instance", None)
-    monkeypatch.setenv("ENGRAM_EMBED_REPO", "engram-test/absent")  # in no cache; local_files_only: no network
+    monkeypatch.setenv("ENGRAM_EMBED_REPO", "engram-test/absent")  # in no cache
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": "where is the application deployed to?"})))
-    assert main(["hook", "--dir", str(mem)]) == 0
+    assert main(["hook", "--dir", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert out.startswith("engram: semantic recall is OFF - ModelMissing: ") and "engram setup" in out
     assert out.count("\n") == 1
-    assert main(["recall", "where is it deployed", "--dir", str(mem)]) == 1  # a clean error, not a traceback
+    assert main(["recall", "where is it deployed", "--dir", str(tmp_path)]) == 1  # a clean error, not a traceback
     assert "engram setup" in capsys.readouterr().err

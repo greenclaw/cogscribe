@@ -72,8 +72,11 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{b.root / 'bin'}:/usr/bin:/bin")
     monkeypatch.chdir(b.project)
     monkeypatch.setattr(setup, "_managed_files", lambda: [b.managed])
+    monkeypatch.delenv("ENGRAM_EMBED_REPO", raising=False)
+    monkeypatch.setattr(embed, "MODELS", (embed.INT8,))
+    monkeypatch.setattr(embed, "_chosen", {})
     monkeypatch.setattr(embed, "model_available", lambda: True)
-    monkeypatch.setattr(embed, "download", lambda: pytest.fail("downloaded"))
+    monkeypatch.setattr(embed, "download", lambda m: pytest.fail("downloaded"))
     b.engram('cat >/dev/null; echo "- [project] setup-probe-harbor — x (y)"')
     return b
 
@@ -90,7 +93,7 @@ def _hook_settings(command, event="UserPromptSubmit", **entry):
 
 def test_first_run_installs_second_run_only_refreshes(box, capsys):
     rc, line, out = _setup(capsys)
-    assert rc == 0 and line["model"] == line["path"] == "ok"
+    assert rc == 0 and line["model"] == "ok (int8, Xenova/bge-m3)" and line["path"] == "ok"
     assert line["hooks"] == "ok (plugin engram@engram)" and line["self-test"].startswith("ok (")
     assert box.calls() == ["plugin marketplace add greenclaw/engram", "plugin install engram@engram"]
     assert "new Claude Code session" in out and "ENGRAM_AUTO=0" in out and "Uninstall:" in out
@@ -210,12 +213,13 @@ def test_model_download_and_its_failure(box, capsys, monkeypatch):
     have = []
     monkeypatch.setattr(embed, "model_available", lambda: bool(have))
     monkeypatch.setattr(embed, "_resolve", lambda: ("m", "t"))
-    monkeypatch.setattr(embed, "download", lambda: have.append(1))
+    monkeypatch.setattr(embed, "download", have.append)
     rc, line, out = _setup(capsys, "--no-plugin")
-    assert rc == 0 and f"downloading {embed.MODEL_REPO} ({embed.MODEL_SIZE}) to " in out and "\nmodel: ok\n" in out
+    assert rc == 0 and have == [embed.INT8]
+    assert "downloading Xenova/bge-m3 (0.6 GB) to " in out and "\nmodel: ok (int8, Xenova/bge-m3)\n" in out
     have.clear()
 
-    def boom():
+    def boom(m):
         raise OSError("No space left on device")
 
     monkeypatch.setattr(embed, "download", boom)

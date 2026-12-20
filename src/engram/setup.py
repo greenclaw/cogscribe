@@ -130,21 +130,21 @@ def _installed() -> dict | None:
 
 
 def _model(check: bool) -> str:
+    m = embed.active()
     if embed.model_available():
-        return "ok"
+        return f"ok ({m.name}, {m.repo})"
     from huggingface_hub.constants import HF_HUB_CACHE
 
     if check:
-        raise StepFailed(f"{embed.model_repo()} is not in {HF_HUB_CACHE}; run: engram setup "
-                         f"(downloads {embed.MODEL_SIZE})")
-    print(f"model: downloading {embed.model_repo()} ({embed.MODEL_SIZE}) to {HF_HUB_CACHE}", flush=True)
+        raise StepFailed(f"{m.repo} is not in {HF_HUB_CACHE}; run: engram setup (downloads {m.size})")
+    print(f"model: downloading {m.repo} ({m.size}) to {HF_HUB_CACHE}", flush=True)
     try:
-        embed.download()
+        embed.download(m)
         embed._resolve()
     except Exception as e:
-        raise StepFailed(f"{_one_line(e)}; check the network and the free disk space ({embed.MODEL_SIZE}), then run "
+        raise StepFailed(f"{_one_line(e)}; check the network and the free disk space ({m.size}), then run "
                          "engram setup again, which continues the download") from e
-    return "ok"
+    return f"ok ({m.name}, {m.repo})"
 
 
 def _hooks(check: bool) -> str:
