@@ -93,12 +93,26 @@ SECRET = re.compile(
 
 
 def secret_error(text: str, path) -> str | None:
-    """Why a note can't hold this text (it carries a credential), or None. Names the rule, never the value."""
-    m = SECRET.search(text)
+    """Why a note can't hold this text (it carries a credential), or None. Names the rule, never the value.
+    Frontmatter scalars are searched decoded too: a YAML escape (`"\\tAKIA..."`) or a folded line hides a key."""
+    m = SECRET.search(text) or _frontmatter_secret(text)
     if not m:
         return None
     return (f"{Path(path).name}: holds what looks like a secret ({m.lastgroup.replace('_', ' ')}); store a reference "
             "instead (the secret's name in the owner's keyring), never the value")
+
+
+def _frontmatter_secret(text: str) -> re.Match | None:
+    front = _FRONTMATTER.match(text.replace("\r\n", "\n"))
+    if not front:
+        return None
+    try:  # tokens, not safe_load: no alias expansion, and a bad date can't raise
+        for t in yaml.scan(front.group(1)):
+            if isinstance(t, yaml.ScalarToken) and (m := SECRET.search(t.value)):
+                return m
+    except yaml.YAMLError:
+        pass  # unreadable frontmatter is frontmatter_error's to refuse
+    return None
 
 
 class MemoryNoteError(Exception):

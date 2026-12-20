@@ -848,3 +848,26 @@ def test_non_string_name_or_target_is_refused_by_type_not_echoed(tmp_path, chang
     with pytest.raises(CurateError, match="string, got (list|dict)") as e:
         apply(mem, {"changes": [change]})
     assert "AKIA" not in str(e.value)
+
+
+_PEM = "word " * 12 + "-----BEGIN RSA " + "PRIVATE KEY-----"  # long enough for YAML to wrap inside the header
+_HIDDEN = ["x\t" + _KEY, "x\n" + _KEY, "x\x07\n" + _KEY, "x\x07" + _KEY, _PEM]
+
+
+@pytest.mark.parametrize("value", _HIDDEN)
+@pytest.mark.parametrize("change", [
+    {**_GOOD, "name": "bad", "description": None}, {**_GOOD, "name": "bad", "type": None},
+    {**_GOOD, "name": "bad", "retires": [None]}, {**_GOOD, "name": "bad", "body": None},
+    {"op": "UPDATE", "target": "a", "description": None}, {"op": "UPDATE", "target": "a", "importance": None},
+    {"op": "INVALIDATE", "target": "a", "invalidated_by": None}])
+def test_apply_refuses_a_key_that_yaml_escapes_or_wraps(tmp_path, capsys, change, value):
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    before = (mem / "a.md").read_bytes()
+    change = {k: value if v is None else [value] if v == [None] else v for k, v in change.items()}
+    cs = tmp_path / "cs.json"
+    cs.write_text(json.dumps({"changes": [_GOOD, change]}))
+    assert main(["curate", "apply", str(cs), "--dir", str(mem)]) == 1
+    res = capsys.readouterr()
+    assert "holds what looks like a secret" in res.err and "AKIA" not in res.out + res.err
+    assert [p.name for p in mem.iterdir()] == ["a.md"] and (mem / "a.md").read_bytes() == before

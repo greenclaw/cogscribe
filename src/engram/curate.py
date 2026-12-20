@@ -76,14 +76,26 @@ def _who(ch: dict) -> str:
     return f"{op} {who}" if isinstance(who, str) and who else str(op)  # never the repr of a list/dict: it may hold a key
 
 
-def _holds_key(value) -> bool:
-    """A key anywhere in a raw change-set value. Checked before repr: an escaped newline or a cut-off repr
-    gets past the redaction in CurateError."""
+def _strings(value) -> list[str]:
+    """Every string in a raw change-set value."""
     if isinstance(value, dict):
         value = [*value, *value.values()]
     if isinstance(value, list):
-        return any(map(_holds_key, value))
-    return isinstance(value, str) and bool(core.SECRET.search(value))
+        return [s for v in value for s in _strings(v)]
+    return [value] if isinstance(value, str) else []
+
+
+def _holds_key(value) -> bool:
+    """Checked on the raw value: an escaped newline or a cut-off repr gets past the redaction in CurateError."""
+    return any(core.SECRET.search(s) for s in _strings(value))
+
+
+_WRITTEN = ("name", "target", "description", "body", "type", "importance", "retires", "invalidated_by")
+
+
+def _raw_secret(ch: dict, path: Path) -> str | None:
+    """core.secret_error over the raw values, which no YAML escape or line wrap has touched yet."""
+    return next((e for s in _strings([ch.get(f) for f in _WRITTEN]) if (e := core.secret_error(s, path))), None)
 
 
 def _note_path(mem_dir: Path, name: str, op: str) -> Path:
@@ -298,7 +310,7 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
         path, new = e
         old = path.read_text(encoding="utf-8") if path.exists() else None
         # every resulting note: INVALIDATE writes free-text invalidated_by (bare_refs scans it); only new bare #N refs count
-        if err := core.secret_error(new, path) or core.bare_ref_error(new, path, old):
+        if err := _raw_secret(ch, path) or core.secret_error(new, path) or core.bare_ref_error(new, path, old):
             raise CurateError(f"{_who(ch)}: {err}")
         if path in seen:  # edits are computed against the original text — a second op would silently win
             raise CurateError(f"multiple ops target {path.name}; merge them into one change")

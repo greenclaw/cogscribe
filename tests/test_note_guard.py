@@ -549,3 +549,16 @@ def test_wrapped_invalidated_by_is_scanned_up_to_the_next_key():
     note = GOOD.replace("type: project", "invalidated_by: 'superseded by the consolidation of the pool notes\n"
                                          "  after the review in PR #3\n  and #4'\ntype: project\nsource: '#5'")
     assert bare_refs(note) == ["#3", "#4"]
+
+
+@pytest.mark.parametrize("front", [
+    'description: "\\tKEY"', 'description: "x\\nKEY"', 'description: "x\\aKEY"', 'description: "\\x41KIAEXAMPLE0EXAMPLE0"',
+    'description: d\nretires: ["old\\tKEY"]', 'description: d\ninvalidated_by: "\\tKEY"',
+    "description: >\n  a -----BEGIN RSA\n  PRIVATE KEY-----"])
+def test_check_note_refuses_a_key_hidden_by_yaml(tmp_path, monkeypatch, capsys, front):
+    key = "AKIA" + "EXAMPLE0" * 2
+    mem = tmp_path / "memory"
+    mem.mkdir()
+    text = f"---\nname: n\n{front.replace('KEY', key) if 'PRIVATE' not in front else front}\ntype: project\n---\nb\n"
+    rc, _, err = _check(monkeypatch, capsys, _write(mem / "n.md", text))
+    assert rc == 2 and "holds what looks like a secret" in err and key not in err
