@@ -6,7 +6,9 @@ HF cache with `local_files_only`; only `engram setup` (download() below) ever fe
 """
 from __future__ import annotations
 
+import hashlib
 import os
+from pathlib import Path
 
 import numpy as np
 
@@ -53,13 +55,47 @@ def _resolve() -> tuple[str, str]:
 
 
 def download() -> None:
-    """Fetch the missing model files into the HF cache. `engram setup` is the only caller: nothing else downloads."""
-    from huggingface_hub import constants
+    """Fetch the missing model files into the HF cache. `engram setup` is the only caller: nothing else downloads.
 
-    # Plain HTTP: it keeps <etag>.incomplete and resumes from it. The default xet transfer keeps nothing of an
-    # interrupted file (2026-12-20: 704 MB thrown away, the 2.3 GB file started over).
-    constants.HF_HUB_DISABLE_XET = True
+    huggingface_hub 2.x deletes an unfinished file and starts it over (2026-12-20: 704 MB thrown away), so each blob is
+    fetched here into <etag>.engram-part, which the next run continues; hf_hub_download then finds the blob in place and
+    only links it into the snapshot."""
+    from huggingface_hub import constants, get_hf_file_metadata, hf_hub_url
+    from huggingface_hub.file_download import repo_folder_name
+
+    repo = model_repo()
+    blobs = Path(constants.HF_HUB_CACHE) / repo_folder_name(repo_id=repo, repo_type="model") / "blobs"
+    blobs.mkdir(parents=True, exist_ok=True)
+    for f in MODEL_FILES:
+        url = hf_hub_url(repo, f)
+        meta = get_hf_file_metadata(url)
+        if not (blobs / meta.etag).exists():
+            _fetch(url, blobs / meta.etag, meta.size, f)
     _files(local_files_only=False)
+
+
+def _fetch(url: str, blob: Path, size: int, name: str) -> None:
+    import fcntl
+
+    from huggingface_hub.file_download import http_get
+    from huggingface_hub.utils import build_hf_headers
+
+    part = blob.with_name(blob.name + ".engram-part")
+    with open(part, "a+b") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError(f"another engram setup is downloading {name}; wait for it to finish") from None
+        have = fh.seek(0, os.SEEK_END)
+        if have > size:
+            fh.truncate(have := 0)
+        http_get(url, fh, resume_size=have, headers=build_hf_headers(), expected_size=size, displayed_filename=name)
+        fh.seek(0)
+        # an LFS file's etag is its sha256 (64 hex chars); a plain git blob's is not: only its size is checked
+        if len(blob.name) == 64 and hashlib.file_digest(fh, "sha256").hexdigest() != blob.name:
+            part.unlink()
+            raise RuntimeError(f"{name} arrived damaged (its sha256 does not match) and was removed")
+        os.replace(part, blob)
 
 
 def model_available() -> bool:
