@@ -837,3 +837,14 @@ def test_error_does_not_echo_a_key_from_a_repr_value(tmp_path, change):
     with pytest.raises(CurateError) as e:
         apply(mem, {"changes": [{**_GOOD, **change}]})
     assert "AKIA" not in str(e.value)
+
+
+@pytest.mark.parametrize("change", [{**_GOOD, "name": ["x\n" + _KEY]}, {**_GOOD, "name": {"k": "x\n" + _KEY}},
+                                    {"op": "UPDATE", "target": ["x\n" + _KEY], "body": "b"},
+                                    {"op": "INVALIDATE", "target": ["x\n" + _KEY], "invalidated_by": "n"}])
+def test_non_string_name_or_target_is_refused_by_type_not_echoed(tmp_path, change):
+    mem = tmp_path / "m"
+    _note(mem, "a")
+    with pytest.raises(CurateError, match="string, got (list|dict)") as e:
+        apply(mem, {"changes": [change]})
+    assert "AKIA" not in str(e.value)

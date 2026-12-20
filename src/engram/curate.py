@@ -72,7 +72,8 @@ def _require(ch: dict, field: str) -> str:
 
 def _who(ch: dict) -> str:
     op = ch.get("op", "?")
-    return " ".join(str(x) for x in (op, ch.get("name" if op == "ADD" else "target")) if x)
+    who = ch.get("name" if op == "ADD" else "target")
+    return f"{op} {who}" if isinstance(who, str) and who else str(op)  # never the repr of a list/dict: it may hold a key
 
 
 def _holds_key(value) -> bool:
@@ -102,6 +103,8 @@ def _resolve_target(mem_dir: Path, target: str, op: str) -> Path:
     filename for nested notes. Look it up; the index (MEMORY.md) is never a target (not in _iter_notes)."""
     from engram.store import _iter_notes
 
+    if not isinstance(target, str):
+        raise CurateError(f"{op}: 'target' must be a string, got {type(target).__name__}")
     for p in _iter_notes(mem_dir):
         meta, _ = core._split_frontmatter(p.read_text(encoding="utf-8"), p)
         rel = str(p.relative_to(mem_dir).with_suffix(""))
