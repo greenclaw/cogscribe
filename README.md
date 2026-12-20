@@ -34,56 +34,63 @@ prior-art verdict are in [`RESEARCH.md`](RESEARCH.md).
 
 ## Install
 
-Requires Python 3.11+, [`uv`](https://docs.astral.sh/uv/), and the `BAAI/bge-m3` ONNX model in
-your local Hugging Face cache — Engram never downloads models on its own.
-
 ```bash
-git clone git@github.com:greenclaw/engram.git && cd engram
-uv sync
-uv run pytest -q   # model-dependent tests skip if bge-m3 isn't cached
+uv tool install git+https://github.com/greenclaw/engram
+engram setup
 ```
+
+Then start a new Claude Code session. `engram setup` downloads the embedding model, installs the Claude Code plugin
+that carries the hooks and the curator skill, and checks with a test note that recall works. It prints one line per
+step, and a failed step says what to do. You can run it again at any time; `engram setup --check` only reports.
+
+You need:
+
+- macOS 14 or later on Apple silicon, or Linux with glibc 2.28 or later (x86_64 or aarch64).
+- [`uv`](https://docs.astral.sh/uv/). If the shell does not find `engram` after the install, run `uv tool update-shell`
+  and open a new terminal.
+- [Claude Code](https://code.claude.com/docs/en/setup), with `claude` on PATH, and git.
+- 0.6 GB of disk space for the embedding model (an int8 export of bge-m3) in the Hugging Face cache,
+  `~/.cache/huggingface`. An interrupted download continues when you run `engram setup` again. If the full
+  `BAAI/bge-m3` ONNX model (2.3 GB) is already cached there, Engram uses that one and downloads nothing.
+- About 1.7 GB of free memory for a moment on each prompt, and about one second to load the model (measured on an Apple
+  silicon Mac and in a Linux container on it, where 1.2 GB was enough; a busy machine takes longer). The model is loaded afresh each time because nothing keeps running in between.
+
+What happens next: in a project that has notes, every prompt brings the related ones into context. Notes are markdown
+files in `~/.claude/projects/<project>/memory`. After a session has been idle for half an hour, a later one starts a
+headless Claude run in the background that turns its learnings into notes. Those runs use your Claude plan, at most once
+an hour per project.
+
+Engram stays silent in two cases. If Claude Code's auto memory is turned off and the project has no `memory` directory
+yet, there is no store, and Engram does not create one. If the `autoMemoryDirectory` setting moves the notes elsewhere,
+Engram does not read that directory yet; `engram setup` says so when it finds the setting.
+
+| To | Run |
+|---|---|
+| update | `uv tool upgrade engram && engram setup` |
+| stop only the background curation | set `ENGRAM_AUTO=0` |
+| pause everything | set `ENGRAM_DISABLE=1` |
+| uninstall | `claude plugin uninstall engram@engram`, `claude plugin marketplace remove engram`, `uv tool uninstall engram` |
+
+Uninstalling keeps your notes and the model (`~/.cache/huggingface/hub/models--Xenova--bge-m3`).
 
 ## Quickstart
 
 ```bash
 # index a directory of *.md notes with frontmatter
-uv run engram index --dir ~/.claude/projects/<proj>/memory
+engram index --dir ~/.claude/projects/<proj>/memory
 
 # semantic recall: top-k notes, scored by relevance, importance, and recency
-uv run engram recall "how do we deploy to production?" --dir <memory/> -k 5
+engram recall "how do we deploy to production?" --dir <memory/> -k 5
 
 # apply a curator change-set: validate, print the diff, write, git commit (--dry-run: diff only)
-uv run engram curate apply changeset.json --dir <memory/>
+engram curate apply changeset.json --dir <memory/>
 ```
 
 ### Live recall in Claude Code sessions
 
-Install the CLI once and register two hooks globally in `~/.claude/settings.json`:
-
-```bash
-zsh /path/to/engram/scripts/reinstall.sh
-```
-
-The script installs `origin/main` (through the release worktree `.worktrees/release`) and checks that
-the installed hook recalls a note. What it does to install, usable by hand on any checkout:
-
-```bash
-cd /path/to/engram
-uv export --frozen --no-hashes --no-dev --no-emit-project -o /tmp/engram-constraints.txt
-uv tool install --force -c /tmp/engram-constraints.txt .
-```
-
-`uv tool install` resolves dependencies afresh and ignores `uv.lock`; the exported constraints file
-installs exactly the versions CI tested.
-
-```json
-{"hooks": {
-  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "engram hook"}]}],
-  "Stop": [{"hooks": [{"type": "command", "command": "engram pending add"}]}]}}
-```
-
 From then on, every prompt in every project is recalled against that project's store and relevant
-notes land in context. Off-topic prompts stay silent thanks to an abstention floor, and a hook
+notes land in context. The closest notes are shown even when they fit loosely: a similarity floor stops only
+prompts far from everything in the store (36 of 40 off-topic test prompts still returned a note). A hook
 failure never blocks the prompt: it prints one `engram: semantic recall is OFF - …` line instead.
 
 When `--dir` is omitted, Engram uses the directory the session started in (`CLAUDE_PROJECT_DIR`, which
@@ -93,9 +100,7 @@ worktree of a repository shares one store, a session keeps its store when Claude
 submodule or nested repository has its own, and outside a repository the start directory counts.
 `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PROJECT_DIR_NAME` are honored; the `autoMemoryDirectory` setting is
 not. Claude Code creates the store of a new project itself unless auto memory is turned off; projects
-without a store are skipped silently. If hooks can't see your PATH, use the
-binary's absolute path (`~/.local/bin/engram`) — a failing UserPromptSubmit hook would otherwise
-block the prompt.
+without a store are skipped silently.
 
 The first index of a large store takes longer than a prompt may wait, so the hook stops after
 `ENGRAM_HOOK_BUDGET_S` seconds (default 10), recalls over the notes indexed so far, prints `engram: index
@@ -107,7 +112,7 @@ deduplicated per session. The LLM work happens offline: once another queued sess
 has gone idle, the Stop hook starts one detached `engram curate auto` run, which fixes near-miss links
 and runs a headless `claude -p` with the engram-curate skill over those transcripts, then clears them
 from the queue. A failed run shows on every prompt in that store (`engram: auto-curation is OFF - ...`)
-until a later run succeeds. `/engram-curate` still drains the queue by hand; `engram pending list` /
+until a later run succeeds. `/engram:engram-curate` (the plugin's skill) still drains the queue by hand; `engram pending list` /
 `clear` inspect it, `ENGRAM_AUTO=0` stops only the automatic runs, and `engram curate auto --help`
 lists the knobs.
 
@@ -129,12 +134,12 @@ yet passes. `engram curate fix-links [--dry-run]` rewrites the existing near mis
 (byte-level, body only; ambiguous and unmatched links are left for `curate sweep`). The guard refuses only near misses
 the note did not already hold.
 
-To pause everything instantly, set `ENGRAM_DISABLE=1`. Both hooks go silent without editing
+To pause everything instantly, set `ENGRAM_DISABLE=1`. All hooks go silent without editing
 settings or restarting sessions; explicit CLI commands keep working.
 
 ### Curation
 
-The `/engram-curate` skill (packaged at `src/engram/skills/engram-curate/`, linked from `.claude/skills/`) drives the write path. Claude gathers
+The `/engram:engram-curate` skill (packaged at `src/engram/skills/engram-curate/`, linked from `.claude/skills/`) drives the write path. Claude gathers
 the session's learnings, recalls each candidate's neighbors, decides the operation and its relation
 to existing notes (compatible, contradictory, subsumes, subsumed), and hands one change-set to
 `engram curate apply`, which validates it, prints the diff, writes and commits — no prompt. Before
@@ -148,6 +153,47 @@ keeps it; both git and the file hold the history.
 
 WikiSkill (skill evolution, formerly `engram evolve`) moved to its own repository: https://github.com/greenclaw/wiki-skill.
 
+## Manual setup
+
+Most people do not need this: `engram setup` covers it.
+
+**Hooks without the plugin.** Register them in `~/.claude/settings.json`, or in your organization's managed settings when
+those allow only managed hooks. `engram setup` sees a registered `engram hook` there and then installs no plugin, so
+nothing runs twice; it names the hooks below that are missing.
+
+```json
+{"hooks": {
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "engram hook"}]}],
+  "Stop": [{"hooks": [{"type": "command", "command": "engram pending add"}]}],
+  "PreToolUse": [
+    {"matcher": "Write", "hooks": [{"type": "command", "if": "Write(**/memory/**)", "command": "engram check-note"}]},
+    {"matcher": "Edit", "hooks": [{"type": "command", "if": "Edit(**/memory/**)", "command": "engram check-note"}]}]}}
+```
+
+If hooks cannot see your PATH, use the binary's absolute path (`~/.local/bin/engram`). The plugin's hooks never block a
+prompt; a hook registered by hand whose command exits 2 does.
+
+**Versions CI tested.** `uv tool install` resolves dependencies afresh and ignores `uv.lock`; `pyproject.toml` only caps
+the next major versions. To install exactly the locked versions from a checkout:
+
+```bash
+cd /path/to/engram
+uv export --frozen --no-hashes --no-dev --no-emit-project -o /tmp/engram-constraints.txt
+uv tool install --force -c /tmp/engram-constraints.txt .
+```
+
+The maintainer's `zsh scripts/reinstall.sh` does this for `origin/main` (through the release worktree
+`.worktrees/release`) and checks that the installed hook recalls a note.
+
+**Development.**
+
+```bash
+git clone https://github.com/greenclaw/engram.git && cd engram
+uv sync
+uv run engram setup --no-plugin   # the model and a self-test only
+uv run pytest -q                  # model-dependent tests skip without the model
+```
+
 ## How it works
 
 The source of truth is `memory/*.md` with frontmatter (`name`, `description`, `type`,
@@ -160,7 +206,7 @@ The read path — service-less semantic recall on every prompt:
 flowchart LR
     P([user prompt]) --> H[UserPromptSubmit<br/>hook]
     H --> R{recall:<br/>cosine ≥ floor?}
-    R -- "no (off-topic)" --> X([silence — nothing injected])
+    R -- "no (far from every note)" --> X([silence — nothing injected])
     R -- yes --> K["top-k L2 hits<br/>score = minmax(cos)·w<sub>rel</sub> + importance·w<sub>imp</sub> + recency·w<sub>rec</sub>"]
     K --> CTX([hits land in context])
     CTX -.->|only if it matters| L3[agent reads the full note]
@@ -206,7 +252,8 @@ A few design notes:
   Raw cosine similarity is compressed into a narrow band; without normalization, importance and
   recency would drown out the actual query match. The weights are tunable.
 - **Abstention.** Hits below a raw-cosine floor (`ENGRAM_RELEVANCE_FLOOR`, default 0.35) are
-  dropped, so an off-topic query returns nothing instead of a confidently wrong note.
+  dropped. It is set low so that a real match is never hidden, and it therefore stops only prompts far from everything
+  in the store: 36 of 40 off-topic test prompts still returned a note (2026-12-20).
 - **The index is disposable.** `.engram/` rebuilds from the markdown whenever notes are added,
   edited, or deleted, and is saved batch by batch, so an interrupted build resumes where it stopped.
   The files remain the authority.

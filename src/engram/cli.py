@@ -384,7 +384,20 @@ def main(argv=None) -> int:
                          epilog=knobs_help(), formatter_class=argparse.RawDescriptionHelpFormatter)
     pcu.add_argument("--dir", default=None, help="the memory/ dir to curate (default: auto-memory store)")
 
+    ps = sub.add_parser("setup", help="make this machine ready: download the model, install the Claude Code plugin, "
+                                      "run a self-test (safe to run again; also the update step)")
+    ps.add_argument("--check", action="store_true", help="only report: change and download nothing; exit 1 when not ready")
+    ps.add_argument("--no-plugin", action="store_true", help="only the model and the self-test (CI)")
+
     args = p.parse_args(argv)
+    if args.cmd == "setup":  # needs no store, and ENGRAM_DISABLE does not stop it
+        from engram import setup
+
+        try:
+            return setup.run(check=args.check, plugin=not args.no_plugin)
+        except KeyboardInterrupt:
+            print("\nengram setup: interrupted; run it again to continue")
+            return 130
 
     # ENGRAM_DISABLE kill switch: silences the ambient hook entrypoints only (recall hook +
     # Stop-hook enqueue + journal commit) — instant rollback without editing settings or restarting sessions.

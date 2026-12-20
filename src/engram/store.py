@@ -24,7 +24,7 @@ import numpy as np
 
 from engram import journal, rejections
 from engram.core import INDEX_FILE, note_importance, parse_note, recency_decay, score
-from engram.embed import Embedder
+from engram.embed import Embedder, model_key
 
 INDEX_DIR = ".engram"
 BODY_HEAD = 500  # chars of body embedded alongside the description
@@ -197,10 +197,9 @@ def resume_index(mem_dir) -> int:
 
 
 def _text_key(text: str) -> str:
-    """Reuse key for a note's vector: the embedder repo + the exact embedded text — an edit or a model
-    switch (ENGRAM_EMBED_REPO) changes it, so a stale vector is never reused."""
-    repo = os.environ.get("ENGRAM_EMBED_REPO", "BAAI/bge-m3")
-    return hashlib.sha256(f"{repo}\0{text}".encode()).hexdigest()
+    """Reuse key for a note's vector: the embedder (embed.model_key) + the exact embedded text — an edit or a model
+    switch changes it, so a stale vector is never reused."""
+    return hashlib.sha256(f"{model_key()}\0{text}".encode()).hexdigest()
 
 
 def _row_sha(row) -> str:
@@ -333,7 +332,18 @@ def _is_stale(mem_dir: Path) -> bool:
     if any(m.get("v") != INDEX_STAMP for m in meta):  # older layout or marker regex: rebuild once
         return True
     recorded = {m["path"]: [m.get("mtime_ns"), m.get("size")] for m in meta}
-    return recorded != _fingerprint(mem_dir) or not _load_matching(mem_dir)[2]
+    return (recorded != _fingerprint(mem_dir) or not _load_matching(mem_dir)[2]
+            or _other_model(meta))
+
+
+def _other_model(meta) -> bool:
+    """True when these rows, of notes unchanged on disk, were embedded by another model: a query must never be scored
+    against them. One save holds one model's rows, so the first speaks for all. In a partial save that can be a
+    rejection row, which carries its own embedded text."""
+    if not meta:
+        return False
+    m = meta[0]
+    return m.get("key") != _text_key(m.get("text") or _embed_text(parse_note(Path(m["path"]))))
 
 
 class Hits(list):
@@ -415,6 +425,8 @@ def recall(mem_dir, query: str, k: int = 5, now: date | None = None, floor: floa
         fp = _fingerprint(mem_dir)
         keep = [i for i, m in enumerate(meta) if fp.get(m["path"]) == [m["mtime_ns"], m["size"]]]
         mat, meta = mat[keep], [meta[i] for i in keep]
+        if _other_model(meta):
+            mat, meta = mat[:0], []
         building = (sum(1 for m in meta if m.get("kind") != "rejection"), len(fp))
     if not meta or not loaded:
         return Hits(building=building, skipped=not loaded)
