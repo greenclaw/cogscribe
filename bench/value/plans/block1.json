@@ -77,5 +77,6 @@
   "ct-next-number",
   "ct-text-weight",
   "ct-refusal"
- ]
+ ],
+ "embedder": "int8"
 }

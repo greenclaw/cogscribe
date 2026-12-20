@@ -66,7 +66,8 @@ All companies, people, incidents and decisions in the tasks and notes are invent
 
 ## Run it
 
-Needs Docker, Python 3.11+, `uv`, and the embedding model in the Hugging Face cache (`BAAI/bge-m3`).
+Needs Docker, Python 3.11+, `uv`, and the embedding model in the Hugging Face cache: the int8 one that `engram setup` fetches
+(`Xenova/bge-m3`), or `BAAI/bge-m3` for a plan without `"embedder": "int8"` (the pilots and the screening).
 
 ```bash
 python bench/value/run.py build                                   # image for the current commit

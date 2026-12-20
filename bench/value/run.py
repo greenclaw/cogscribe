@@ -24,7 +24,7 @@ import metrics
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 CLAUDE_CODE = "2.1.353"
-EMBEDDER = "models--BAAI--bge-m3"
+EMBEDDERS = {"fp32": "models--BAAI--bge-m3", "int8": "models--Xenova--bge-m3"}  # the only model a container can see
 HUB = Path.home() / ".cache" / "huggingface" / "hub"
 MTIME = 1_780_000_000  # one fixed time for all notes, so recency is equal and the index stays valid
 FACTS = json.loads((HERE / "facts.json").read_text())
@@ -105,7 +105,13 @@ class Net:
         return ["-e", f"HTTPS_PROXY=http://{self.peer}:3128", "-e", "CLAUDE_CODE_OAUTH_TOKEN"]
 
 
-def prepare_stores(root, image, sizes):
+def model(embedder):
+    """Mounts for one model. The cache may keep the data in a shared blobs folder that the model's folder links to."""
+    inside = "/home/u/.cache/huggingface/hub"
+    return [x for name in (embedder, "blobs") if (HUB / name).is_dir() for x in ("-v", f"{HUB / name}:{inside}/{name}:ro")]
+
+
+def prepare_stores(root, image, sizes, embedder):
     """Assemble each store once and build engram's index for it (its time is recorded, not part of any run)."""
     if not sizes:
         return
@@ -118,7 +124,7 @@ def prepare_stores(root, image, sizes):
         write_store(dest / "store", data, size)
         (dest / "index").mkdir()
         p = sh("docker", "run", "--rm", "--network", "none", "-v", f"{dest / 'store'}:/src:ro", "-v", f"{dest / 'index'}:/index",
-               "-v", f"{HUB / EMBEDDER}:/home/u/.cache/huggingface/hub/{EMBEDDER}:ro", "-e", "HF_HUB_OFFLINE=1", image, "bash", "-c",
+               *model(embedder), "-e", "HF_HUB_OFFLINE=1", image, "bash", "-c",
                "cp -a /src /tmp/m && time engram index --dir /tmp/m && cp /tmp/m/.engram/index.npy /tmp/m/.engram/meta.json /index/")
         if p.returncode:
             raise RuntimeError(f"index of store {size}: {p.stderr[-600:]}")
@@ -227,7 +233,7 @@ def one(cell, plan, root, image, net, env):
     steps = len(json.loads((inp / "spec.json").read_text())["steps"])
     cmd = ["docker", "run", "--rm", "--name", f"{net.name}-{name}", "--network", net.name, "--cap-drop", "ALL",
            "--security-opt", "no-new-privileges", "--memory", "5g", "--cpus", str(plan["cpus"]), "-v", f"{inp}:/in:ro",
-           "-v", f"{out}:/out", "-v", f"{HUB / EMBEDDER}:/home/u/.cache/huggingface/hub/{EMBEDDER}:ro",
+           "-v", f"{out}:/out", *model(env["embedder"]),
            "-v", f"{HERE / 'entry.py'}:/entry.py:ro", "-e", "HF_HUB_OFFLINE=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "ENGRAM_AUTO=0",
            *net.env(), image, "python", "/entry.py"]
     try:
@@ -292,7 +298,7 @@ def run(args):
         sys.exit("CLAUDE_CODE_OAUTH_TOKEN is not set")
     engram = commit(args.engram or plan["engram"])
     image = f"engram-bench:{engram}-{CLAUDE_CODE}"
-    env = {"claude_code": CLAUDE_CODE, "model": plan["model"], "engram": engram, "embedder": EMBEDDER,
+    env = {"claude_code": CLAUDE_CODE, "model": plan["model"], "engram": engram, "embedder": EMBEDDERS[plan.get("embedder", "fp32")],
            "image": ok("docker", "images", "--no-trunc", "-q", image), "stub": args.stub, "jobs": plan["jobs"]}
     if not env["image"]:
         sys.exit(f"no image {image}: run.py build")
@@ -302,7 +308,8 @@ def run(args):
     finished = {key(r) for r in old if not r["void"]}
     todo = [c for c in cells(plan) if key(c) not in finished][:args.limit]
     print(f"{len(finished)} done, {len(todo)} to run", flush=True)
-    prepare_stores(root / "stores", image, sorted({*plan["sizes"], *(["S"] if plan.get("part_b") and plan.get("part_b_store", True) else [])}))
+    prepare_stores(root / "stores", image, sorted({*plan["sizes"], *(["S"] if plan.get("part_b") and plan.get("part_b_store", True) else [])}),
+                   env["embedder"])
     stop, spent = threading.Event(), [sum(r.get("sessions", 1) for r in old)]
 
     def work(cell):
