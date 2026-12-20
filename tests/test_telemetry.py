@@ -45,6 +45,14 @@ def test_a_value_the_user_set_wins(tmp_path):
     assert _probe(tmp_path, **dict.fromkeys(OPT_OUT.values(), "true")) == dict.fromkeys(OPT_OUT, "true")
 
 
+def _run_at_import(node):
+    """Every node below this one that runs when the module loads: all but function bodies."""
+    for n in ast.iter_child_nodes(node):
+        if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            yield n
+            yield from _run_at_import(n)
+
+
 def _imports(nodes) -> set[str]:
     """Dotted names these nodes import: the module, and the module plus each name taken from it."""
     out = set()
@@ -63,10 +71,25 @@ def _libraries(names):
 
 @pytest.mark.parametrize("path", sorted(SRC.rglob("*.py")), ids=lambda p: p.stem)
 def test_only_embed_or_a_module_that_imports_it_first_loads_them(path):
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    if path.stem != "embed" and _libraries(_imports(ast.walk(tree))):
-        top = _imports(tree.body)
-        assert "engram.embed" in top and not _libraries(top)
+    assert path.stem == "embed" or _loads_them_after_embed(path.read_text(encoding="utf-8"))
+
+
+def _loads_them_after_embed(source) -> bool:
+    tree = ast.parse(source)
+    return not _libraries(_imports(ast.walk(tree))) or (
+        "engram.embed" in _imports(tree.body) and not _libraries(_imports(_run_at_import(tree))))
+
+
+@pytest.mark.parametrize("source, ok", [
+    ("from engram import embed\ndef f():\n    import onnxruntime", True),
+    ("def f():\n    import onnxruntime", False),
+    ("import onnxruntime\nfrom engram import embed", False),
+    ("try:\n    import onnxruntime\nexcept ImportError:\n    pass\nfrom engram import embed", False),
+    ("if True:\n    from huggingface_hub import constants\nfrom engram import embed", False),
+    ("class A:\n    import onnxruntime\nfrom engram import embed", False),
+])
+def test_the_rule_sees_every_import_that_runs_at_load(source, ok):
+    assert _loads_them_after_embed(source) is ok
 
 
 @pytest.mark.parametrize("line", ["from engram import embed", "from engram.embed import active", "import engram.embed",

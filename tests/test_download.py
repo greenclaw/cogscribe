@@ -138,7 +138,9 @@ def test_a_download_asks_the_hub_for_the_files_only(hub, cmd):
 
 @pytest.mark.parametrize("cached", [True, False])
 def test_looking_for_the_model_never_goes_online(hub, cmd, cached):
-    # hf_hub_download(local_files_only=True) still fetches the hub's list of agent names once a day
+    # With telemetry on, hf_hub_download(local_files_only=True) fetches the hub's list of agent names once a day. The
+    # lookup must not depend on the opt-out, so it is off here.
+    cmd["env"]["HF_HUB_DISABLE_TELEMETRY"] = "0"
     if cached:
         assert subprocess.run(**cmd).returncode == 0
         for f in Path(cmd["env"]["HF_HOME"]).glob(".agent*"):

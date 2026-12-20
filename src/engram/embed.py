@@ -67,8 +67,8 @@ class ModelMissing(FileNotFoundError):
 
 
 def _cached(m: Model) -> list[str] | None:
-    """The local paths of m's files, or None unless all are cached. Never online: unlike this lookup,
-    hf_hub_download(local_files_only=True) still fetches the hub's list of agent names once a day."""
+    """The local paths of m's files, or None unless all are cached. Never online, whatever the opt-out
+    above holds: with it off, hf_hub_download(local_files_only=True) fetches the hub's list of agent names once a day."""
     from huggingface_hub import try_to_load_from_cache
 
     # int8 only at its pinned revision; fp32 (and ENGRAM_EMBED_REPO) first at main, as installs cached it before the pin
