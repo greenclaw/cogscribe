@@ -22,7 +22,8 @@ The same 20 short sessions, each ending with an explicit decision, run once in e
 | with 120 notes | 13 of 20 | **7 of 7** |
 
 Same sessions in both rows, so do not add them up. The curator ran right after the session; as shipped it starts later,
-so a note usually helps from the session after next. Method and limits: [`bench/value`](bench/value/README.md).
+so a note usually helps from the session after next. A saved note is not yet a solved task: with the curator's note, a fresh
+session then passed the task in 9 of 11 and 5 of 7 cases. Method and limits: [`bench/value`](bench/value/README.md).
 
 Recall is not proven yet. In a project with 405 notes, whose index Claude Code loads only in part, 26 of 48 runs passed with
 engram and 19 of 48 with built-in memory alone; this may still be chance (99% interval -2 to +35 points). If Claude Code
