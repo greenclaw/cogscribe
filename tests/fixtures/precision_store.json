@@ -1,0 +1,309 @@
+{
+ "about": "Synthetic 400-note store for bench_precision.py, written by hand for a made-up ferry company; nothing here comes from a real store. The script adds the distractors.",
+ "visible": [
+  {
+   "name": "berth-codes",
+   "description": "Berth codes are two letters plus a pier number, never a bare number",
+   "type": "reference",
+   "body": "The harbour office rejects a manifest whose berth reads 14 instead of NW14.",
+   "prompt": "what format do we send the docking place in on the manifest?"
+  },
+  {
+   "name": "tide-feed-delay",
+   "description": "The tide feed lags twenty minutes behind the gauge",
+   "type": "gotcha",
+   "body": "Subtract the lag before comparing with the sailing plan; the vendor will not fix it.",
+   "prompt": "water level numbers look late compared to the real gauge, why?"
+  },
+  {
+   "name": "fare-season-switch",
+   "description": "Summer fares start on the last Friday of May",
+   "type": "project",
+   "body": "Finance agreed on the date; the switch is a row in the season table, no deploy.",
+   "prompt": "when do the high season prices kick in?"
+  },
+  {
+   "name": "crew-app-offline",
+   "description": "The crew app must work with no signal for two hours",
+   "type": "decision",
+   "body": "Decks have no coverage. Queue scans locally and sync at the next port.",
+   "prompt": "can the staff phone client rely on the network during the crossing?"
+  },
+  {
+   "name": "staging-login",
+   "description": "Staging uses the shared demo account, not personal logins",
+   "type": "reference",
+   "body": "Personal accounts are wiped every night on staging.",
+   "prompt": "my own user disappeared from the test environment again"
+  },
+  {
+   "name": "map-tiles-provider",
+   "description": "Map tiles come from our own server since the spring",
+   "type": "decision",
+   "body": "The hosted provider doubled its price; the style file lives next to the tiles.",
+   "prompt": "which service renders the background of the route map?"
+  },
+  {
+   "name": "refund-window",
+   "description": "Refunds close two hours before departure",
+   "type": "project",
+   "body": "Later requests go to the port desk by phone.",
+   "prompt": "until what moment can a passenger get the money back online?"
+  },
+  {
+   "name": "vehicle-height-limit",
+   "description": "Deck three takes vehicles up to 2.4 metres",
+   "type": "reference",
+   "body": "Higher vans go to deck one; the booking form asks for the height.",
+   "prompt": "does a tall camper van fit on the upper car level?"
+  },
+  {
+   "name": "no-popups",
+   "description": "The owner does not want modal dialogs in the booking flow",
+   "type": "feedback",
+   "body": "He closed the tab twice in the demo. Use an inline panel.",
+   "prompt": "let's show a confirmation window on top of the page before payment"
+  },
+  {
+   "name": "email-sender-name",
+   "description": "Passenger emails are sent as Harbour Lines, not noreply",
+   "type": "feedback",
+   "body": "Support answers replies, so the address must be a real mailbox.",
+   "prompt": "what should the From field say in the ticket letters?"
+  },
+  {
+   "name": "search-index-rebuild",
+   "description": "Rebuild the port search index after adding a port",
+   "type": "gotcha",
+   "body": "New ports are invisible in the form until the nightly job otherwise.",
+   "prompt": "I added a new harbour in the admin and the form does not find it"
+  },
+  {
+   "name": "weather-cancel-rule",
+   "description": "A crossing is cancelled at wind force eight",
+   "type": "project",
+   "body": "The captain can cancel earlier; the system only suggests.",
+   "prompt": "how strong does a storm have to be for us to stop sailing?"
+  },
+  {
+   "name": "tablet-first",
+   "description": "Check-in screens are designed for a ten inch tablet first",
+   "type": "decision",
+   "body": "Gate staff hold it in one hand; buttons sit at the bottom.",
+   "prompt": "what device should the boarding screen layout target?"
+  },
+  {
+   "name": "dogs-policy",
+   "description": "Dogs travel on the outer deck only",
+   "type": "reference",
+   "body": "Guide dogs are the exception and may enter the lounge.",
+   "prompt": "where may a passenger with a pet stay during the trip?"
+  },
+  {
+   "name": "printer-labels",
+   "description": "Cargo label printers need the old driver version",
+   "type": "gotcha",
+   "body": "The new one prints the barcode mirrored. The installer is on the office share.",
+   "prompt": "парковочные наклейки для груза печатаются зеркально"
+  },
+  {
+   "name": "language-order",
+   "description": "Norwegian is listed before English in the language menu",
+   "type": "feedback",
+   "body": "The operator insisted after the pilot.",
+   "prompt": "в каком порядке показывать языки в меню?"
+  },
+  {
+   "name": "night-crossing-seats",
+   "description": "Night crossings sell reclining seats only",
+   "type": "project",
+   "body": "Plain seats stay closed after ten in the evening.",
+   "prompt": "какие места доступны на ночном рейсе?"
+  },
+  {
+   "name": "port-desk-hours",
+   "description": "The port desk opens ninety minutes before the first sailing",
+   "type": "reference",
+   "body": "On Sundays the first sailing is at nine.",
+   "prompt": "во сколько утром открывается касса в порту?"
+  },
+  {
+   "name": "partner-api-owner",
+   "description": "Questions about the partner API go to Ingrid at the operator",
+   "type": "reference",
+   "body": "She answers within a day; the general mailbox does not.",
+   "prompt": "кому писать по поводу интеграции с оператором?"
+  },
+  {
+   "name": "photo-upload-limit",
+   "description": "Damage photos are limited to five per report",
+   "type": "decision",
+   "body": "Insurance never looked at more; uploads on board are slow.",
+   "prompt": "сколько снимков можно приложить к заявлению о повреждении?"
+  }
+ ],
+ "hidden": [
+  {
+   "name": "gate-scanner-sleep",
+   "description": "Gate scanners fall asleep after four minutes",
+   "type": "gotcha",
+   "body": "Send a ping every three minutes, or the first ticket of a wave is not read.",
+   "prompt": "the first passenger in line always has to show the barcode twice"
+  },
+  {
+   "name": "group-booking-cap",
+   "description": "Group bookings stop at forty people",
+   "type": "project",
+   "body": "Larger groups are split by the sales desk, by hand.",
+   "prompt": "how many people can one school trip reservation contain?"
+  },
+  {
+   "name": "loyalty-dropped",
+   "description": "The loyalty programme was dropped after the pilot",
+   "type": "decision",
+   "body": "Only three percent used the points. Do not bring them back.",
+   "prompt": "let's give regular travellers bonus points for each trip"
+  },
+  {
+   "name": "invoice-language",
+   "description": "Company invoices are always in Norwegian",
+   "type": "project",
+   "body": "The tax office asked for it; tickets follow the passenger's language.",
+   "prompt": "which language do we use on the bill for a business client?"
+  },
+  {
+   "name": "lounge-wifi-name",
+   "description": "The lounge network is called HL-Guest",
+   "type": "reference",
+   "body": "The crew network is hidden and must not be printed on signs.",
+   "prompt": "what wireless network do passengers connect to on board?"
+  },
+  {
+   "name": "fuel-report-unit",
+   "description": "Fuel reports are in tonnes, not litres",
+   "type": "gotcha",
+   "body": "The engine room sends litres; convert with the density from the bunker note.",
+   "prompt": "consumption figures are about a thousand times too big in the report"
+  },
+  {
+   "name": "bike-rack-count",
+   "description": "There are twelve bicycle places per sailing",
+   "type": "reference",
+   "body": "They are sold separately from the car deck.",
+   "prompt": "how many cyclists can we take at once with their bikes?"
+  },
+  {
+   "name": "seat-map-colours",
+   "description": "The seat map avoids red and green",
+   "type": "feedback",
+   "body": "Two of the operator's managers are colour-blind. Blue and orange tested well.",
+   "prompt": "pick colours for free and taken places on the cabin plan"
+  },
+  {
+   "name": "baltic-route-paused",
+   "description": "The Baltic route is paused until the new vessel arrives",
+   "type": "project",
+   "body": "It stays in the admin with the flag closed; nobody should sell it.",
+   "prompt": "why can't I book the eastern sea connection?"
+  },
+  {
+   "name": "captain-log-export",
+   "description": "The captain's log leaves the ship as PDF only",
+   "type": "decision",
+   "body": "Inspectors refuse other formats.",
+   "prompt": "in what file type do we hand over the voyage journal to the inspection?"
+  },
+  {
+   "name": "kiosk-restart-time",
+   "description": "Ticket kiosks restart at four in the morning",
+   "type": "reference",
+   "body": "Do not plan releases for that minute; the kiosk caches the old page.",
+   "prompt": "the self-service machines show yesterday's version after our release"
+  },
+  {
+   "name": "child-ticket-age",
+   "description": "Children under four travel free, but need a ticket",
+   "type": "project",
+   "body": "The rescue boats are counted by tickets.",
+   "prompt": "do babies need their own booking?"
+  },
+  {
+   "name": "radio-channel",
+   "description": "Deck crew talks on channel eleven",
+   "type": "reference",
+   "body": "Channel nine belongs to the port.",
+   "prompt": "на какой частоте переговаривается палубная команда?"
+  },
+  {
+   "name": "spare-keys",
+   "description": "Spare keys for the cash box are with the night guard",
+   "type": "reference",
+   "body": "The manager's set was lost in March.",
+   "prompt": "где взять запасные ключи от кассового ящика?"
+  },
+  {
+   "name": "cabin-cleaning-gap",
+   "description": "Cabins need fifty minutes between two sailings",
+   "type": "project",
+   "body": "A shorter gap is refused by the cleaning company.",
+   "prompt": "сколько времени закладывать на уборку кают между рейсами?"
+  },
+  {
+   "name": "sms-vendor-limit",
+   "description": "The SMS vendor blocks us above ten messages a second",
+   "type": "gotcha",
+   "body": "Spread a cancellation notice over several minutes.",
+   "prompt": "при отмене рейса часть пассажиров не получает сообщения на телефон"
+  },
+  {
+   "name": "menu-allergens",
+   "description": "The canteen menu must show allergens next to each dish",
+   "type": "feedback",
+   "body": "The owner wants icons, not footnotes.",
+   "prompt": "как показывать в меню буфета, что блюдо содержит орехи?"
+  },
+  {
+   "name": "charts-library",
+   "description": "Occupancy charts are drawn on the server",
+   "type": "decision",
+   "body": "The tablets are too slow for a chart library in the browser.",
+   "prompt": "add an interactive graph of how full the ships are to the tablet page"
+  },
+  {
+   "name": "island-post",
+   "description": "Parcels for the island go with the first Tuesday sailing",
+   "type": "reference",
+   "body": "The post office picks them up at the ramp.",
+   "prompt": "when does the mail for the islanders leave?"
+  },
+  {
+   "name": "quiet-horn",
+   "description": "No horn test before seven in the morning in Sandvik",
+   "type": "feedback",
+   "body": "Residents complained to the mayor.",
+   "prompt": "can we schedule the signal check at dawn in the small port?"
+  }
+ ],
+ "nothing": [
+  "what is the boiling point of ethanol?",
+  "write a limerick about a lazy cat",
+  "explain the difference between a stack and a queue",
+  "translate 'good evening' into Portuguese",
+  "how do I reverse a linked list in C?",
+  "what year did the Berlin Wall fall?",
+  "give me a recipe for lentil soup",
+  "what does HTTP status 418 mean?",
+  "how can I centre a div with flexbox?",
+  "recommend three books about the Roman Republic",
+  "сколько будет семнадцать умножить на двадцать три?",
+  "объясни простыми словами, что такое инфляция",
+  "напиши короткое поздравление коллеге с днём рождения",
+  "как правильно заваривать зелёный чай?",
+  "чем отличается рефакторинг от переписывания?",
+  "thanks, that was everything for today",
+  "please continue with the next step",
+  "да, согласен, делай как предложил",
+  "rename the variable tmp to something clearer",
+  "run the linter and show me the result"
+ ]
+}

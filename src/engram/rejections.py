@@ -13,7 +13,7 @@ import hashlib
 import os
 import re
 
-MAX_LINES = 3
+MAX_LINES = 2  # PREC-1: the second line is as often relevant as the first, the third rarely adds one
 CUT = 300
 # Calibrated on .horde/tasks/REJECT-2 (untracked: real stores + transcripts), see CLAUDE.md hook entry.
 DEFAULT_SURFACE_FLOOR = "0.525"

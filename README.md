@@ -82,9 +82,19 @@ installs exactly the versions CI tested.
   "Stop": [{"hooks": [{"type": "command", "command": "engram pending add"}]}]}}
 ```
 
-From then on, every prompt in every project is recalled against that project's store and relevant
-notes land in context. Off-topic prompts stay silent thanks to an abstention floor, and a hook
-failure never blocks the prompt: it prints one `engram: semantic recall is OFF - …` line instead.
+From then on, every prompt in every project is searched against that project's store. What recall adds,
+in this order:
+
+1. **Notes Claude cannot see.** Claude Code loads only the top of `MEMORY.md` into a session: 200 lines or
+   25,000 characters, whichever comes first. A note beyond that cut, or one the index does not name, is
+   reachable only through recall, so it prints on a moderate match. With built-in memory turned off, that
+   is every note.
+2. **Strong matches among the notes Claude can see.** Their index line is already in context, so they print
+   only when the match is strong, at most two per prompt.
+
+A store whose index fits the loaded part therefore sees few lines. Most prompts that no note helps get
+none, though not all. Lines that record a rejected option (`[rejected]`, at most two) have a gate of their
+own. A hook failure never blocks the prompt: it prints one `engram: semantic recall is OFF - …` line instead.
 
 When `--dir` is omitted, Engram uses the directory the session started in (`CLAUDE_PROJECT_DIR`, which
 Claude Code sets for hooks; by hand, the working directory) and finds the store Claude Code itself uses:
@@ -159,9 +169,9 @@ The read path — service-less semantic recall on every prompt:
 ```mermaid
 flowchart LR
     P([user prompt]) --> H[UserPromptSubmit<br/>hook]
-    H --> R{recall:<br/>cosine ≥ floor?}
-    R -- "no (off-topic)" --> X([silence — nothing injected])
-    R -- yes --> K["top-k L2 hits<br/>score = minmax(cos)·w<sub>rel</sub> + importance·w<sub>imp</sub> + recency·w<sub>rec</sub>"]
+    H --> R{"note beyond the loaded index:<br/>moderate match?<br/>note already in it:<br/>strong match?"}
+    R -- "no" --> X([silence — nothing injected])
+    R -- yes --> K["at most 3 hits, unseen notes first<br/>rank = minmax(cos)·w<sub>rel</sub> + importance·w<sub>imp</sub> + recency·w<sub>rec</sub>"]
     K --> CTX([hits land in context])
     CTX -.->|only if it matters| L3[agent reads the full note]
 
@@ -205,8 +215,10 @@ A few design notes:
 - **Scoring** is a weighted sum in the Generative Agents style, with min-max-normalized relevance.
   Raw cosine similarity is compressed into a narrow band; without normalization, importance and
   recency would drown out the actual query match. The weights are tunable.
-- **Abstention.** Hits below a raw-cosine floor (`ENGRAM_RELEVANCE_FLOOR`, default 0.35) are
-  dropped, so an off-topic query returns nothing instead of a confidently wrong note.
+- **Two gates.** The hook judges a note by whether the session already sees its index line. Unseen notes
+  pass on their cosine alone. Visible ones need a higher score: the cosine compared with what the prompt gets
+  from 50 unrelated texts, plus identifiers and rare words shared with the note. `engram recall` keeps a plain
+  floor (`ENGRAM_RELEVANCE_FLOOR`, default 0.35), which stops little that is off topic.
 - **The index is disposable.** `.engram/` rebuilds from the markdown whenever notes are added,
   edited, or deleted, and is saved batch by batch, so an interrupted build resumes where it stopped.
   The files remain the authority.
@@ -223,6 +235,8 @@ The instruments live in the repo; the caveats are part of the results.
 | `bench_recall.py` | semantic 100%@5 vs lexical 0%@5 | paraphrase set constructed for zero lexical overlap (n=12) — proves the semantic gap closes, not an effect size |
 | `bench_curate.py` | op-accuracy 100%, contradiction-catch 100%, false-invalidates 0, over 3 runs | clean-case set, adjudicated by headless `claude -p` |
 | `bench_curate.py` (hard set) | same 100/100/0 over 5 runs; confidence calibration τ=0.770, coverage 95% | confusable neighbors, value-change-vs-contradiction boundaries, cross-lingual; risk 0/60 is an upper bound (≲5% at 95% CI), not a measurement; τ gates nothing since 2026-12-17 |
+| `bench_precision.py` | 400 made-up notes, half of them beyond the index cut: the unseen note prints for 20 of 20 prompts (16 under the previous rule), and 16 of 20 off-topic prompts stay silent (3 before) | synthetic, 20 prompts per kind; a prompt about a note already in the loaded index prints that note for none of 20, by design, but still 1.8 lines about other notes (3.0 before, with the right note for 19 of 20) |
+| real prompts (data not published) | 20% of printed note lines are relevant (95% interval 8 to 33), at 0.4 lines per prompt; before, 10% (6 to 13) at 3.0 lines. Silent on 75% of the prompts no note helps; before, 0% | relevance as graded by an LLM judge, not proof that a line changed the answer; 136 held-out prompts from one owner's projects, used a second time, so slightly optimistic; notes graded in their current text, often edited after the prompt; `[rejected]` lines are not counted and are about 5% relevant |
 | `bench_quality.py` | confusables p@1 88%, negation 100%, exact-keyword 100%, RU↔EN 100%; 112-note store recalls identically to 12 notes | small n per dimension (4–12); the p@1 misses trace to scoring weights, not retrieval; one off-topic leak at cosine 0.374, inside the known 0.37–0.45 overlap band |
 
 ## Guardrails
