@@ -184,6 +184,8 @@ def run_bounded(
     if sys.platform == "win32":
         creation_flags = subprocess.CREATE_NEW_PROCESS_GROUP
     start = time.monotonic()
+    # engram: both rules warn about Python before 3.6; this project requires 3.11.
+    # nosemgrep: python.lang.compatibility.python36.python36-compatibility-Popen1, python.lang.compatibility.python36.python36-compatibility-Popen2
     process = subprocess.Popen(
         list(command),
         cwd=str(cwd),

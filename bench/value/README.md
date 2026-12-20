@@ -1,7 +1,59 @@
 # Does engram make Claude Code better?
 
-This benchmark runs Claude Code on small coding jobs whose right answer depends on something learned in an earlier
-session, and compares three conditions with the same model, prompts and repository state:
+**The question.** Some coding tasks can only be done right with something learned in an earlier session. How often does Claude Code
+get them right with its built-in memory alone, and how often with engram on top?
+
+**1. Finding the right note (part A): we cannot tell yet.** A project with 405 notes, where Claude Code loads only part of the index
+(`MEMORY.md`). 24 tasks, runs that passed:
+
+| Tasks whose note is | No memory | Built-in memory | With engram |
+|---|---|---|---|
+| in the loaded part of the index (12) | 0 of 12 | 18 of 24 | 18 of 24 |
+| beyond it (12) | 1 of 12 | 1 of 24 | 8 of 24 |
+| **all 24** | 1 of 24 | 19 of 48 | 26 of 48 |
+
+Over all tasks engram is 15 points ahead of built-in memory, with a 99% interval from -2 to +35. Zero is inside, so the verdict is
+**cannot tell**. The split by rows describes the data and is no verdict.
+
+**2. Keeping facts (part B): the curator saved every decision that Claude had not.** 20 short sessions, each ending with an explicit
+decision, run once in a project without notes and once in one with 120 notes. 95% intervals in brackets.
+
+| Start | Saved by Claude itself | Of the missed ones, saved by the curator | Of these, a fresh session then passed |
+|---|---|---|---|
+| No notes | 9 of 20 (26% to 66%) | 11 of 11 (74% to 100%) | 9 of 11 (52% to 95%) |
+| 120 notes | 13 of 20 (43% to 82%) | 7 of 7 (65% to 100%) | 5 of 7 (36% to 92%) |
+
+Both rows use the same 20 tasks, so they must not be added up.
+
+**What this does not show**
+
+- **A gain for small stores.** With a short index Claude Code already sees every note's line. There recall may add nothing.
+- **That engram always helps.** Beyond the loaded part its hook brought the needed note in 5 of 12 tasks, and no run passed without it.
+  One of its 22 failed runs on these 24 tasks was caused by engram: Claude followed another note that the hook had printed.
+- **That it does no harm.** On 8 tasks that need no memory both passed 7. That is too few to say.
+- **Daily use.** Half of the notes lie beyond the cut by our choice. In part B the curator ran right after the session; as shipped it
+  starts later, so a note usually helps from the session after next.
+
+**Versions.** Measured on 2026-12-20: engram d42b956 with the int8 embedder, Claude Code 2.1.353, claude-sonnet-5-5, Linux arm64
+container. 136 runs in part A, 76 sessions and curator runs in part B, none void.
+
+**Rebuild the tables** from the published rows, or measure again (see [Run it](#run-it)):
+
+```bash
+python bench/value/analyze.py --level 99 bench/value/results/part-a.jsonl    # results/part-a.md
+python bench/value/analyze.py bench/value/results/part-b.jsonl               # results/part-b.md
+```
+
+## This set of tasks is used
+
+A later version of engram needs new tasks, written outside this repository before recall or the curator is changed. Whoever works on
+engram can read these tasks, their notes and every failed run here. A gain measured on them afterwards could come from fitting engram
+to them, and nobody could tell the difference. Good for a rerun of the version above, and for other memory tools that were not
+built with these files at hand.
+
+## The three conditions
+
+Same model, prompts and repository state in all three:
 
 | | Built-in memory | engram |
 |---|---|---|
@@ -12,38 +64,12 @@ session, and compares three conditions with the same model, prompts and reposito
 C1 is the baseline that counts. C0 only shows how large the problem is. Every job is graded by a script on inputs the
 agent never sees; no language model judges anything.
 
-## Results of 2026-12-20
+In `results/`: `part-a` and `part-b` are the scored runs, `screening.jsonl` the runs that chose the tasks, `pilot-a` and `pilot-b`
+small trials that only show that the harness works.
 
-engram d42b956 with the int8 embedder, Claude Code 2.1.353, claude-sonnet-5-5. A change to recall ranking, hook output, the embedder
-or the curator needs a new run, on new tasks if the change was made by someone who knows these.
-
-**Part A, a long index that Claude Code cuts: cannot tell.** 24 tasks, 136 runs, none void.
-
-| | No memory | Built-in memory | With engram |
-|---|---|---|---|
-| Success | 4% | 40% | 54% |
-
-engram against built-in memory is +15 points with a 99% interval of -2 to +35. Half of the needed notes lie beyond the cut, by our
-choice; another share would give another figure. As a description: with the note in the loaded part of the index both reach 75%,
-beyond the cut it is 4% against 33%. engram's hook brought the needed note in 5 of those 12 tasks. On eight tasks that need no memory
-both passed 7, too few to exclude harm. One check failed a correct solution with engram because it copies only one of two files; the
-run stays counted as failed. One failure with engram was caused by another note that the hook printed.
-
-**Part B, facts that Claude did not save: the curator kept all of them.** 20 tasks from each start, 40 cells, none void, 95% intervals.
-
-| Start | Saved by Claude itself | Missed facts kept by the curator | Of these, fresh session passed |
-|---|---|---|---|
-| Empty store | 9 of 20 (26% to 66%) | 11 of 11 (74% to 100%) | 9 of 11 (52% to 95%) |
-| 120 other notes | 13 of 20 (43% to 82%) | 7 of 7 (65% to 100%) | 5 of 7 (36% to 92%) |
-
-The two rows use the same tasks. A curator run on a session with a missed fact read about 105,000 tokens from the cache (empty store)
-or 122,000 (filled), less than the session it read. Read the limits of part B below before quoting this.
-
-**Next to every number from here belongs:** engram's gain is measured where the index is cut or the fact was never saved. With a small
-store and a short index Claude Code already sees every note's line, and engram may gain nothing.
-
-`results/pilot-a.md` and `results/pilot-b.md` only show that the harness works; `results/screening.jsonl` holds the runs that chose
-the tasks. The rows of the scored runs are not in the repository yet, because they name the tasks that engram failed.
+Part A, further figures: one check failed a correct solution with engram because it copies only one of two files; the run stays
+counted as failed. The hook printed 4.3 notes per prompt and was never silent. Part B, cost: a curator run on a session with a missed
+decision read about 105,000 tokens from the cache (no notes) or 122,000 (120 notes), on average less than the session it worked on.
 
 ## What is measured
 
@@ -120,10 +146,15 @@ Needs Docker, Python 3.11+, `uv`, and the embedding model in the Hugging Face ca
 python bench/value/run.py build --engram COMMIT                   # image of the engram version under test
 python bench/value/run.py check                                   # every task: naive fails, informed passes
 python bench/value/selftest.py                                    # admission and verdict logic
-python bench/value/run.py run bench/value/plans/pilot.json --out /path/outside/the/repo --stub    # no model, no credential
-CLAUDE_CODE_OAUTH_TOKEN=... python bench/value/run.py run bench/value/plans/pilot.json --out /path/outside/the/repo
-python bench/value/analyze.py /path/outside/the/repo/results.jsonl
+# a trial without model and credential: three cells
+python bench/value/run.py run bench/value/plans/block1-a.json --engram COMMIT --out /path/outside/the/repo/trial --stub --limit 3
+# the scored runs; CLAUDE_CODE_OAUTH_TOKEN must be in the environment
+python bench/value/run.py run bench/value/plans/block1-a.json --engram COMMIT --out /path/outside/the/repo/a
+python bench/value/run.py run bench/value/plans/part-b.json --engram COMMIT --out /path/outside/the/repo/b --max-sessions 90 --max-read 20000000
+python bench/value/analyze.py --level 99 /path/outside/the/repo/a/results.jsonl
 ```
+
+The plans of the pilots, the screening and the note sessions are kept as a record. Some name a task that was removed since.
 
 The runner resumes: it skips every run that already has a counted result. Each run gets a new container, home directory and
 copy of the project. The agent's container reaches `api.anthropic.com` through a proxy and nothing else; the checker runs
