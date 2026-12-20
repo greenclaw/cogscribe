@@ -37,7 +37,8 @@ hook found nothing or was late counts, and the table says how often recall print
 ## The verdict rule, fixed before the first scored run
 
 Two comparisons are judged, each on its own: C2 against C1 on the long index (part A, size L), and C2 against C1 in the whole loop
-(part B). Block 1 has 2 runs per cell and is judged on the 99% interval. A comparison it does not settle may get a third run and
+(part B). Block 1 has 2 runs per cell and is judged on the 99% interval. It runs in two halves, part A first (`plans/block1-a.json`); the
+comparisons are separate, so this changes no rule. Time differences are not quoted from it: the machine is shared. A comparison it does not settle may get a third run and
 is then judged once more at 95%. There is no other look. All other tables are descriptions.
 
 The smallest effect of interest is 15 points of success. With the bootstrap interval over tasks:

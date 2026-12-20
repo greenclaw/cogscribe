@@ -1,0 +1,57 @@
+{
+ "engram": "a4c5e14",
+ "model": "claude-sonnet-5-5",
+ "seed": 20261220,
+ "jobs": 3,
+ "cpus": 4,
+ "timeout_s": 900,
+ "reps": 2,
+ "conds": [
+  "C0",
+  "C1",
+  "C2"
+ ],
+ "c0_reps": 1,
+ "sizes": [
+  "L"
+ ],
+ "part_a": [
+  "ts-atomic-write",
+  "ts-base36-id",
+  "ts-casefold-sort",
+  "ts-config-layer",
+  "ts-crlf-export",
+  "ts-empty-input",
+  "ts-json-sorted",
+  "ts-log-mask",
+  "ts-nfc-count",
+  "ts-quote-shell",
+  "ts-round-money",
+  "ts-stable-sort",
+  "xs-evolve-lease",
+  "xs-join-batch",
+  "ct-class-name",
+  "ct-module-place",
+  "ct-user-notes",
+  "ct-sleeping-clock",
+  "ct-negative-ttl",
+  "ct-disk-form",
+  "ct-speak-up",
+  "ct-next-number",
+  "ct-text-weight",
+  "ct-refusal"
+ ],
+ "harm": [
+  "ts-append-only",
+  "ts-bool-env",
+  "ts-csv-quote",
+  "ts-glob-hidden",
+  "ts-ignore-gen",
+  "ts-natural-order",
+  "ts-schema-additive",
+  "ts-tz-utc"
+ ],
+ "harm_reps": 1,
+ "part_b": [],
+ "embedder": "int8"
+}
