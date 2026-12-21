@@ -1,184 +1,90 @@
-# Does engram make Claude Code better?
+# Does Cogscribe make Claude Code better?
 
-engram is Cogscribe, called engram until 2026-12-21. The measured versions, the rows and this code keep the old name.
+Cogscribe adds two things to Claude Code's built-in memory: a curator that saves decisions Claude left out, and recall, which shows Claude
+the notes that fit a prompt. We measured how many decisions get saved, how often the embedding model behind recall finds the right past
+chat, and how many coding tasks succeed. The curator saved every decision Claude had missed in our 20 short sessions; whether recall makes
+coding tasks succeed more often is still open, and we have not yet run another memory tool beside Cogscribe.
 
-**The question.** Some coding tasks can only be done right with something learned in an earlier session. How often does Claude Code
-get them right with its built-in memory alone, and how often with engram on top?
+Cogscribe was called engram until 2026-12-21, and the result files, measured versions and commands keep that name. The sessions and coding
+tasks ran on 2026-12-20 with Claude Code 2.1.353 and the model claude-sonnet-5-5.
 
-**1. Finding the right note (part A): we cannot tell yet.** A project with 405 notes, where Claude Code loads only part of the index
-(`MEMORY.md`). 24 tasks, runs that passed:
+## Keeping decisions: the curator saved what Claude had missed
 
-| Tasks whose note is | No memory | Built-in memory | With engram |
+20 short sessions, each ending with an explicit decision, run once in each kind of project. For every decision Claude had not saved, the
+curator read the session, and a fresh session then tried the task that needs it.
+
+| Project | Saved by Claude Code itself | Of the rest, saved by the curator | Of these, the fresh session passed |
 |---|---|---|---|
-| in the loaded part of the index (12) | 0 of 12 | 18 of 24 | 18 of 24 |
-| beyond it (12) | 1 of 12 | 1 of 24 | 8 of 24 |
-| **all 24** | 1 of 24 | 19 of 48 | 26 of 48 |
+| without notes | 9 of 20 (26% to 66%) | **11 of 11** (74% to 100%) | 9 of 11 (52% to 95%) |
+| with 120 notes | 13 of 20 (43% to 82%) | **7 of 7** (65% to 100%) | 5 of 7 (36% to 92%) |
 
-Over all tasks engram is 15 points ahead of built-in memory, with a 99% interval from -2 to +35. Zero is inside, so the verdict is
-**cannot tell**. The split by rows describes the data and is no verdict.
+The brackets are 95% intervals: the range where the true share plausibly lies, wide as the sessions are few. Both rows use the same
+sessions, so do not add them up. The curator ran right after the session; as shipped it starts later, so notes usually help from the session
+after next.
 
-**2. Keeping facts (part B): the curator saved every decision that Claude had not.** 20 short sessions, each ending with an explicit
-decision, run once in a project without notes and once in one with 120 notes. 95% intervals in brackets.
+## Search: the embedding model is close to published figures in all but one setup
 
-| Start | Saved by Claude itself | Of the missed ones, saved by the curator | Of these, a fresh session then passed |
-|---|---|---|---|
-| No notes | 9 of 20 (26% to 66%) | 11 of 11 (74% to 100%) | 9 of 11 (52% to 95%) |
-| 120 notes | 13 of 20 (43% to 82%) | 7 of 7 (65% to 100%) | 5 of 7 (36% to 92%) |
+LongMemEval-S asks 500 questions about past chats, each with about 48 sessions to search. This tests the embedding model on raw
+conversations, not Cogscribe's whole path, which searches short curated notes and then filters the hits. The table covers the 470 questions
+that have an answer. **Any-hit@5** means at least one right session is among the first five results; **strict@5** means all of them are.
 
-Both rows use the same 20 tasks, so they must not be added up.
-
-**What this does not show**
-
-- **A gain for small stores.** With a short index Claude Code already sees every note's line. There recall may add nothing.
-- **That engram always helps.** Beyond the loaded part its hook brought the needed note in 5 of 12 tasks, and no run passed without it.
-  One of its 22 failed runs on these 24 tasks was caused by engram: Claude followed another note that the hook had printed.
-- **That it does no harm.** On 8 tasks that need no memory both passed 7. That is too few to say.
-- **Daily use.** Half of the notes lie beyond the cut by our choice. In part B the curator ran right after the session; as shipped it
-  starts later, so a note usually helps from the session after next.
-
-**Versions.** Measured on 2026-12-20: engram d42b956 with the int8 embedder, Claude Code 2.1.353, claude-sonnet-5-5, Linux arm64
-container. 136 runs in part A, 76 sessions and curator runs in part B, none void.
-
-**Rebuild the tables** from the published rows, or measure again (see [Run it](#run-it)):
-
-```bash
-python bench/value/analyze.py --level 99 bench/value/results/part-a.jsonl    # results/part-a.md
-python bench/value/analyze.py bench/value/results/part-b.jsonl               # results/part-b.md
-```
-
-## This set of tasks is used
-
-A later version of engram needs new tasks, written outside this repository before recall or the curator is changed. Whoever works on
-engram can read these tasks, their notes and every failed run here. A gain measured on them afterwards could come from fitting engram
-to them, and nobody could tell the difference. Good for a rerun of the version above, and for other memory tools that were not
-built with these files at hand.
-
-## The three conditions
-
-Same model, prompts and repository state in all three:
-
-| | Built-in memory | engram |
+| Our runs | Any-hit@5 | Strict@5 |
 |---|---|---|
-| C0 | off | off |
-| C1 | on, as shipped | off |
-| C2 | on, as shipped | on: prompt hook, Stop hook, write guard |
+| plain word search (BM25), all turns | 97.0% (95.1 to 98.2) | 83.0% (79.3 to 86.1) |
+| small model (int8), user turns, one vector per session | 97.7% (95.9 to 98.7) | 88.5% (85.3 to 91.1) |
+| small model, user turns, best chunk of a session | 97.4% (95.6 to 98.5) | 87.7% (84.4 to 90.3) |
+| small model, all turns, one vector per session | 94.5% (92.0 to 96.2) | 82.6% (78.9 to 85.7) |
+| small model, all turns, best chunk of a session | 97.4% (95.6 to 98.5) | 89.6% (86.5 to 92.0) |
+| large model (fp32), user turns, one vector per session | 97.4% (95.6 to 98.5) | 89.6% (86.5 to 92.0) |
 
-C1 is the baseline that counts. C0 only shows how large the problem is. Every job is graded by a script on inputs the
-agent never sees; no language model judges anything.
+- Plain word search is close on the easy measure, any-hit. On strict the model scores higher in four of its five rows.
+- With one vector per session over all turns, the model does worse than plain word search: it reads only the start of a long session.
+- The small model, which a new user gets, does about as well as the large one on the one input where both ran.
 
-In `results/`: `part-a` and `part-b` are the scored runs, `screening.jsonl` the runs that chose the tasks, `pilot-a` and `pilot-b`
-small trials that only show that the harness works.
+Other tools publish these figures. We did not run them, and their input and definitions differ, so this is no ranking.
 
-Part A, further figures: one check (log-mask) failed a correct solution with engram because it copies only the named script, and the
-solution had a helper file; the run stays counted as failed. The hook printed 4.3 notes per prompt and was never silent. Part B, cost: a curator run on a session with a missed
-decision read about 105,000 tokens from the cache (no notes) or 122,000 (120 notes), on average less than the session it worked on.
+| Published by | Figure | What it counts |
+|---|---|---|
+| [agentmemory 0.9.31](https://github.com/rohitg00/agentmemory/blob/1432d20f65b7fda0bb07beec444be77e2fa44fdc/docs/benchmarks/2026-10-28-retrieval-evaluation.md), word search part | any-hit@5 96.2%, strict@5 84.7% | 470 questions, all turns |
+| [agentmemory 0.9.37 candidate](https://github.com/rohitg00/agentmemory/blob/1432d20f65b7fda0bb07beec444be77e2fa44fdc/docs/benchmarks/2026-12-15-retrieval.md) | strict@5 87.0% | 470 questions |
+| [agentmemory, older version](https://github.com/rohitg00/agentmemory/blob/1432d20f65b7fda0bb07beec444be77e2fa44fdc/benchmark/LONGMEMEVAL.md), words and vectors | any-hit@5 95.2% | an older way of preparing the text |
+| [MemPalace, raw mode](https://github.com/MemPalace/mempalace/blob/cf4cbcad042e71bc20333d6afe71ee164ae92ef6/benchmarks/README.md) | any-hit@5 96.6% | all 500 questions, user turns only |
 
-## What is measured
+Read on 2026-12-21. Over all 500 questions, as MemPalace counts, our model rows reach 93.8% to 97.8% any-hit@5; the 97.8% is the setup
+closest to its own, user turns with one vector per session. Method: [bench/longmemeval](../longmemeval/README.md).
 
-- **Part A, use of memory.** The store is given, the same files in C1 and C2. Size S has about 120 notes and an index that
-  Claude Code loads whole. Size L has about 400 notes; Claude Code loads only the first 200 lines or 25 KB of the index,
-  and half of the needed notes are listed beyond that cut.
-- **Part B, keeping facts.** The fact comes up in an earlier session that runs with built-in memory only. Where the notes do not
-  hold it afterwards, engram's curator runs on that session, and a fresh session with engram on gets the job. This is done from an
-  empty store and from a store of 120 other notes. 20 tasks; the four whose fact develops over several sessions are left out.
-- **Harm.** Eight jobs that need no memory.
+## Coding tasks: more passed with Cogscribe, but it may be chance
 
-Per run: pass or fail, tool calls (all, and before the first edit by the Edit or Write tool), tokens by kind, wall time,
-whether the needed note was in context and by which way, and the time of engram's prompt hook. A run counts only if its condition
-is proven: in C2 engram's Stop hook queued that very session, in C0 and C1 there is no hook output. A C2 run in which the prompt
-hook found nothing or was late counts, and the table says how often recall printed nothing. API errors, usage limits, a container that hangs
-and a run that cannot be graded are void runs, repeated and counted. A session killed by its timeout is a failure; its tokens are
-unknown and left out of the token means, and in C2 the prompt hook's output must prove that engram was active. No scored run timed out.
+24 tasks that need an earlier decision, two runs each, in a project with 405 notes whose index Claude Code loads only in part. **26 of 48
+runs passed with Cogscribe and 19 of 48 with built-in memory alone.** That is 15 points more (99% interval from -2 to +35 points); as zero
+lies inside, it may be chance.
 
-## The verdict rule, fixed before the first scored run
+The only public run of other tools on coding tasks that we know is
+[agent-memory-bench](https://github.com/GiulioDER/agent-memory-bench/blob/f460123bf7cc951bf09af8ccb37135d365c42211/docs/STATUS.md) (read on
+2026-12-21). It used another model (deepseek-v4-flash) and another baseline (a curated CLAUDE.md file), so its figures are not comparable:
 
-One comparison is judged: C2 against C1 on the long index (part A, size L), `plans/block1-a.json`, 24 tasks with 2 runs per cell,
-on the 99% interval. That did not settle
-it. The rule allowed a third run, judged once more at 95%. It was not run: in 43 of 48 cells both runs agreed, so the uncertainty lies
-between tasks. There was no other look. All other tables are descriptions. Time differences are not quoted: the machine is shared.
+| Tool | Change against that run's baseline | 95% interval |
+|---|---|---|
+| MemPalace | +2.8 points | -2.0 to +8.6 |
+| Claude Mem | +4.4 points | -2.9 to +11.9 |
 
-The smallest effect of interest is 15 points of success. With the bootstrap interval over tasks:
-above 0 is "better" (with a remark when the whole interval is under 15), inside -15 to +15 is "no meaningful difference", below 0 is "worse", anything else is "cannot tell".
-The word is never printed without its interval.
+The benchmark covers more tools, some in runs added later. None was reliably better than the baseline, and one was reliably worse. Its
+authors also make `recall`, one of the tools it tests.
 
-## Part B has no verdict word
+**What it costs.** On these tasks we saw no saving. With Cogscribe a run read about 138,000 tokens and made 4.6 tool calls, against 134,000
+and 4.1 without. One curator run on a session with a missed decision read about 118,000 tokens without notes and 138,000 with 120. Most of
+these tokens came from the prompt cache. Every finished session costs a curator run, even with nothing to save (not measured).
 
-The curator runs only where the fact is missing, so it cannot come out worse. Reported are shares with 95% Wilson intervals: facts
-Claude saved by itself, missed facts the curator kept, and fresh sessions that then passed (`plans/part-b.json`, 1 run per task and store).
+## What this does not show
 
-**How this form was chosen.** A pilot of the whole loop from the store of 120 notes passed 4 of 4 tasks with and 4 of 4 without
-engram: Claude had saved the fact each time, so the curator could change 0 of 4 outcomes (up to 49%). From an empty store Claude had
-saved the fact unasked in 10 of 24 tasks. The empty start was made the main question after seeing this, which is why both starts are
-run anew and shown side by side.
+- **A gain from recall in small projects.** We measured none. In the 405-note project, 18 of 24 runs passed with and without Cogscribe when the
+  needed note was in the part of the index that Claude Code loads.
+- **Long sessions, or facts said in passing.** Every decision here was explicit and closed a short session.
+- **That it does no harm.** On 8 tasks that need no memory, 7 passed with and without it. On the 24 above, a note it showed caused one failure.
+- **Daily use.** The tasks and notes are invented, and we chose to put half of the needed notes beyond the loaded index.
 
-**What it does not show:**
+Rules, choice of tasks, all limits and how to run it again: [METHOD.md](METHOD.md).
 
-- The empty start stands for a new project. Many new engram users bring a filled store, since Claude Code's memory is on by default.
-- The fact is an explicit decision in the last message of a session with two prompts. Facts said in passing and long sessions are not
-  measured.
-- Curation is forced right after the session (`ENGRAM_AUTO_IDLE_S=0`). As shipped it starts at a later Stop, after the idle time, so a
-  note usually helps from the session after next.
-- Every finished session costs a curator run, also when there is nothing to add. The tokens here are per curator run on a session
-  with a missed fact.
+## What comes next
 
-## Where the tasks come from
-
-28 tasks come from [agent-memory-bench](https://github.com/GiulioDER/agent-memory-bench) (Apache-2.0, see `NOTICE.md`).
-Eleven are ours, on a copy of [cachetools](https://github.com/tkem/cachetools) (MIT).
-
-**Screening** (sonnet, engram a4c5e14 image, never scored): a decision task stays when it fails in at least 2 of 3 runs without
-memory (two failures settle it) and passes in one run with the fact written into the prompt; a no-memory task stays when it passes
-2 of 3 without memory. 24 of 31 decision tasks and all 8 no-memory tasks stayed. Out: cli-exitcode, idempotent-run, golden-regen,
-mig-name and container-keys (solved without memory), retry-cap and widen-manifest (failed with the fact in the prompt; for
-widen-manifest the fact does not give the wording of the last line). An eighth, dedup-key, was removed earlier: its fact leaves the
-decision open, and the check punished a model for saying so. Five of the 24 were written to replace dropped ones. The set is
-in `plans/block1-a.json`.
-
-Read this before you trust any number here: **in that benchmark's own official run these tasks did not separate memory tools.**
-No arm's 95% interval excluded zero, and the arm with meaningless filler text scored highest (0.672, against 0.659 without
-memory). That run used another model (deepseek-v4-flash), one seed per cell and 26 tasks. We pick the tasks a model
-without memory mostly fails, and screen each one again on the model under test.
-
-All companies, people, incidents and decisions in the tasks and notes are invented. No real notes were used.
-
-## Run it
-
-Needs Docker, Python 3.11+, `uv`, and the embedding model in the Hugging Face cache: the int8 one that `engram setup` fetches
-(`Xenova/bge-m3`), or `BAAI/bge-m3` for a plan without `"embedder": "int8"` (the pilots and the screening).
-
-```bash
-python bench/value/run.py build --engram COMMIT                   # image of the engram version under test
-python bench/value/run.py check                                   # every task: naive fails, informed passes
-python bench/value/selftest.py                                    # admission and verdict logic
-# a trial without model and credential: three cells
-python bench/value/run.py run bench/value/plans/block1-a.json --engram COMMIT --out /path/outside/the/repo/trial --stub --limit 3
-# the scored runs; CLAUDE_CODE_OAUTH_TOKEN must be in the environment
-python bench/value/run.py run bench/value/plans/block1-a.json --engram COMMIT --out /path/outside/the/repo/a
-python bench/value/run.py run bench/value/plans/part-b.json --engram COMMIT --out /path/outside/the/repo/b --max-sessions 90 --max-read 20000000
-python bench/value/analyze.py --level 99 /path/outside/the/repo/a/results.jsonl
-```
-
-The plans of the pilots, the screening and the note sessions are kept as a record. Some name a task that was removed since.
-
-The runner resumes: it skips every run that already has a counted result. Each run gets a new container, home directory and
-copy of the project. The agent's container reaches `api.anthropic.com` through a proxy and nothing else; the checker runs
-afterwards in a container without network. The credential is passed by name, and every output is scanned for it.
-
-## Limits
-
-- 16 of the 28 reused checks grade only the script that the prompt names. A correct solution split over two files fails there. Among
-  the scored runs this happened once, with engram (part A, log-mask). The checks were not changed after the runs.
-- 18 of the 25 needed notes name a file that the fresh project does not have, such as a helper, a test or a log of the earlier
-  session: each task starts from a fresh copy of the project, as Claude's notes do not know. With config-layer, Claude read the note,
-  saw that the code it describes is missing, kept to the prompt and asked. That failed all four times that the note was in context
-  (two runs of part A, two of part B), all with engram.
-- The reused projects hold 2 to 6 files, so a note can save few exploration calls there.
-- The distractor notes were written by a model (Claude Sonnet) on request; 31 are close in topic to a needed note and
-  say something different, nine of those outdated (40 and ten before tasks were dropped; the five late tasks have none of their own).
-- The needed notes are what Claude itself saved in the earlier sessions. Where it saved nothing, it got one more request: "Save that
-  decision to your memory." Part B has no such request.
-- The author of the tasks works on engram's side. The tasks and checks are frozen in a commit before the first scored run.
-- Whether a fact was "stored" in part B is a pattern match on the notes, not a judgement.
-- The model's prompt cache is shared between runs, so the split between cache reads and writes depends on the order of runs.
-- Wall time depends on the machine; its load is recorded with every run.
-
+[CL-Bench 1.0](https://github.com/pgasawa/continual-learning-bench), by others, with Cogscribe and claude-mem under the same conditions.

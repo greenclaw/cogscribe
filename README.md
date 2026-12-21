@@ -23,7 +23,8 @@ The same 20 short sessions, each ending with an explicit decision, run once in e
 
 Same sessions in both rows, so do not add them up. The curator ran right after the session; as shipped it starts later,
 so a note usually helps from the session after next. A saved note is not yet a solved task: with the curator's note, a fresh
-session then passed the task in 9 of 11 and 5 of 7 cases. Method and limits: [`bench/value`](bench/value/README.md).
+session then passed the task in 9 of 11 and 5 of 7 cases. All results, with the published figures of other memory tools:
+[`bench/value`](bench/value/README.md); method and limits: [`METHOD.md`](bench/value/METHOD.md).
 
 Recall is not proven yet. In a project with 405 notes, whose index Claude Code loads only in part, 26 of 48 runs passed with
 Cogscribe and 19 of 48 with built-in memory alone; this may still be chance (99% interval -2 to +35 points). If Claude Code
@@ -298,6 +299,7 @@ A few design notes:
 | `bench_curate.py` (hard set) | same 100/100/0 over 5 runs; confidence calibration τ=0.770, coverage 95% | confusable neighbors, value-change-vs-contradiction boundaries, cross-lingual; risk 0/60 is an upper bound (≲5% at 95% CI), not a measurement; τ gates nothing since 2026-12-17 |
 | `bench_precision.py` | 400 made-up notes, half of them beyond the index cut: the unseen note prints for 20 of 20 prompts (16 under the previous rule), and 16 of 20 off-topic prompts stay silent (3 before) | synthetic, 20 prompts per kind; a prompt about a note already in the loaded index prints that note for none of 20, by design, but still 1.8 lines about other notes (3.0 before, with the right note for 19 of 20); on the coding tasks of `bench/value` the hook found the needed note beyond the index cut in 5 of 12 tasks; the int8 model gives the same counts for unseen notes and off-topic prompts on Apple silicon, Linux arm64 and emulated x86_64 |
 | real prompts (data not published) | 20% of printed note lines are relevant (95% interval 8 to 33), at 0.4 lines per prompt; before, 10% (6 to 13) at 3.0 lines. No note line on 75% of the prompts no note helps, and no line at all, `[rejected]` ones included, on 43% of the prompts nothing helps; before, 0% for both. With the int8 model of new installs: 19%, 77% and 40% | relevance as graded by an LLM judge, not proof that a line changed the answer; 136 held-out prompts from one owner's projects, used a second time, so slightly optimistic; notes graded in their current text, often edited after the prompt; the 20% leaves out `[rejected]` lines, of which about 5% are relevant |
+| [`bench/longmemeval`](bench/longmemeval/README.md) | a right session among the first five for 97.4% to 97.7% of 470 questions with the int8 model on user turns; plain word search 97.0% | the embedding model on raw public chats, not Cogscribe's whole path; with one vector per session over all turns it falls to 94.5% |
 | `bench_quality.py` | confusables p@1 88%, negation 100%, exact-keyword 100%, RU↔EN 100%; 112-note store recalls identically to 12 notes | small n per dimension (4–12); the p@1 misses trace to scoring weights, not retrieval; one off-topic leak at cosine 0.374, inside the known 0.37–0.45 overlap band |
 
 ## Docs
