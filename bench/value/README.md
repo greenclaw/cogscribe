@@ -38,7 +38,7 @@ of them are. Brackets are 95% intervals.
 | small model, all turns, best chunk of a session | 97.4% (95.6 to 98.5) | 89.6% (86.5 to 92.0) |
 | large model (fp32), user turns, one vector per session | 97.4% (95.6 to 98.5) | 89.6% (86.5 to 92.0) |
 
-- Plain word search is close on the easy measure, any-hit. The model's lead shows on strict.
+- Plain word search is close on the easy measure, any-hit. On strict the model scores higher in four of its five rows.
 - With one vector per session over all turns, the model does worse than plain word search: it reads only the start of a long session.
 - The small model, which a new user gets, does about as well as the large one on the one input where both ran.
 
