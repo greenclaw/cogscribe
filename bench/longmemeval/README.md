@@ -11,6 +11,27 @@ Each question searches only its own sessions (about 48). **any-hit@k**: at least
 k. **strict@k**: all of them are.
 
 <!-- tables -->
+**470 answerable questions** (share, count, 95% Wilson interval in percent)
+
+| Configuration | any-hit@5 | any-hit@10 | strict@5 | strict@10 |
+|---|---|---|---|---|
+| BM25, all turns, one document per session | 97.0% (456/470; 95.1-98.2) | 98.1% (461/470; 96.4-99.0) | 83.0% (390/470; 79.3-86.1) | 90.2% (424/470; 87.2-92.6) |
+| bge-m3 int8, user turns, one vector | 97.7% (459/470; 95.9-98.7) | 99.4% (467/470; 98.1-99.8) | 88.5% (416/470; 85.3-91.1) | 97.4% (458/470; 95.6-98.5) |
+| bge-m3 int8, user turns, best chunk | 97.4% (458/470; 95.6-98.5) | 99.4% (467/470; 98.1-99.8) | 87.7% (412/470; 84.4-90.3) | 97.2% (457/470; 95.3-98.4) |
+| bge-m3 int8, all turns, one vector | 94.5% (444/470; 92.0-96.2) | 97.4% (458/470; 95.6-98.5) | 82.6% (388/470; 78.9-85.7) | 91.7% (431/470; 88.9-93.9) |
+| bge-m3 int8, all turns, best chunk | 97.4% (458/470; 95.6-98.5) | 99.1% (466/470; 97.8-99.7) | 89.6% (421/470; 86.5-92.0) | 96.4% (453/470; 94.3-97.7) |
+| bge-m3 fp32, user turns, one vector | 97.4% (458/470; 95.6-98.5) | 99.6% (468/470; 98.5-99.9) | 89.6% (421/470; 86.5-92.0) | 98.1% (461/470; 96.4-99.0) |
+
+**All 500 questions** (the 30 `_abs` ones scored against their listed sessions, as MemPalace does)
+
+| Configuration | any-hit@5 | any-hit@10 |
+|---|---|---|
+| BM25, all turns, one document per session | 97.0% (485/500; 95.1-98.2) | 98.2% (491/500; 96.6-99.1) |
+| bge-m3 int8, user turns, one vector | 97.8% (489/500; 96.1-98.8) | 99.4% (497/500; 98.3-99.8) |
+| bge-m3 int8, user turns, best chunk | 97.6% (488/500; 95.9-98.6) | 99.4% (497/500; 98.3-99.8) |
+| bge-m3 int8, all turns, one vector | 93.8% (469/500; 91.3-95.6) | 97.2% (486/500; 95.4-98.3) |
+| bge-m3 int8, all turns, best chunk | 97.4% (487/500; 95.6-98.5) | 99.2% (496/500; 98.0-99.7) |
+| bge-m3 fp32, user turns, one vector | 97.6% (488/500; 95.9-98.6) | 99.6% (498/500; 98.6-99.9) |
 <!-- /tables -->
 
 ## Published figures
@@ -43,6 +64,8 @@ against 84.7%). The two differ in tokenizer, stemming and dates, so they need no
   before the first scored run and not tuned.
 - **BM25:** Okapi, k1 = 1.2, b = 0.75, lowercased runs of letters and digits; no stemming, no stop words.
 - A session id listed twice in one question counts once, at its best score.
+- **fp32:** run only for the better int8 row of each input, judged by any-hit@5 (470 questions). For user turns that is one
+  vector (97.7% against 97.4% for best chunk; strict@5 agrees).
 - **Vectors:** `engram.embed`, CPU, 8 threads. int8 embeds every text alone; fp32 in batches of 32.
 
 ## Run it

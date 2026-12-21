@@ -220,6 +220,7 @@ class Vectors:
         """Cache the vectors of texts; saved batch by batch, so a stopped run continues. Returns seconds spent."""
         todo = sorted(self.missing(texts), key=len)  # fp32 pads a batch to its longest text
         start = last = time.monotonic()
+        chars, done = sum(map(len, todo)), 0  # shortest first, so the share of texts overstates progress
         step = max(self.batch, 1)
         for i in range(0, len(todo), step):
             part = todo[i:i + step]
@@ -227,9 +228,11 @@ class Vectors:
             with self.db:
                 self.db.executemany("INSERT OR REPLACE INTO v VALUES (?, ?)",
                                     [(self._k(t), v.tobytes()) for t, v in zip(part, vecs)])
+            done += sum(map(len, part))
             if label and time.monotonic() - last > 60:
                 last = time.monotonic()
-                print(f"  {label}: {i + len(part)}/{len(todo)} texts, {(last - start) / 60:.0f} min", flush=True)
+                print(f"  {label}: {i + len(part)}/{len(todo)} texts, {done}/{chars} chars, "
+                      f"{(last - start) / 60:.0f} min", flush=True)
         return time.monotonic() - start
 
     def get(self, texts: list[str]):
