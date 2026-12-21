@@ -85,6 +85,6 @@ these tokens came from the prompt cache. Every finished session costs a curator 
 
 Rules, choice of tasks, all limits and how to run it again: [METHOD.md](METHOD.md).
 
-## What comes next
+## A benchmark by others
 
-[CL-Bench 1.0](https://github.com/pgasawa/continual-learning-bench), by others, with Cogscribe and claude-mem under the same conditions.
+In one pass of 40 questions of [CL-Bench 1.0](https://github.com/pgasawa/continual-learning-bench), Cogscribe's curator changed notes after 2 of them and after none past the schema change, because the benchmark tells Claude to keep notes itself. No other tool was run on it beyond a check of 3 questions. The method and the rows are in [bench/clbench](../clbench/README.md). A comparison with other tools needs tasks in which Claude is not told to save.
