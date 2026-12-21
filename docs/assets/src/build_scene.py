@@ -9,7 +9,7 @@ see docs/assets/NOTICE). The SVG embeds a woff2 subset as base64, because an SVG
 byte-identical.
 
 An isometric steam-power pixel scene (drawn at half resolution and scaled x2, 2:1 iso grid) of
-engram at work: a prompt enters through a pipe, the recall valve draws the closest notes out of the
+Cogscribe at work: a prompt enters through a pipe, the recall valve draws the closest notes out of the
 brass memory tank (markdown notes under git) and sends them to the agent; the check-note safety
 valve refuses one malformed note at write time; the curator boiler turns the finished session into
 a diff stamped ADD / UPDATE / INVALIDATE that the ledger gear commits to git; the sweep gauge
@@ -398,13 +398,13 @@ def build(name):
     css = (FONT + lcss + css_base
            # static end frame by default; the loop runs only when the viewer has not asked for reduced motion
            + "@media (prefers-reduced-motion:no-preference){" + css_anim + "}")
-    desc = ("Engram as a steam-power machine: a prompt enters through a pipe, the recall valve draws the closest "
+    desc = ("Cogscribe as a steam-power machine: a prompt enters through a pipe, the recall valve draws the closest "
             "markdown notes from the brass memory tank, which is kept under git, and sends them to the agent; "
             "the check-note safety valve refuses one malformed note at write time; the curator boiler turns the "
             "finished session into a diff stamped ADD, UPDATE and INVALIDATE that the ledger gear commits to git; "
             "the sweep gauge whistles at one stale note, which is invalidated: dimmed and kept in the tank.")
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-labelledby="t d">'
-            f'<title id="t">How engram recalls, guards and curates agent memory</title><desc id="d">{escape(desc)}</desc>'
+            f'<title id="t">How Cogscribe recalls, guards and curates agent memory</title><desc id="d">{escape(desc)}</desc>'
             f'<style>{css}</style><defs>{defs}</defs><rect width="{W}" height="{H}" fill="{c["bg"]}"/>'
             f'<g transform="scale(2)" shape-rendering="crispEdges" stroke-width="1">{sc}</g>{labs}</svg>\n')
 

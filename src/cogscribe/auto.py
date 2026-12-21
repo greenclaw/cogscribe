@@ -1,17 +1,17 @@
-"""Automatic curation: `engram curate auto` drains a store's queued sessions with a headless Claude curator.
+"""Automatic curation: `cogscribe curate auto` drains a store's queued sessions with a headless Claude curator.
 
-The Stop hook (`engram pending add`) calls maybe_spawn(), which starts one detached run when a queued session, the
+The Stop hook (`cogscribe pending add`) calls maybe_spawn(), which starts one detached run when a queued session, the
 current one included, has enough to read or is unreadable (the run records it), the store's last run is older than
-ENGRAM_AUTO_INTERVAL_S and no run holds a lock. A session has enough to read when it is idle with any unread text, or
-live with ENGRAM_AUTO_MIN_CHARS of unread settled text (older than ENGRAM_AUTO_IDLE_S), so one that never ends is
+COGSCRIBE_AUTO_INTERVAL_S and no run holds a lock. A session has enough to read when it is idle with any unread text, or
+live with COGSCRIBE_AUTO_MIN_CHARS of unread settled text (older than COGSCRIBE_AUTO_IDLE_S), so one that never ends is
 curated too.
 A run (run()): per-store and machine-wide locks (one curator at a time; the Max quota is shared with interactive
-sessions) -> queue hygiene (missing transcripts and entries older than ENGRAM_AUTO_MAX_AGE_S are dropped) -> one extract
-(transcript.py) per selected session, from where the last run stopped, ENGRAM_AUTO_MAX_CHARS in all -> fix-links -> one
-`claude -p` with the packaged engram-curate skill in a temp cwd outside any repo -> the offset in curated.json
+sessions) -> queue hygiene (missing transcripts and entries older than COGSCRIBE_AUTO_MAX_AGE_S are dropped) -> one extract
+(transcript.py) per selected session, from where the last run stopped, COGSCRIBE_AUTO_MAX_CHARS in all -> fix-links -> one
+`claude -p` with the packaged cogscribe-curate skill in a temp cwd outside any repo -> the offset in curated.json
 (pending.py) moves past each part whose session the curator cleared; an uncleared part is given again, GIVE_UP times at
-most. Every failure lands in ERROR_FILE, which `engram hook` shows as "engram: auto-curation is OFF - ..." on every
-prompt in that store; a later successful run removes it. The curator's own sessions carry ENGRAM_CURATOR=1, which makes
+most. Every failure lands in ERROR_FILE, which `cogscribe hook` shows as "cogscribe: auto-curation is OFF - ..." on every
+prompt in that store; a later successful run removes it. The curator's own sessions carry COGSCRIBE_CURATOR=1, which makes
 their Stop hook skip the enqueue and the trigger (no recursion).
 """
 from __future__ import annotations
@@ -30,28 +30,30 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-from engram import journal, pending, transcript
+from cogscribe import journal, pending, transcript
+from cogscribe.state import state_dir
 
 # The knobs (env, read at use): name -> (default, meaning). The one place the defaults live; --help lists them.
 KNOBS = {
-    "ENGRAM_AUTO_IDLE_S": (1800, "text this old is settled; a transcript unchanged this long is settled whole"),
-    "ENGRAM_AUTO_MAX_AGE_S": (172800, "queued entries older than this are dropped, never curated"),
-    "ENGRAM_AUTO_BATCH": (5, "sessions per run at most"),
-    "ENGRAM_AUTO_MIN_CHARS": (20000, "a session still in use is read once it has this much settled unread text"),
-    "ENGRAM_AUTO_MAX_CHARS": (400000, "characters of session text per run at most; the rest waits for the next run"),
-    "ENGRAM_AUTO_INTERVAL_S": (3600, "the Stop hook starts a run in a store at most this often"),
-    "ENGRAM_AUTO_TIMEOUT_S": (1800, "a curator run is killed after this long"),
-    "ENGRAM_AUTO_MAX_TURNS": (80, "claude --max-turns of the curator"),
-    "ENGRAM_CURATOR_MODEL": ("sonnet", "claude --model of the curator"),
+    "COGSCRIBE_AUTO_IDLE_S": (1800, "text this old is settled; a transcript unchanged this long is settled whole"),
+    "COGSCRIBE_AUTO_MAX_AGE_S": (172800, "queued entries older than this are dropped, never curated"),
+    "COGSCRIBE_AUTO_BATCH": (5, "sessions per run at most"),
+    "COGSCRIBE_AUTO_MIN_CHARS": (20000, "a session still in use is read once it has this much settled unread text"),
+    "COGSCRIBE_AUTO_MAX_CHARS": (400000, "characters of session text per run at most; the rest waits for the next run"),
+    "COGSCRIBE_AUTO_INTERVAL_S": (3600, "the Stop hook starts a run in a store at most this often"),
+    "COGSCRIBE_AUTO_TIMEOUT_S": (1800, "a curator run is killed after this long"),
+    "COGSCRIBE_AUTO_MAX_TURNS": (80, "claude --max-turns of the curator"),
+    "COGSCRIBE_CURATOR_MODEL": ("sonnet", "claude --model of the curator"),
 }
 GIVE_UP = 2  # a part the curator failed to clear this many times is skipped
-ERROR_FILE = ".engram/auto-error"  # the last run's failure; removed by a later successful run
-LAST_FILE = ".engram/auto-last"  # UTC start time of the last run; its mtime paces the trigger
-LOG_FILE = ".engram/auto.log"
+# in the state directory (state.py):
+ERROR_FILE = "auto-error"  # the last run's failure; removed by a later successful run
+LAST_FILE = "auto-last"  # UTC start time of the last run; its mtime paces the trigger
+LOG_FILE = "auto.log"
 LOG_TAIL = 20_000  # bytes of Claude's output kept per run
 LOG_MAX = 200_000  # the log is trimmed to its last this many bytes
-STORE_LOCK = ".engram/auto.lock"
-MACHINE_LOCK = "~/.cache/engram/auto.lock"
+STORE_LOCK = "auto.lock"  # in the state directory
+MACHINE_LOCK = "~/.cache/cogscribe/auto.lock"
 DRAIN_S = 10  # after a kill, read the curator's pipes this long at most (an orphan in its own session keeps them open)
 # the owner's session identity must not reach the curator: agent-deck's hook-handler would report the curator's
 # SessionStart/Stop as the owner's session, and Claude Code's session/messaging variables belong to that session too
@@ -66,7 +68,7 @@ IDS_SHOWN = 3  # ids named per list in auto-error (auto.log names them all)
 NOT_JSON = "not-json"  # the reason of a run whose only failure is lines it could not parse
 GAVE_UP = "gave up on"  # the list of parts skipped for good, named in full as long as it fits
 TOOLS = "Read,Grep,Glob,Edit,Write,Bash"
-ALLOWED = ["Read", "Grep", "Glob", "Edit", "Write", "Bash(engram:*)"]
+ALLOWED = ["Read", "Grep", "Glob", "Edit", "Write", "Bash(cogscribe:*)"]
 
 
 def knob(name: str):
@@ -101,11 +103,11 @@ class Given(NamedTuple):
 
 def triage(q: dict, progress: dict, now: float):
     """(missing, over-age, read, ready, unreadable) of a queue by the run's rules: an entry queued more than
-    ENGRAM_AUTO_MAX_AGE_S ago is over-age (no stat); one whose transcript is gone is missing; one that cannot be read
+    COGSCRIBE_AUTO_MAX_AGE_S ago is over-age (no stat); one whose transcript is gone is missing; one that cannot be read
     otherwise (permission, I/O) is unreadable ("<id>: <error>"), kept and skipped; of the rest, an idle one (transcript
-    unchanged for ENGRAM_AUTO_IDLE_S) is ready with any unread text, else read; a live one is ready with
-    ENGRAM_AUTO_MIN_CHARS of unread settled text. Ready ones are Candidates, the oldest unread record first."""
-    max_age, idle_s, min_chars = (knob(f"ENGRAM_AUTO_{k}") for k in ("MAX_AGE_S", "IDLE_S", "MIN_CHARS"))
+    unchanged for COGSCRIBE_AUTO_IDLE_S) is ready with any unread text, else read; a live one is ready with
+    COGSCRIBE_AUTO_MIN_CHARS of unread settled text. Ready ones are Candidates, the oldest unread record first."""
+    max_age, idle_s, min_chars = (knob(f"COGSCRIBE_AUTO_{k}") for k in ("MAX_AGE_S", "IDLE_S", "MIN_CHARS"))
     missing, old, read, ready, unreadable = [], [], [], [], []
     for sid, e in q.items():
         if not isinstance(e, dict) or not e.get("transcript_path"):
@@ -150,13 +152,13 @@ def _unreadable(sid: str, x: OSError) -> str:
 
 
 def child_env() -> dict:
-    """The curator's environment: this one minus the owner's session identity, plus ENGRAM_CURATOR=1. The directory
-    of this interpreter leads PATH (symlinks not resolved: the tool environment's bin holds `engram` too), since a
-    hook that calls engram by absolute path may run with a PATH that lacks it and the curator calls it bare."""
+    """The curator's environment: this one minus the owner's session identity, plus COGSCRIBE_CURATOR=1. The directory
+    of this interpreter leads PATH (symlinks not resolved: the tool environment's bin holds `cogscribe` too), since a
+    hook that calls cogscribe by absolute path may run with a PATH that lacks it and the curator calls it bare."""
     env = {k: v for k, v in os.environ.items()
            if KEEP.match(k) or (k not in SCRUB and not k.startswith(SCRUB_PREFIXES))}
     path = os.pathsep.join(p for p in (os.path.dirname(sys.executable), env.get("PATH")) if p)
-    return {**env, "PATH": path, "ENGRAM_CURATOR": "1"}
+    return {**env, "PATH": path, "COGSCRIBE_CURATOR": "1"}
 
 
 class Terminated(SystemExit):
@@ -187,17 +189,17 @@ def _locks_free(d: Path) -> bool:
 
 
 def maybe_spawn(mem_dir, session_id) -> str:
-    """The Stop hook's trigger: start one detached `engram curate auto` when a queued session (the one that just
+    """The Stop hook's trigger: start one detached `cogscribe curate auto` when a queued session (the one that just
     stopped included, by the same rule: `session_id` changes nothing) is ready to read or is unreadable (the run
-    records it), the last run is older than ENGRAM_AUTO_INTERVAL_S and no run holds a lock.
+    records it), the last run is older than COGSCRIBE_AUTO_INTERVAL_S and no run holds a lock.
     Returns what it did. Never raises; a failure is recorded in ERROR_FILE (and stderr)."""
-    if os.environ.get("ENGRAM_AUTO", "") == "0":
+    if "0" in (os.environ.get("COGSCRIBE_AUTO"), os.environ.get("ENGRAM_AUTO")):  # the old name still switches it off
         return "off"
     d = Path(mem_dir)
     try:
         d = d.resolve()  # the run's cwd is this one, but keep the command self-contained
         try:
-            if time.time() - (d / LAST_FILE).stat().st_mtime < knob("ENGRAM_AUTO_INTERVAL_S"):
+            if time.time() - (state_dir(d) / LAST_FILE).stat().st_mtime < knob("COGSCRIBE_AUTO_INTERVAL_S"):
                 return "recent"
         except FileNotFoundError:
             pass
@@ -206,13 +208,13 @@ def maybe_spawn(mem_dir, session_id) -> str:
             return "nothing"
         if not _locks_free(d):
             return "busy"
-        # -P: no hook-cwd (the session's project) on sys.path, so a project's json.py or engram/ is never imported
-        subprocess.Popen([sys.executable, "-P", "-m", "engram.cli", "curate", "auto", "--dir", str(d)],
+        # -P: no hook-cwd (the session's project) on sys.path, so a project's json.py or cogscribe/ is never imported
+        subprocess.Popen([sys.executable, "-P", "-m", "cogscribe.cli", "curate", "auto", "--dir", str(d)],
                          start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, close_fds=True)
         return "spawned"
     except Exception as e:  # noqa: BLE001 — a Stop hook never raises; the failure shows on the next prompt
-        journal.record_error(d / ERROR_FILE, f"{journal.utc_now()} spawn: {_one_line(e)}"[:300], "auto")
+        journal.record_error(state_dir(d) / ERROR_FILE, f"{journal.utc_now()} spawn: {_one_line(e)}"[:300], "auto")
         return "error"
 
 
@@ -221,7 +223,7 @@ def _one_line(e: BaseException) -> str:
 
 
 def skill_text() -> str:
-    return (Path(__file__).parent / "skills" / "engram-curate" / "SKILL.md").read_text(encoding="utf-8")
+    return (Path(__file__).parent / "skills" / "cogscribe-curate" / "SKILL.md").read_text(encoding="utf-8")
 
 
 def prompt(store: Path, parts: list[tuple[Given, Path]], before: float) -> str:
@@ -229,8 +231,8 @@ def prompt(store: Path, parts: list[tuple[Given, Path]], before: float) -> str:
     ids = [g.c.sid for g, _ in parts]
     sessions = "\n".join(f"  - {g.c.sid}: {f} ({len(g.text)} characters; raw transcript: {g.c.path})" for g, f in parts)
     return (f"{skill_text()}\n\n---\n\n# This run\n\n"
-            "An automatic run (`engram curate auto`): nobody watches this session and nobody answers questions.\n"
-            f"- The store is {store}. Pass `--dir {s}` to every engram command.\n"
+            "An automatic run (`cogscribe curate auto`): nobody watches this session and nobody answers questions.\n"
+            f"- The store is {store}. Pass `--dir {s}` to every cogscribe command.\n"
             "- Curate only these queued sessions (session id: extract file); the live-session part of the skill "
             f"does not apply:\n{sessions}\n"
             "- The extract is the source: the session's user and assistant texts in order, each under a line with its "
@@ -244,17 +246,17 @@ def prompt(store: Path, parts: list[tuple[Given, Path]], before: float) -> str:
             "was decided in it. Earlier parts are curated already; a later part may UPDATE what you save now.\n"
             "- fix-links already ran for this store in this run.\n"
             "- Write the change-set JSON in the current directory (a temp dir), not in the store.\n"
-            "- Bash runs only commands that start with `engram`: run each engram command as its own Bash call, "
-            "starting with `engram`, with the store's absolute path written out (no `cd`, no variables, no `;`, "
+            "- Bash runs only commands that start with `cogscribe`: run each cogscribe command as its own Bash call, "
+            "starting with `cogscribe`, with the store's absolute path written out (no `cd`, no variables, no `;`, "
             "`&&` or pipes); read and search files with the Read, Grep and Glob tools.\n"
             "- In this run Edit and Write cannot touch the store: make every MEMORY.md change of the skill's step 7 "
-            f"with `engram index-line --dir {s} <note file> --line '<line>'` (replaces that note's line, else appends "
-            f"it) or `engram index-line --dir {s} <note file> --drop`, one call per line; <note file> is relative to "
+            f"with `cogscribe index-line --dir {s} <note file> --line '<line>'` (replaces that note's line, else appends "
+            f"it) or `cogscribe index-line --dir {s} <note file> --drop`, one call per line; <note file> is relative to "
             "the store. Quote the line in single quotes and write each apostrophe in it as `'\\''` (backticks stay as they "
             "are).\n"
             "- In this run make the MEMORY.md changes before clearing, whatever order the skill gives. Clear the sessions "
-            "only after `engram curate apply` exited 0 for this batch (run it also when every op is NOOP) AND every "
-            f"`engram index-line` call of the batch exited 0: then run `engram pending clear --dir {s} --before {before:.6f} {' '.join(map(shlex.quote, ids))}` "
+            "only after `cogscribe curate apply` exited 0 for this batch (run it also when every op is NOOP) AND every "
+            f"`cogscribe index-line` call of the batch exited 0: then run `cogscribe pending clear --dir {s} --before {before:.6f} {' '.join(map(shlex.quote, ids))}` "
             "for EVERY selected session you read, including those that yielded only NOOP. If apply or an index-line "
             "call failed and you could not fix it (its message names the fix), clear nothing: the sessions stay queued, "
             "and say why in your final message.\n")
@@ -264,10 +266,10 @@ def _claude(store: Path, parts: list[Given], before: float) -> tuple[int | None,
     """One headless curator: (exit code, None on timeout; stdout; stderr; the parsed JSON result or None)."""
     # the prompt goes on stdin: as an argument, its leading "---" (the skill's frontmatter) reads as an option
     cmd = ["claude", "-p", "--output-format", "json",
-           "--model", knob("ENGRAM_CURATOR_MODEL"), "--max-turns", str(knob("ENGRAM_AUTO_MAX_TURNS")),
+           "--model", knob("COGSCRIBE_CURATOR_MODEL"), "--max-turns", str(knob("COGSCRIBE_AUTO_MAX_TURNS")),
            "--tools", TOOLS, "--allowedTools", *ALLOWED, "--permission-mode", "dontAsk"]
     # a cwd outside any repository: inside the store (its own repo) the owner's session hooks could write notes
-    cwd = tempfile.mkdtemp(prefix="engram-curate-")  # 0700: the extracts are the owner's conversations
+    cwd = tempfile.mkdtemp(prefix="cogscribe-curate-")  # 0700: the extracts are the owner's conversations
     try:
         files = [(g, Path(cwd) / f"session-{i}.txt") for i, g in enumerate(parts, 1)]
         for g, f in files:  # backslashreplace: a transcript may hold half of a surrogate pair
@@ -275,7 +277,7 @@ def _claude(store: Path, parts: list[Given], before: float) -> tuple[int | None,
         proc = subprocess.Popen(cmd, cwd=cwd, env=child_env(), stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         try:
-            out, err = proc.communicate(prompt(store, files, before), timeout=knob("ENGRAM_AUTO_TIMEOUT_S"))
+            out, err = proc.communicate(prompt(store, files, before), timeout=knob("COGSCRIBE_AUTO_TIMEOUT_S"))
             rc = proc.returncode
         except subprocess.TimeoutExpired:
             out, err = _kill(proc)
@@ -321,7 +323,7 @@ class RunFailed(Exception):
 
 
 def run(mem_dir) -> int:
-    """`engram curate auto`: one locked run (busy: exit 0). Every failure, of any kind, is recorded in ERROR_FILE;
+    """`cogscribe curate auto`: one locked run (busy: exit 0). Every failure, of any kind, is recorded in ERROR_FILE;
     returns 1 then."""
     d = Path(mem_dir).resolve()  # the curator runs in a temp dir: its --dir must be absolute
     log: list[str] = []
@@ -333,7 +335,7 @@ def run(mem_dir) -> int:
             if not (mine and machine):
                 print("busy")
                 return 0
-            (d / LAST_FILE).write_text(started + "\n", encoding="utf-8")
+            (state_dir(d) / LAST_FILE).write_text(started + "\n", encoding="utf-8")
             try:
                 ok = _run_locked(d, log, bad)
             finally:
@@ -343,7 +345,7 @@ def run(mem_dir) -> int:
         if bad and reason != NOT_JSON:
             lists.append(("passed unread:", bad))
         line = f"{journal.utc_now()} {reason}: {_message(reason, ' '.join(str(e).split()), lists)}"
-        journal.record_error(d / ERROR_FILE, line, "curate auto")
+        journal.record_error(state_dir(d) / ERROR_FILE, line, "curate auto")
         if isinstance(e, (KeyboardInterrupt, SystemExit)):
             raise
         return 1
@@ -351,13 +353,13 @@ def run(mem_dir) -> int:
         for s, h in old.items():
             signal.signal(s, h)
     if ok:
-        (d / ERROR_FILE).unlink(missing_ok=True)
+        (state_dir(d) / ERROR_FILE).unlink(missing_ok=True)
     return 0
 
 
 def _run_locked(d: Path, log: list[str], bad: list[str]) -> bool:
     """The run body: True when it curated, False when there was nothing to read; raises on any failure."""
-    from engram.curate import fix_links
+    from cogscribe.curate import fix_links
 
     # entries queued after this were re-queued by a new Stop: a clear keeps them (rounded as the prompt prints it)
     before = float(f"{time.time():.6f}")
@@ -370,7 +372,7 @@ def _run_locked(d: Path, log: list[str], bad: list[str]) -> bool:
         progress = {sid: dict(e) for sid, e in at.items()}
     q = pending.load(d)
     missing, old, read, ready, unreadable = triage(q, progress, before)
-    for what, gone in (("a missing transcript", missing), ("queued over ENGRAM_AUTO_MAX_AGE_S ago", old),
+    for what, gone in (("a missing transcript", missing), ("queued over COGSCRIBE_AUTO_MAX_AGE_S ago", old),
                        ("idle and read to its end", read)):
         if gone:
             log.append(f"dropped {len(gone)} queued session(s): {what}")
@@ -424,7 +426,7 @@ def _run_locked(d: Path, log: list[str], bad: list[str]) -> bool:
     lists = [(label, x) for label, x in ((GAVE_UP, gave_up), ("not cleared:", left)) if x]
     log.extend(f"{label} {' '.join(x)}" for label, x in lists)  # every id; auto-error names at most IDS_SHOWN
     if reason:
-        cause = (f"claude killed after {knob('ENGRAM_AUTO_TIMEOUT_S')} s" if rc is None
+        cause = (f"claude killed after {knob('COGSCRIBE_AUTO_TIMEOUT_S')} s" if rc is None
                  else (res or {}).get("result") or err.strip() or out.strip())  # the head: CLI errors lead
         raise RunFailed(reason, str(cause), lists)
     print(f"curated {len(ids)} session(s): {' '.join(ids)}")
@@ -472,10 +474,10 @@ def _range(g: Given) -> str:
 
 def _parts(d: Path, ready: list[Candidate], log: list[str], unreadable: list[str], bad: list[str],
            before: float) -> list[Given]:
-    """The parts of this run: ENGRAM_AUTO_BATCH sessions and ENGRAM_AUTO_MAX_CHARS of text at most. A stretch without
+    """The parts of this run: COGSCRIBE_AUTO_BATCH sessions and COGSCRIBE_AUTO_MAX_CHARS of text at most. A stretch without
     text is passed here, with no Claude call; a transcript that cannot be read now joins `unreadable`, and
     "<id> bytes <from>-<to>: <n> line(s) are no JSON" of each stretch passed with such lines joins `bad`."""
-    limit, batch = knob("ENGRAM_AUTO_MAX_CHARS"), knob("ENGRAM_AUTO_BATCH")
+    limit, batch = knob("COGSCRIBE_AUTO_MAX_CHARS"), knob("COGSCRIBE_AUTO_BATCH")
     parts, room = [], limit
     for c in ready:
         if len(parts) == batch:
@@ -549,7 +551,7 @@ def _advance(d: Path, parts: list[Given], before: float, worked: bool = True) ->
 
 
 def _refuse_nested(d: Path) -> None:
-    from engram.curate import _refuse_nested
+    from cogscribe.curate import _refuse_nested
 
     _refuse_nested(d)
 
@@ -581,7 +583,7 @@ def _ids(ids: list[str], shown: int, short: bool) -> str:
 
 
 def _log(d: Path, started: str, lines: list[str]) -> None:
-    f = d / LOG_FILE
+    f = state_dir(d) / LOG_FILE
     with f.open("a", encoding="utf-8") as fh:
         fh.write(f"== {started} " + "\n".join(lines) + "\n")
     if f.stat().st_size > LOG_MAX:

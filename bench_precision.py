@@ -1,4 +1,4 @@
-"""What `engram hook` prints on a store whose MEMORY.md is longer than Claude Code loads.
+"""What `cogscribe hook` prints on a store whose MEMORY.md is longer than Claude Code loads.
 
 400 made-up notes (tests/fixtures/precision_store.json plus generated distractors) and 60 prompts: 20 about a note the
 loaded index already names, 20 about a note beyond the cut, 20 about nothing in the store. Runs the shipped entrypoint
@@ -19,9 +19,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from engram import relevance
-from engram.cli import _store_candidates, main
-from engram.store import build_index, recall
+from cogscribe import relevance
+from cogscribe.cli import _store_candidates, main
+from cogscribe.store import build_index, recall
 
 FIXTURE = Path(__file__).parent / "tests" / "fixtures" / "precision_store.json"
 NOTES = 400
@@ -73,7 +73,7 @@ def hook(prompt: str) -> list[str]:
             main(["hook"])  # as Claude Code runs it: the store comes from the start directory
     finally:
         sys.stdin = stdin
-    if "engram: " in out.getvalue():  # an OFF or "still building" line: the numbers would be worthless
+    if "cogscribe: " in out.getvalue():  # an OFF or "still building" line: the numbers would be worthless
         raise SystemExit(out.getvalue())
     return re.findall(r"^- \[(?!rejected\])[^\]]*\] (\S+) — ", out.getvalue(), re.M)
 
@@ -83,7 +83,7 @@ def run(verbose: bool = False, modes=tuple(MODES)) -> dict:
     with tempfile.TemporaryDirectory() as d:
         old = dict(os.environ)
         os.environ |= {"CLAUDE_CONFIG_DIR": d, "CLAUDE_PROJECT_DIR": d}  # not this machine's settings
-        for k in ("CLAUDE_CODE_PROJECT_DIR_NAME", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "ENGRAM_RELEVANCE_FLOOR", "ENGRAM_DISABLE"):
+        for k in ("CLAUDE_CODE_PROJECT_DIR_NAME", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "COGSCRIBE_RELEVANCE_FLOOR", "COGSCRIBE_DISABLE"):
             os.environ.pop(k, None)
         try:
             mem = _store_candidates(d)[0]

@@ -6,8 +6,8 @@ Skipped if the bge-m3 model isn't in the local HF cache (no network downloads in
 import numpy as np
 import pytest
 
-from engram.embed import Embedder, model_available
-from engram.store import build_index, recall
+from cogscribe.embed import Embedder, model_available
+from cogscribe.store import build_index, recall
 
 pytestmark = pytest.mark.skipif(
     not model_available(), reason="bge-m3 not in local HF cache"

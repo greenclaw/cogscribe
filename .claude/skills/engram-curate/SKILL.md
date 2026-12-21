@@ -1,1 +1,0 @@
-../../../src/engram/skills/engram-curate/SKILL.md

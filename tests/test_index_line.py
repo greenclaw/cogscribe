@@ -1,9 +1,9 @@
-"""engram index-line: the curator's way to change MEMORY.md (Edit under ~/.claude is refused headless)."""
+"""cogscribe index-line: the curator's way to change MEMORY.md (Edit under ~/.claude is refused headless)."""
 from pathlib import Path
 
 import pytest
 
-from engram.cli import main
+from cogscribe.cli import main
 
 
 @pytest.fixture
@@ -70,7 +70,7 @@ def test_two_matching_lines_refused_naming_line_numbers(store, capsys):
                                   "- [A](a.md) - two\n- lines"])
 def test_bad_line_refused(store, capsys, line):
     assert run(store, "a.md", "--line", line) == 2
-    assert capsys.readouterr().err.startswith("engram index-line: ")
+    assert capsys.readouterr().err.startswith("cogscribe index-line: ")
     assert not (store / "MEMORY.md").exists()
 
 
@@ -103,7 +103,7 @@ def test_subdir_note(store):
 
 
 def test_busy_store_lock_exits_1_and_writes_nothing(store, monkeypatch):
-    from engram import indexline, journal
+    from cogscribe import indexline, journal
 
     monkeypatch.setattr(indexline, "STORE_LOCK_WAIT_S", 0)
     with journal.store_lock(Path(store), 0) as held:
@@ -137,7 +137,7 @@ def test_symlinked_index_is_written_through_and_no_temp_file_is_left(store, tmp_
 def test_failed_write_removes_its_temp_file(store, monkeypatch):
     import os
 
-    from engram import indexline
+    from cogscribe import indexline
 
     (store / "MEMORY.md").write_text("- [A](a.md) - old\n")
 
@@ -146,7 +146,7 @@ def test_failed_write_removes_its_temp_file(store, monkeypatch):
 
     monkeypatch.setattr(indexline.os, "replace", boom)
     assert run(store, "a.md", "--line", "- [A](a.md) - new") == 1
-    assert sorted(os.listdir(store)) == [".engram", "MEMORY.md", "a.md", "b.md", "c.md"]  # .engram: the store lock
+    assert sorted(os.listdir(store)) == [".cogscribe", "MEMORY.md", "a.md", "b.md", "c.md"]  # .cogscribe: the store lock
     assert idx(store) == b"- [A](a.md) - old\n"
 
 
@@ -161,8 +161,8 @@ def test_symlinked_dir_spelling_matches_by_resolved_path(store):
 
 
 def test_apostrophe_and_backticks_survive_argv(store):
-    assert run(store, "a.md", "--line", "- [A](a.md) - the user's `engram` note") == 0
-    assert idx(store) == b"- [A](a.md) - the user's `engram` note\n"
+    assert run(store, "a.md", "--line", "- [A](a.md) - the user's `cogscribe` note") == 0
+    assert idx(store) == b"- [A](a.md) - the user's `cogscribe` note\n"
 
 
 def test_append_to_crlf_file_without_final_newline_uses_crlf(store):
@@ -175,7 +175,7 @@ def test_non_utf8_index_is_a_one_line_refusal(store, capsys):
     (store / "MEMORY.md").write_bytes(b"- [A](a.md) - caf\xe9\n")
     assert run(store, "a.md", "--line", "- [A](a.md) - new") == 2
     err = capsys.readouterr().err
-    assert err.startswith("engram index-line: MEMORY.md is not valid UTF-8") and "Traceback" not in err
+    assert err.startswith("cogscribe index-line: MEMORY.md is not valid UTF-8") and "Traceback" not in err
     assert idx(store) == b"- [A](a.md) - caf\xe9\n"
 
 

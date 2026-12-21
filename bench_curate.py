@@ -17,7 +17,7 @@ from pathlib import Path
 
 DATASET = Path(__file__).parent / "tests" / "fixtures" / "curate_dataset.json"
 
-RULES = """You are the engram memory curator. For EACH candidate below, decide one op against the store:
+RULES = """You are the cogscribe memory curator. For EACH candidate below, decide one op against the store:
 - ADD: no relevant neighbor covers the fact. Include "name" (kebab-slug).
 - NOOP: a neighbor already covers it, same or broader.
 - UPDATE: a neighbor is the right note but narrower or stale — refine it. Include "target".
@@ -83,7 +83,7 @@ def calibrate(samples: list[tuple[float, bool]], z: float = 2.0) -> dict:
 
 
 def build_prompt(dataset: dict, mem_dir: Path) -> str:
-    from engram.store import recall
+    from cogscribe.store import recall
 
     lines = [RULES, "", "STORE (name: description):"]
     for n in dataset["notes"]:
@@ -138,8 +138,8 @@ def main() -> None:
     ap.add_argument("-z", type=float, default=2.0, help="Z for the μ−Zσ gate calibration")
     args = ap.parse_args()
 
-    from engram.eval import write_memory
-    from engram.store import build_index
+    from cogscribe.eval import write_memory
+    from cogscribe.store import build_index
 
     dataset = json.loads(args.dataset.read_text())
     labels = [{k: v for k, v in c.items() if k != "text"} for c in dataset["candidates"]]

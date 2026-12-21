@@ -1,4 +1,4 @@
-"""engram CLI: `engram index --dir X` and `engram recall "query" --dir X`."""
+"""cogscribe CLI: `cogscribe index --dir X` and `cogscribe recall "query" --dir X`."""
 from __future__ import annotations
 
 import argparse
@@ -72,7 +72,7 @@ def _worktree_main(d: str, git: str) -> str | None:
 
 def _store_candidates(start: str) -> list[Path]:
     """Where the memory store of a session started in `start` can be, best first: the main repository root's, then
-    the raw directory's (cut at /.worktrees/), which engram used before it read git's files."""
+    the raw directory's (cut at /.worktrees/), which cogscribe used before it read git's files."""
     projects, name = _projects_dir(), os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME", "")
     if os.environ.get("CLAUDE_CONFIG_DIR") and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
         return [projects / name / "memory"]  # Claude Code ignores the name without CLAUDE_CONFIG_DIR
@@ -111,7 +111,7 @@ _STRAIGHT = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d"
 
 
 def _store_of(path: Path) -> Path | None:
-    """The engram store a note belongs to: a `memory` dir that holds a MEMORY.md index, or a Claude auto-memory
+    """The cogscribe store a note belongs to: a `memory` dir that holds a MEMORY.md index, or a Claude auto-memory
     store (<config dir>/projects/<slug>/memory) — guarded before its index exists. None otherwise."""
     for d in path.parents:
         if d.name == "memory":
@@ -126,17 +126,18 @@ def _near_miss_links(path: Path, text: str, store: Path, before: str | None = No
     unrelated edit of a note with an old near miss passes, fix-links clears those. Notes are read from disk,
     frontmatter only (the hot path); the note being written counts once, with its new text (compared resolved:
     a hook path with .. or a symlink must not add its old copy)."""
-    from engram.core import (
+    from cogscribe.core import (
         INDEX_FILE,
         link_index,
         link_near_misses,
         note_header,
         read_header,
     )
+    from cogscribe.state import DIRS
 
     me = path.resolve()
     notes = [(p, *read_header(p)) for p in store.rglob("*.md")
-             if p.name != INDEX_FILE and ".engram" not in p.relative_to(store).parts and p.resolve() != me]
+             if p.name != INDEX_FILE and DIRS.isdisjoint(p.relative_to(store).parts) and p.resolve() != me]
     idx = link_index([*notes, (path, *note_header(text, path))])
     found = link_near_misses(text, idx)
     old = {t for t, _ in link_near_misses(before.replace("\r\n", "\n"), idx)} if before else set()
@@ -146,7 +147,7 @@ def _near_miss_links(path: Path, text: str, store: Path, before: str | None = No
 def _overdue(path: str) -> str:
     """' — overdue: …' for a list note's recall hit line; '' for other notes or on any failure."""
     try:
-        from engram.listnote import overdue_suffix
+        from cogscribe.listnote import overdue_suffix
 
         return overdue_suffix(Path(path).read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001 — the hit line prints unchanged
@@ -157,7 +158,7 @@ def _retired(path: str, meta) -> str:
     """' — mentions retired: …' when the note at path names an identifier a live note lists in `retires`
     (sweep's matching rule); '' otherwise or on any failure."""
     try:
-        from engram.sweep import matched_ids, scan_lines
+        from cogscribe.sweep import matched_ids, scan_lines
 
         ids = {i for m in meta if m.get("retires") and not m.get("invalidated") and m.get("path") != path
                for i in m["retires"]}
@@ -169,23 +170,23 @@ def _retired(path: str, meta) -> str:
     except Exception as e:  # noqa: BLE001 — the hit line prints unchanged, the failure shows on stderr
         import sys
 
-        print(f"engram hook: retired: {' '.join(str(e).split())[:200]}", file=sys.stderr)
+        print(f"cogscribe hook: retired: {' '.join(str(e).split())[:200]}", file=sys.stderr)
         return ""
 
 
 def _recall_off(what: str, e: BaseException) -> str:
     """The one hook line naming why a recall part is off; message bounded to one line (note text is untrusted)."""
-    return f"engram: {what} recall is OFF - {type(e).__name__}: {' '.join(str(e).split())[:300]}"
+    return f"cogscribe: {what} recall is OFF - {type(e).__name__}: {' '.join(str(e).split())[:300]}"
 
 
 def _journal_off(mem_dir) -> None:
     """Print the journal's OFF line for a store (nested in another repo, or its last commit failed). Never raises."""
     try:
         if Path(mem_dir).is_dir():
-            from engram.journal import off_reason
+            from cogscribe.journal import off_reason
 
             if why := off_reason(mem_dir):
-                print(f"engram: journal is OFF - {why}")
+                print(f"cogscribe: journal is OFF - {why}")
     except Exception:  # noqa: BLE001 — an extra line, never the hook's failure
         pass
 
@@ -193,11 +194,12 @@ def _journal_off(mem_dir) -> None:
 def _auto_off(mem_dir) -> None:
     """Print the auto-curation OFF line when the store's last automatic run (or its spawn) failed. Never raises."""
     try:
-        from engram.auto import ERROR_FILE
-        from engram.journal import read_error
+        from cogscribe.auto import ERROR_FILE
+        from cogscribe.journal import read_error
+        from cogscribe.state import state_dir
 
-        if why := read_error(Path(mem_dir) / ERROR_FILE):
-            print(f"engram: auto-curation is OFF - {why}")
+        if why := read_error(state_dir(mem_dir) / ERROR_FILE):
+            print(f"cogscribe: auto-curation is OFF - {why}")
     except Exception:  # noqa: BLE001 — an extra line, never the hook's failure
         pass
 
@@ -207,9 +209,10 @@ def _index_error(mem_dir) -> str | None:
     process (killed, or it never started properly). Read before recall: a build that completes removes both, and the
     failure must show once. The paths are store.ERROR_FILE and BUILD_FILE (not imported: numpy). Never raises."""
     try:
-        from engram.journal import read_error
+        from cogscribe.journal import read_error
+        from cogscribe.state import state_dir
 
-        d = Path(mem_dir) / ".engram"
+        d = state_dir(mem_dir)
         if why := read_error(d / "index-error"):
             return why
         pid = int((d / "index-build").read_text())
@@ -224,14 +227,15 @@ def _index_error(mem_dir) -> str | None:
 
 
 def check_note() -> int:
-    """PreToolUse hook on Write/Edit: refuse a memory note engram can't read (exit 2, reason on stderr →
+    """PreToolUse hook on Write/Edit: refuse a memory note cogscribe can't read (exit 2, reason on stderr →
     Claude rewrites it). Never blocks on its own failure. Registered with an `if` path filter, so it
     only spawns for memory/ files."""
     import json
-    import os
     import sys
 
-    if os.environ.get("ENGRAM_DISABLE", "") not in ("", "0"):
+    from cogscribe.state import switched_on
+
+    if switched_on("DISABLE"):
         return 0
     try:
         data = json.load(sys.stdin)
@@ -264,8 +268,8 @@ def check_note() -> int:
         else:
             return 0
         text = text.replace("\r\n", "\n")  # what read_text gives the indexer on disk
-        from engram import listnote
-        from engram.core import (
+        from cogscribe import listnote
+        from cogscribe.core import (
             INDEX_FILE,
             bare_ref_error,
             frontmatter_error,
@@ -277,7 +281,7 @@ def check_note() -> int:
         if secret or path.name == INDEX_FILE:  # the index: only the secret and bare-reference rules
             refused = secret or bare_ref_error(text, path, before)
             if refused:
-                print(f"engram: {refused}", file=sys.stderr)
+                print(f"cogscribe: {refused}", file=sys.stderr)
             return 2 if refused else 0
         err = frontmatter_error(text, path)
         problems = [] if err else listnote.violations(text, before)
@@ -285,23 +289,23 @@ def check_note() -> int:
         bare = None if err or problems or links else bare_ref_error(text, path, before)
     except Exception as e:  # noqa: BLE001 — a guard bug must never block a write, but must show
         why = " ".join(f"{type(e).__name__}: {e}".split())
-        print(f"engram check-note: internal error, not checked: {why}", file=sys.stderr)
+        print(f"cogscribe check-note: internal error, not checked: {why}", file=sys.stderr)
         return 0
     if err:
-        print(f"engram: memory note frontmatter is not valid — {err}", file=sys.stderr)
+        print(f"cogscribe: memory note frontmatter is not valid — {err}", file=sys.stderr)
         return 2
     if problems:
-        print(f"engram: {path.name} is a list note (list: true) and breaks its rules:", file=sys.stderr)
+        print(f"cogscribe: {path.name} is a list note (list: true) and breaks its rules:", file=sys.stderr)
         for p in problems:
             print(f"  {p}", file=sys.stderr)
         return 2
     if links:
         for t, stem in links:
-            print(f"engram: {path.name}: [[{t}]] matches no note's file stem or name, but note {stem}.md is a near "
+            print(f"cogscribe: {path.name}: [[{t}]] matches no note's file stem or name, but note {stem}.md is a near "
                   f"match; link it by its file stem: [[{stem}]] (an alias stays: [[{stem}|...]])", file=sys.stderr)
         return 2
     if bare:
-        print(f"engram: {bare}", file=sys.stderr)
+        print(f"cogscribe: {bare}", file=sys.stderr)
         return 2
     return 0
 
@@ -314,20 +318,20 @@ def main(argv=None) -> int:
     # error (exit 2) would read as "refuse the write" to a registered hook.
     if argv[:1] == ["check-note"] and not {"-h", "--help"} & set(argv[1:]):
         return check_note()
-    p = argparse.ArgumentParser(prog="engram", description="Curated agent memory: service-less semantic recall.")
+    p = argparse.ArgumentParser(prog="cogscribe", description="Curated agent memory: service-less semantic recall.")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check-note", help="PreToolUse hook: refuse a Write/Edit that leaves a memory note's "
                                        "frontmatter unreadable (stdin hook JSON)",
                    description="PreToolUse hook for Write/Edit of memory notes: reads the hook JSON on stdin; "
                                "exit 2 with a reason refuses the write, exit 0 lets it through. Register it bare as "
-                               "`engram check-note` (no arguments).")
+                               "`cogscribe check-note` (no arguments).")
 
     pi = sub.add_parser("index", help="(re)build the recall index over a memory dir")
     pi.add_argument("--dir", default=None,
                     help="path to a memory/ dir of *.md notes (default: this project's Claude auto-memory store)")
     pi.add_argument("--resume", action="store_true",
                     help="embed only what is missing or changed (what the prompt hook starts detached when a build "
-                         "outlasts ENGRAM_HOOK_BUDGET_S, default 10); a failure is recorded in .engram/index-error")
+                         "outlasts COGSCRIBE_HOOK_BUDGET_S, default 10); a failure is recorded in the store's .cogscribe/index-error")
 
     pr = sub.add_parser("recall", help="semantic recall over a memory dir")
     pr.add_argument("query")
@@ -382,15 +386,15 @@ def main(argv=None) -> int:
                                        "else is appended")
     pil_op.add_argument("--drop", action="store_true", help="remove every line linking the note")
 
-    from engram.auto import knobs_help
+    from cogscribe.auto import knobs_help
 
     pcu = pcs.add_parser("auto", help="curate the store's queued sessions with a headless claude (the Stop hook "
                                       "starts it detached)",
                          description="One automatic curation run: fix-links, then one headless `claude -p` with the "
-                                     "engram-curate skill over the settled unread text of the queued sessions, "
+                                     "cogscribe-curate skill over the settled unread text of the queued sessions, "
                                      "a long one in parts, one per run; a failure is recorded in "
-                                     ".engram/auto-error, which `engram hook` shows. Busy (another run holds a lock): "
-                                     "exit 0. ENGRAM_AUTO=0 stops only the Stop hook's spawn.",
+                                     "the store's .cogscribe/auto-error, which `cogscribe hook` shows. Busy (another run holds a lock): "
+                                     "exit 0. COGSCRIBE_AUTO=0 stops only the Stop hook's spawn.",
                          epilog=knobs_help(), formatter_class=argparse.RawDescriptionHelpFormatter)
     pcu.add_argument("--dir", default=None, help="the memory/ dir to curate (default: auto-memory store)")
 
@@ -400,22 +404,24 @@ def main(argv=None) -> int:
     ps.add_argument("--no-plugin", action="store_true", help="only the model and the self-test (CI)")
 
     args = p.parse_args(argv)
-    if args.cmd == "setup":  # needs no store, and ENGRAM_DISABLE does not stop it
-        from engram import setup
+    if args.cmd == "setup":  # needs no store, and COGSCRIBE_DISABLE does not stop it
+        from cogscribe import setup
 
         try:
             return setup.run(check=args.check, plugin=not args.no_plugin)
         except KeyboardInterrupt:
-            print("\nengram setup: interrupted; run it again to continue")
+            print("\ncogscribe setup: interrupted; run it again to continue")
             return 130
 
-    # ENGRAM_DISABLE kill switch: silences the ambient hook entrypoints only (recall hook +
+    # COGSCRIBE_DISABLE kill switch: silences the ambient hook entrypoints only (recall hook +
     # Stop-hook enqueue + journal commit) — instant rollback without editing settings or restarting sessions.
     # Explicit commands (index/recall/curate/pending list|clear) stay live. Env read at use.
     ambient = args.cmd == "hook" or (args.cmd == "pending" and args.pending_cmd == "add")
     payload, bad_payload = {}, None
     if ambient:
-        if os.environ.get("ENGRAM_DISABLE", "") not in ("", "0"):
+        from cogscribe.state import switched_on
+
+        if switched_on("DISABLE"):
             return 0
         import json
 
@@ -431,33 +437,34 @@ def main(argv=None) -> int:
                 return 0  # no store for this project — the hook stays silent, never blocks
             import sys
 
-            print("engram: no --dir given and no auto-memory store exists for this project", file=sys.stderr)
+            print("cogscribe: no --dir given and no auto-memory store exists for this project", file=sys.stderr)
             return 2
 
     if args.cmd == "index":
         import sys
 
-        from engram.core import MemoryNoteError
-        from engram.store import build_index, resume_index
+        from cogscribe.core import MemoryNoteError
+        from cogscribe.state import state_dir
+        from cogscribe.store import build_index, resume_index
 
         if args.resume:
             return resume_index(args.dir)
         try:
             n = build_index(args.dir)
         except (FileNotFoundError, ValueError, MemoryNoteError) as e:  # missing dir / bad env knob → clean error, not traceback
-            print(f"engram index: {e}", file=sys.stderr)
+            print(f"cogscribe index: {e}", file=sys.stderr)
             return 1
-        print(f"indexed {n} notes → {Path(args.dir) / '.engram'}")
+        print(f"indexed {n} notes → {state_dir(args.dir)}")
     elif args.cmd == "recall":
         import sys
 
-        from engram.core import MemoryNoteError
-        from engram.store import recall
+        from cogscribe.core import MemoryNoteError
+        from cogscribe.store import recall
 
         try:
             hits = recall(args.dir, args.query, k=args.k)
         except (FileNotFoundError, ValueError, MemoryNoteError) as e:
-            print(f"engram recall: {e}", file=sys.stderr)
+            print(f"cogscribe recall: {e}", file=sys.stderr)
             return 1
         if args.json:
             import json
@@ -481,15 +488,15 @@ def main(argv=None) -> int:
             if bad_payload:
                 raise bad_payload
             prompt = (payload.get("prompt") or "").strip()
-            from engram import shown
+            from cogscribe import shown
 
             if len(prompt) < 15 or prompt.startswith("/") or shown.is_notice(prompt):
                 shown.advance(args.dir, payload)
                 return 0
             if not Path(args.dir).is_dir():
                 return 0  # no store: silent, like the global-hook mode without one
-            from engram import relevance
-            from engram.store import hook_budget, recall
+            from cogscribe import relevance
+            from cogscribe.store import hook_budget, recall
 
             # a tenth of the budget stays for the interpreter's start, the search and the lines below
             found = recall(args.dir, prompt, k=None, floor=-1, deadline=started + 0.9 * hook_budget())
@@ -506,7 +513,7 @@ def main(argv=None) -> int:
                 out.append(f"- [{h.type}] {name} — {desc} ({h.path}){_overdue(h.path)}{_retired(h.path, meta)}")
             off = None
             try:  # recorded rejections on the prompt's topic; a failure here leaves the hits as they are
-                from engram.rejections import surface
+                from cogscribe.rejections import surface
 
                 out += surface(found)
             except Exception as e:  # noqa: BLE001
@@ -521,20 +528,20 @@ def main(argv=None) -> int:
             if off:
                 print(off)
             if building := getattr(found, "building", None):
-                print("engram: index is still building ({}/{} notes)".format(*building))
+                print("cogscribe: index is still building ({}/{} notes)".format(*building))
             if getattr(found, "skipped", False):
-                print("engram: no recall for this prompt - the embedding model did not load in time")
+                print("cogscribe: no recall for this prompt - the embedding model did not load in time")
         except BaseException as e:  # model/tokenizer load, index, a bad note, a Rust panic (PanicException is a BaseException)
             if isinstance(e, (KeyboardInterrupt, SystemExit)):
                 raise
-            core = sys.modules.get("engram.core")
+            core = sys.modules.get("cogscribe.core")
             hint = ""
             if core is not None and isinstance(e, core.MemoryNoteError):  # slipped past the write guard
                 hint = f" Fix its frontmatter ({core.QUOTE_HINT})."
             print(_recall_off("semantic", e) + hint)
         finally:
             if index_error:
-                print(f"engram: index build failed - {index_error}")
+                print(f"cogscribe: index build failed - {index_error}")
             _journal_off(args.dir)
             _auto_off(args.dir)
         return 0
@@ -542,12 +549,12 @@ def main(argv=None) -> int:
         import json
         import sys
 
-        from engram import pending
+        from cogscribe import pending
 
         if args.pending_cmd == "add":
             # Stop-hook semantics (like `hook`): any failure → warn on stderr, exit 0, never block
-            # the auto curator's own session: no enqueue, no trigger ("0" is off, as for ENGRAM_DISABLE)
-            curator = os.environ.get("ENGRAM_CURATOR", "") not in ("", "0")
+            # the auto curator's own session: no enqueue, no trigger ("0" is off, as for COGSCRIBE_DISABLE)
+            curator = switched_on("CURATOR")
             data = payload
             try:
                 if bad_payload:
@@ -556,20 +563,20 @@ def main(argv=None) -> int:
                 if sid and tp and not curator:
                     pending.add(args.dir, sid, tp)
             except Exception as e:  # noqa: BLE001
-                print(f"engram pending: {e}", file=sys.stderr)
+                print(f"cogscribe pending: {e}", file=sys.stderr)
             try:  # its own try: a bad payload or queue error must not skip the commit
-                from engram import journal
+                from cogscribe import journal
 
                 journal.stop(args.dir, data.get("session_id") if isinstance(data, dict) else None)
             except Exception as e:  # noqa: BLE001 — stop() never raises; an import failure still must not block
-                print(f"engram journal: {' '.join(str(e).split())[:300]}", file=sys.stderr)
+                print(f"cogscribe journal: {' '.join(str(e).split())[:300]}", file=sys.stderr)
             if not curator:
                 try:  # its own try, after the journal: start a detached curator run when one is due
-                    from engram import auto
+                    from cogscribe import auto
 
                     auto.maybe_spawn(args.dir, data.get("session_id") if isinstance(data, dict) else None)
                 except Exception as e:  # noqa: BLE001 — maybe_spawn never raises; an import failure must not block
-                    print(f"engram auto: {' '.join(str(e).split())[:300]}", file=sys.stderr)
+                    print(f"cogscribe auto: {' '.join(str(e).split())[:300]}", file=sys.stderr)
             return 0
         if args.pending_cmd == "list":
             print(json.dumps(pending.load(args.dir), ensure_ascii=False, indent=2))
@@ -579,25 +586,25 @@ def main(argv=None) -> int:
         import json
         import sys
 
-        from engram import sweep
-        from engram.core import MemoryNoteError
+        from cogscribe import sweep
+        from cogscribe.core import MemoryNoteError
 
         if not Path(args.dir).is_dir():
-            print(f"engram curate sweep: memory dir does not exist: {args.dir}", file=sys.stderr)
+            print(f"cogscribe curate sweep: memory dir does not exist: {args.dir}", file=sys.stderr)
             return 2
         if args.ack and args.subject:  # an ack run lists nothing; a silently dropped flag would mislead
             p.error("curate sweep: --subject is not allowed with --ack")
         if args.ack:
             if bad := [k for k in args.ack if not sweep.KEY.fullmatch(k)]:  # a prefix would be stored, never match
                 for k in bad:
-                    print(f"engram curate sweep: not a candidate key (64 lowercase hex chars expected): {k}",
+                    print(f"cogscribe curate sweep: not a candidate key (64 lowercase hex chars expected): {k}",
                           file=sys.stderr)
                 return 2
             stored = sweep.ack(args.dir, args.ack)
             try:  # name what each key hides, acked ones included (a re-ack); model-free, so no retired-subject
                 cur = {c["key"]: c for c in sweep.sweep(args.dir, include_acked=True)}
             except Exception as e:  # the keys are stored already: naming them is a courtesy, never a blocker
-                print(f"engram curate sweep: acked without naming candidates - {type(e).__name__}: "
+                print(f"cogscribe curate sweep: acked without naming candidates - {type(e).__name__}: "
                       f"{' '.join(str(e).split())[:300]}", file=sys.stderr)
             else:
                 for k in dict.fromkeys(args.ack):
@@ -608,8 +615,8 @@ def main(argv=None) -> int:
             return 0
         try:
             cands = sweep.sweep(args.dir, subject=args.subject)
-        except (FileNotFoundError, ValueError, MemoryNoteError) as e:  # as `engram recall`: clean error, exit 1
-            print(f"engram curate sweep: {e}", file=sys.stderr)
+        except (FileNotFoundError, ValueError, MemoryNoteError) as e:  # as `cogscribe recall`: clean error, exit 1
+            print(f"cogscribe curate sweep: {e}", file=sys.stderr)
             return 1
         if args.json:
             print(json.dumps(cands, ensure_ascii=False, indent=2))
@@ -618,50 +625,50 @@ def main(argv=None) -> int:
     elif args.cmd == "index-line":
         import sys
 
-        from engram.indexline import IndexLineError, index_line
+        from cogscribe.indexline import IndexLineError, index_line
 
         try:
             print(index_line(args.dir, args.note, None if args.drop else args.line))
         except IndexLineError as e:
-            print(f"engram index-line: {e}", file=sys.stderr)
+            print(f"cogscribe index-line: {e}", file=sys.stderr)
             return 2
         except (TimeoutError, OSError) as e:  # the store lock busy or unopenable, an unwritable MEMORY.md
-            print(f"engram index-line: {e}", file=sys.stderr)
+            print(f"cogscribe index-line: {e}", file=sys.stderr)
             return 1
     elif args.cmd == "curate" and args.curate_cmd == "auto":
         import sys
 
-        from engram import auto
+        from cogscribe import auto
 
         if not Path(args.dir).is_dir():
-            print(f"engram curate auto: memory dir does not exist: {args.dir}", file=sys.stderr)
+            print(f"cogscribe curate auto: memory dir does not exist: {args.dir}", file=sys.stderr)
             return 2
         return auto.run(args.dir)
     elif args.cmd == "curate" and args.curate_cmd == "fix-links":
         import sys
 
-        from engram.curate import CurateError, fix_links
+        from cogscribe.curate import CurateError, fix_links
 
         try:
             c = fix_links(args.dir, dry_run=args.dry_run, show=print)
         except CurateError as e:
-            print(f"engram curate fix-links: {e}", file=sys.stderr)
+            print(f"cogscribe curate fix-links: {e}", file=sys.stderr)
             return 1
         print(f"fixed {c['fixed']} link(s) in {c['notes']} note(s); left {c['ambiguous']} ambiguous, "
               f"{c['unmatched']} unmatched" + ("; dry run: nothing written" if args.dry_run and c["fixed"] else ""))
         for why in c["skipped"]:
-            print(f"engram curate fix-links: skipped, not parsed: {why}", file=sys.stderr)
+            print(f"cogscribe curate fix-links: skipped, not parsed: {why}", file=sys.stderr)
     elif args.cmd == "curate":
         import sys
 
-        from engram.curate import CurateError, apply, load_changeset
+        from cogscribe.curate import CurateError, apply, load_changeset
 
         try:  # a bad change-set (untrusted LLM output) is a clean error, not a traceback
             cs = load_changeset(args.changeset)
             res = apply(args.dir, cs, dry_run=args.dry_run, show=lambda s: print(s or "(no textual diff)"))
             print("dry run: nothing written" if args.dry_run else "applied" if res else "no changes")
         except CurateError as e:
-            print(f"engram curate: {e}", file=sys.stderr)
+            print(f"cogscribe curate: {e}", file=sys.stderr)
             return 1
     return 0
 

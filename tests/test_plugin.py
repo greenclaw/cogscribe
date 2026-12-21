@@ -1,4 +1,4 @@
-"""The Claude Code plugin (src/engram as the plugin root): manifests, hook registrations and the wrapper's exit codes."""
+"""The Claude Code plugin (src/cogscribe as the plugin root): manifests, hook registrations and the wrapper's exit codes."""
 import json
 import os
 import subprocess
@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parent.parent
-PLUGIN = ROOT / "src" / "engram"
+PLUGIN = ROOT / "src" / "cogscribe"
 RUN = PLUGIN / "hooks" / "run.sh"
 
 
@@ -18,7 +18,7 @@ def _json(p):
 def test_marketplace_points_at_the_plugin_and_nothing_pins_a_version():
     market, plugin = _json(ROOT / ".claude-plugin" / "marketplace.json"), _json(PLUGIN / ".claude-plugin" / "plugin.json")
     (entry,) = market["plugins"]
-    assert market["name"] == entry["name"] == plugin["name"] == "engram"
+    assert market["name"] == entry["name"] == plugin["name"] == "cogscribe"
     assert (ROOT / entry["source"]).resolve() == PLUGIN.resolve()
     # a version would keep every user on the copy of their install day
     assert "version" not in plugin and "version" not in entry and "version" not in market
@@ -35,9 +35,9 @@ def test_hooks_run_the_wrapper_with_the_documented_registrations():
 
 
 def test_one_copy_of_the_skill():
-    assert (PLUGIN / "skills" / "engram-curate" / "SKILL.md").is_file()
-    assert (ROOT / ".claude" / "skills" / "engram-curate" / "SKILL.md").resolve() == (
-        PLUGIN / "skills" / "engram-curate" / "SKILL.md").resolve()
+    assert (PLUGIN / "skills" / "cogscribe-curate" / "SKILL.md").is_file()
+    assert (ROOT / ".claude" / "skills" / "cogscribe-curate" / "SKILL.md").resolve() == (
+        PLUGIN / "skills" / "cogscribe-curate" / "SKILL.md").resolve()
 
 
 @pytest.fixture
@@ -49,7 +49,7 @@ def call(tmp_path):
 
     def _call(args, body=None, where="path", env=None, stdin="{}"):
         if body is not None:
-            f = (path if where == "path" else home / ".local" / "bin") / "engram"
+            f = (path if where == "path" else home / ".local" / "bin") / "cogscribe"
             f.write_text("#!/bin/sh\n" + body + "\n")
             f.chmod(0o755)
         r = subprocess.run(["/bin/sh", str(RUN), *args], input=stdin, capture_output=True, text=True,
@@ -63,8 +63,8 @@ HOOKS = [["hook"], ["pending", "add"], ["check-note"]]
 
 
 def test_no_binary_blocks_nothing_and_only_the_prompt_says_so(call):
-    assert call(["hook"]) == (0, "engram: not installed - run: uv tool install git+https://github.com/greenclaw/engram "
-                                 "&& engram setup\n", "")
+    assert call(["hook"]) == (0, "cogscribe: not installed - run: uv tool install git+https://github.com/greenclaw/cogscribe "
+                                 "&& cogscribe setup\n", "")
     assert call(["pending", "add"]) == (0, "", "")
     assert call(["check-note"]) == (0, "", "")
 
@@ -80,28 +80,28 @@ def test_binary_gets_the_arguments_and_stdin(call, where, args):
 @pytest.mark.parametrize("code", [1, 2, 127])
 def test_a_failing_binary_never_blocks_a_prompt_or_a_stop(call, args, code):
     rc, out, _ = call(args, f"echo usage >&2; exit {code}")
-    assert rc == 0 and out == f"engram: {' '.join(args)} failed (exit {code})\n"
+    assert rc == 0 and out == f"cogscribe: {' '.join(args)} failed (exit {code})\n"
 
 
 def test_check_note_exit_code_and_reason_pass_through(call):
     assert call(["check-note"], "echo bad note >&2; exit 2") == (2, "", "bad note\n")
 
 
-def test_an_engram_older_than_check_note_refuses_no_write(call):
-    rc, out, err = call(["check-note"], "echo \"usage: engram [-h] {index,recall} ...\" >&2; "
-                                        "echo \"engram: error: argument cmd: invalid choice: 'check-note'\" >&2; exit 2")
-    assert rc == 0 and out == "" and "not checked" in err and "uv tool upgrade engram" in err
-    said = "engram: bad note: invalid choice: 'check-note'"  # a refusal quoting those words is still a refusal
+def test_an_cogscribe_older_than_check_note_refuses_no_write(call):
+    rc, out, err = call(["check-note"], "echo \"usage: cogscribe [-h] {index,recall} ...\" >&2; "
+                                        "echo \"cogscribe: error: argument cmd: invalid choice: 'check-note'\" >&2; exit 2")
+    assert rc == 0 and out == "" and "not checked" in err and "uv tool upgrade cogscribe" in err
+    said = "cogscribe: bad note: invalid choice: 'check-note'"  # a refusal quoting those words is still a refusal
     assert call(["check-note"], f'echo "{said}" >&2; exit 2') == (2, "", said + "\n")
 
 
 @pytest.mark.parametrize("args", HOOKS, ids="-".join)
 def test_kill_switch_silences_a_broken_or_missing_install(call, args):
-    assert call(args, env={"ENGRAM_DISABLE": "1"}) == (0, "", "")
-    assert call(args, "exit 2", env={"ENGRAM_DISABLE": "1"}) == (0, "", "")
-    assert call(args, "exit 0", env={"ENGRAM_DISABLE": "0"})[0] == 0
+    assert call(args, env={"COGSCRIBE_DISABLE": "1"}) == (0, "", "")
+    assert call(args, "exit 2", env={"COGSCRIBE_DISABLE": "1"}) == (0, "", "")
+    assert call(args, "exit 0", env={"COGSCRIBE_DISABLE": "0"})[0] == 0
 
 
 def test_dangling_install_counts_as_missing(call, tmp_path):
-    os.symlink(tmp_path / "gone", tmp_path / "bin" / "engram")  # uv removed the tool's venv, the link stayed
-    assert call(["hook"])[1].startswith("engram: not installed")
+    os.symlink(tmp_path / "gone", tmp_path / "bin" / "cogscribe")  # uv removed the tool's venv, the link stayed
+    assert call(["hook"])[1].startswith("cogscribe: not installed")

@@ -11,8 +11,8 @@ import json
 import tempfile
 from pathlib import Path
 
-from engram.eval import write_memory
-from engram.store import build_index, recall
+from cogscribe.eval import write_memory
+from cogscribe.store import build_index, recall
 
 FIXTURES = Path(__file__).parent / "tests" / "fixtures"
 

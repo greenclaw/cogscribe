@@ -1,4 +1,4 @@
-"""`engram setup`: each step's line and exit code, with a scripted `claude` (its calls logged) and a fixture HOME."""
+"""`cogscribe setup`: each step's line and exit code, with a scripted `claude` (its calls logged) and a fixture HOME."""
 import json
 import plistlib
 import subprocess
@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from engram import embed, setup
-from engram.cli import main
+from cogscribe import embed, setup
+from cogscribe.cli import main
 
 CLAUDE = """#!{py}
 import json, sys
@@ -21,9 +21,9 @@ state = json.loads((d / "state").read_text())
 if args == ["plugin", "list", "--json"]:
     on = state["plugin"]
     print(json.dumps([{{"id": "x@builtin", "scope": "user", "enabled": True}}]
-                     + ([{{"id": "engram@engram", "scope": "user", "enabled": on}}] if on is not None else [])))
+                     + ([{{"id": "cogscribe@cogscribe", "scope": "user", "enabled": on}}] if on is not None else [])))
 elif args == ["plugin", "marketplace", "list", "--json"]:
-    print(json.dumps([{{"name": "engram"}}] if state["market"] else []))
+    print(json.dumps([{{"name": "cogscribe"}}] if state["market"] else []))
 elif state.get("fail"):
     print("Progress...")
     sys.exit("network\\nunreachable")
@@ -51,8 +51,8 @@ class Box:
         f.write_text(CLAUDE.format(py=sys.executable, d=str(self.root)))
         f.chmod(0o755)
 
-    def engram(self, body):
-        f = self.root / "bin" / "engram"
+    def cogscribe(self, body):
+        f = self.root / "bin" / "cogscribe"
         f.write_text("#!/bin/sh\n" + body + "\n")
         f.chmod(0o755)
 
@@ -68,16 +68,16 @@ def box(tmp_path, monkeypatch):
     b = Box(tmp_path)
     monkeypatch.setenv("HOME", str(b.home))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    monkeypatch.delenv("ENGRAM_DISABLE", raising=False)
+    monkeypatch.delenv("COGSCRIBE_DISABLE", raising=False)
     monkeypatch.setenv("PATH", f"{b.root / 'bin'}:/usr/bin:/bin")
     monkeypatch.chdir(b.project)
     monkeypatch.setattr(setup, "_managed_files", lambda: [b.managed])
-    monkeypatch.delenv("ENGRAM_EMBED_REPO", raising=False)
+    monkeypatch.delenv("COGSCRIBE_EMBED_REPO", raising=False)
     monkeypatch.setattr(embed, "MODELS", (embed.INT8,))
     monkeypatch.setattr(embed, "_chosen", {})
     monkeypatch.setattr(embed, "model_available", lambda: True)
     monkeypatch.setattr(embed, "download", lambda m: pytest.fail("downloaded"))
-    b.engram('cat >/dev/null; echo "- [project] setup-probe-harbor — x (y)"')
+    b.cogscribe('cat >/dev/null; echo "- [project] setup-probe-harbor — x (y)"')
     return b
 
 
@@ -94,13 +94,13 @@ def _hook_settings(command, event="UserPromptSubmit", **entry):
 def test_first_run_installs_second_run_only_refreshes(box, capsys):
     rc, line, out = _setup(capsys)
     assert rc == 0 and line["model"] == "ok (int8, Xenova/bge-m3)" and line["path"] == "ok"
-    assert line["hooks"] == "ok (plugin engram@engram)" and line["self-test"].startswith("ok (")
-    assert box.calls() == ["plugin marketplace add greenclaw/engram", "plugin install engram@engram"]
-    assert "new Claude Code session" in out and "ENGRAM_AUTO=0" in out and "Uninstall:" in out
+    assert line["hooks"] == "ok (plugin cogscribe@cogscribe)" and line["self-test"].startswith("ok (")
+    assert box.calls() == ["plugin marketplace add greenclaw/cogscribe", "plugin install cogscribe@cogscribe"]
+    assert "new Claude Code session" in out and "COGSCRIBE_AUTO=0" in out and "Uninstall:" in out
     before = box.user.parent.stat().st_mtime_ns, (box.root / "state").read_text()
     rc, line, _ = _setup(capsys)
-    assert rc == 0 and line["hooks"] == "ok (plugin engram@engram)"
-    assert box.calls() == ["plugin marketplace update engram", "plugin update engram@engram"]
+    assert rc == 0 and line["hooks"] == "ok (plugin cogscribe@cogscribe)"
+    assert box.calls() == ["plugin marketplace update cogscribe", "plugin update cogscribe@cogscribe"]
     assert before == (box.user.parent.stat().st_mtime_ns, (box.root / "state").read_text())
     assert not box.user.exists()  # setup itself never writes a settings file
 
@@ -108,13 +108,13 @@ def test_first_run_installs_second_run_only_refreshes(box, capsys):
 def test_a_disabled_plugin_is_turned_on_again(box, capsys):
     box.claude(plugin=False, market=True)
     rc, line, _ = _setup(capsys, "--check")
-    assert rc == 1 and "is disabled; run: engram setup" in line["hooks"] and box.calls() == []
+    assert rc == 1 and "is disabled; run: cogscribe setup" in line["hooks"] and box.calls() == []
     assert _setup(capsys)[0] == 0
-    assert box.calls() == ["plugin marketplace update engram", "plugin install engram@engram"]
+    assert box.calls() == ["plugin marketplace update cogscribe", "plugin install cogscribe@cogscribe"]
 
 
-FORMS = ["engram hook", "/Users/x/.local/bin/engram hook", "~/.local/bin/engram hook", '"/Users/a b/bin/engram" hook',
-         "uv run --project /abs/path/to/engram engram hook --dir /m", "ENGRAM_RELEVANCE_FLOOR=0.4 engram hook -k 5"]
+FORMS = ["cogscribe hook", "/Users/x/.local/bin/cogscribe hook", "~/.local/bin/cogscribe hook", '"/Users/a b/bin/cogscribe" hook',
+         "uv run --project /abs/path/to/cogscribe cogscribe hook --dir /m", "COGSCRIBE_RELEVANCE_FLOOR=0.4 cogscribe hook -k 5"]
 
 
 @pytest.mark.parametrize("form", FORMS)
@@ -129,7 +129,7 @@ def test_a_registered_hook_means_no_plugin(box, capsys, form, where):
 
 def test_exec_form_and_the_repository_root_are_seen(box, capsys, monkeypatch):
     f = box.project / ".claude" / "settings.json"
-    f.write_text(_hook_settings("/opt/engram", args=["hook", "-k", "5"]))
+    f.write_text(_hook_settings("/opt/cogscribe", args=["hook", "-k", "5"]))
     (box.project / ".git").mkdir()
     (box.project / "src").mkdir()
     monkeypatch.chdir(box.project / "src")
@@ -139,41 +139,41 @@ def test_exec_form_and_the_repository_root_are_seen(box, capsys, monkeypatch):
 @pytest.mark.parametrize("where", ["user", "project"])
 def test_hooks_and_plugin_together_are_not_ready(box, capsys, where):
     f = box.user if where == "user" else box.project / ".claude" / "settings.json"
-    f.write_text(_hook_settings("engram hook"))
+    f.write_text(_hook_settings("cogscribe hook"))
     local = box.project / ".claude" / "settings.local.json"
-    on = {"enabledPlugins": {"engram@engram": True}}
+    on = {"enabledPlugins": {"cogscribe@cogscribe": True}}
     box.user.write_text(json.dumps({**(json.loads(box.user.read_text()) if box.user.exists() else {}), **on}))
     for flags in ([], ["--check"]):
         rc, line, _ = _setup(capsys, *flags)
         assert rc == 1 and line["hooks"].startswith("failed: ") and "twice" in line["hooks"] and str(f) in line["hooks"]
-    local.write_text(json.dumps({"enabledPlugins": {"engram@engram": False}}))  # off in this project
+    local.write_text(json.dumps({"enabledPlugins": {"cogscribe@cogscribe": False}}))  # off in this project
     rc, line, _ = _setup(capsys)  # hooks in the user settings still run twice in every other project
     assert rc == (1 if where == "user" else 0) and "this project only" not in line["hooks"] and box.calls(False) == []
 
 
 def test_hooks_of_one_project_only_say_so(box, capsys):
     f = box.project / ".claude" / "settings.json"
-    f.write_text(_hook_settings("engram hook"))
+    f.write_text(_hook_settings("cogscribe hook"))
     rc, line, _ = _setup(capsys)
     assert rc == 0 and line["hooks"].startswith(f"skipped: hooks already registered in {f}")
     assert "this project only" in line["hooks"] and "every other project" in line["hooks"]
-    box.user.write_text(_hook_settings("engram hook"))
+    box.user.write_text(_hook_settings("cogscribe hook"))
     assert "this project only" not in _setup(capsys)[1]["hooks"]
 
 
-@pytest.mark.parametrize("other", ["engram hooks", "my-engram hook", "engram pending add", "echo hook"])
+@pytest.mark.parametrize("other", ["cogscribe hooks", "my-cogscribe hook", "cogscribe pending add", "echo hook"])
 def test_other_commands_do_not_count_as_registered(box, capsys, other):
     box.user.write_text(_hook_settings(other))
     assert _setup(capsys)[0] == 0
-    assert "plugin install engram@engram" in box.calls()
+    assert "plugin install cogscribe@cogscribe" in box.calls()
 
 
 def test_managed_hooks_only(box, capsys):
     box.managed.write_text(json.dumps({"allowManagedHooksOnly": True}))
-    box.user.write_text(_hook_settings("engram hook"))  # would not run: no excuse to report ready
+    box.user.write_text(_hook_settings("cogscribe hook"))  # would not run: no excuse to report ready
     rc, line, _ = _setup(capsys)
     assert rc == 1 and line["hooks"].startswith("failed: ") and "administrator" in line["hooks"]
-    box.managed.write_text(json.dumps({"allowManagedHooksOnly": True, **json.loads(_hook_settings("/x/engram hook"))}))
+    box.managed.write_text(json.dumps({"allowManagedHooksOnly": True, **json.loads(_hook_settings("/x/cogscribe hook"))}))
     rc, line, _ = _setup(capsys)
     assert rc == 0 and line["hooks"].startswith(f"ok (managed hooks in {box.managed})")
     assert box.calls(False) == []
@@ -214,7 +214,7 @@ def test_disable_all_hooks_is_not_ready(box, capsys):
 def test_managed_disable_all_hooks_stops_managed_hooks_too(box, capsys, monkeypatch):
     drop = box.root / "managed" / "50-x.json"
     monkeypatch.setattr(setup, "_managed_files", lambda: [box.managed, drop])
-    own = {"allowManagedHooksOnly": True, **json.loads(_hook_settings("engram hook"))}
+    own = {"allowManagedHooksOnly": True, **json.loads(_hook_settings("cogscribe hook"))}
     for base, later, where in (({**own, "disableAllHooks": True}, {}, box.managed), (own, {"disableAllHooks": True}, drop)):
         box.managed.write_text(json.dumps(base))
         drop.write_text(json.dumps(later))
@@ -231,15 +231,15 @@ def test_managed_disable_all_hooks_stops_managed_hooks_too(box, capsys, monkeypa
 def test_missing_stop_and_guard_hooks_are_named(box, capsys, where):
     f = getattr(box, where)
     only = {"allowManagedHooksOnly": True} if where == "managed" else {}
-    s = json.loads(_hook_settings("/x/engram hook"))
+    s = json.loads(_hook_settings("/x/cogscribe hook"))
     f.write_text(json.dumps({**only, **s}))
     rc, line, _ = _setup(capsys)
-    assert rc == 0 and "engram pending add" in line["hooks"] and "engram check-note" in line["hooks"]
-    s["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": "'/x/engram' pending add --dir /m"}]}]
+    assert rc == 0 and "cogscribe pending add" in line["hooks"] and "cogscribe check-note" in line["hooks"]
+    s["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": "'/x/cogscribe' pending add --dir /m"}]}]
     f.write_text(json.dumps({**only, **s}))
     line = _setup(capsys)[1]
-    assert "pending add" not in line["hooks"] and "engram check-note" in line["hooks"]
-    s["hooks"]["PreToolUse"] = [{"matcher": "Write", "hooks": [{"type": "command", "command": "engram check-note"}]}]
+    assert "pending add" not in line["hooks"] and "cogscribe check-note" in line["hooks"]
+    s["hooks"]["PreToolUse"] = [{"matcher": "Write", "hooks": [{"type": "command", "command": "cogscribe check-note"}]}]
     f.write_text(json.dumps({**only, **s}))
     assert _setup(capsys)[1]["hooks"] == (f"ok (managed hooks in {f})" if only else
                                           f"skipped: hooks already registered in {f}")
@@ -248,15 +248,15 @@ def test_missing_stop_and_guard_hooks_are_named(box, capsys, where):
 def test_stop_and_guard_hooks_of_one_project_only_are_named(box, capsys):
     hooks = {"pending add": "Stop", "check-note": "PreToolUse"}
     local = box.project / ".claude" / "settings.local.json"
-    box.user.write_text(_hook_settings("engram hook"))
+    box.user.write_text(_hook_settings("cogscribe hook"))
     for here, event in hooks.items():
-        local.write_text(_hook_settings(f"engram {here}", event))
+        local.write_text(_hook_settings(f"cogscribe {here}", event))
         rc, line, _ = _setup(capsys)
         (other,) = set(hooks) - {here}
-        assert rc == 0 and f"`engram {here}` (in this project only; elsewhere " in line["hooks"]
-        assert f"`engram {other}` ({hooks[other]}: " in line["hooks"]
-    s = {"hooks": {e: json.loads(_hook_settings(f"engram {c}", e))["hooks"][e] for c, e in hooks.items()}}
-    box.user.write_text(json.dumps({"hooks": {**json.loads(_hook_settings("engram hook"))["hooks"], **s["hooks"]}}))
+        assert rc == 0 and f"`cogscribe {here}` (in this project only; elsewhere " in line["hooks"]
+        assert f"`cogscribe {other}` ({hooks[other]}: " in line["hooks"]
+    s = {"hooks": {e: json.loads(_hook_settings(f"cogscribe {c}", e))["hooks"][e] for c, e in hooks.items()}}
+    box.user.write_text(json.dumps({"hooks": {**json.loads(_hook_settings("cogscribe hook"))["hooks"], **s["hooks"]}}))
     assert _setup(capsys)[1]["hooks"] == f"skipped: hooks already registered in {box.user}"
 
 
@@ -264,21 +264,21 @@ def test_no_claude_names_the_two_lines_to_type(box, capsys):
     (box.root / "bin" / "claude").unlink()
     rc, line, _ = _setup(capsys)
     assert rc == 1
-    assert "/plugin marketplace add greenclaw/engram" in line["hooks"] and "/plugin install engram@engram" in line["hooks"]
+    assert "/plugin marketplace add greenclaw/cogscribe" in line["hooks"] and "/plugin install cogscribe@cogscribe" in line["hooks"]
 
 
 def test_a_failing_claude_command_is_one_line(box, capsys):
     box.claude(fail=True)
     rc, line, _ = _setup(capsys)
     assert rc == 1
-    assert line["hooks"] == "failed: `claude plugin marketplace add greenclaw/engram` exited 1: network unreachable"
+    assert line["hooks"] == "failed: `claude plugin marketplace add greenclaw/cogscribe` exited 1: network unreachable"
     assert line["self-test"].startswith("ok")  # the later steps still run
 
 
 def test_check_changes_nothing(box, capsys, monkeypatch):
     monkeypatch.setattr(embed, "model_available", lambda: False)
     rc, line, out = _setup(capsys, "--check")
-    assert rc == 1 and "run: engram setup" in line["model"] and "run: engram setup" in line["hooks"]
+    assert rc == 1 and "run: cogscribe setup" in line["model"] and "run: cogscribe setup" in line["hooks"]
     assert line["self-test"] == "skipped: needs the model" and "is ready" not in out
     assert box.calls() == []
 
@@ -306,23 +306,23 @@ def test_no_plugin_never_touches_claude_or_path(box, capsys):
     assert rc == 0 and set(line) == {"model", "self-test"} and box.calls(False) == []
 
 
-def test_engram_off_path_fails_with_the_fix(box, capsys):
-    (box.root / "bin" / "engram").rename(box.root / "engram")
+def test_cogscribe_off_path_fails_with_the_fix(box, capsys):
+    (box.root / "bin" / "cogscribe").rename(box.root / "cogscribe")
     rc, line, _ = _setup(capsys)
     assert rc == 1 and "uv tool update-shell" in line["path"]
 
 
-@pytest.mark.parametrize("body", ["cat >/dev/null", "cat >/dev/null; echo 'engram: semantic recall is OFF - X: y'", "exit 3"])
+@pytest.mark.parametrize("body", ["cat >/dev/null", "cat >/dev/null; echo 'cogscribe: semantic recall is OFF - X: y'", "exit 3"])
 def test_self_test_failure(box, capsys, body):
-    box.engram(body)
+    box.cogscribe(body)
     rc, line, _ = _setup(capsys)
     assert rc == 1 and line["self-test"].startswith("failed: ")
 
 
 def test_self_test_removes_its_store_and_ignores_the_kill_switch(box, capsys, monkeypatch):
-    monkeypatch.setenv("ENGRAM_DISABLE", "1")
-    box.engram('cat >/dev/null; echo "$3" > %s; [ "$ENGRAM_HOOK_BUDGET_S" -ge 60 ] && '  # slow is not "not ready"
-               'echo "$ENGRAM_DISABLE - [project] setup-probe-harbor — x"' % (box.root / "dir"))
+    monkeypatch.setenv("COGSCRIBE_DISABLE", "1")
+    box.cogscribe('cat >/dev/null; echo "$3" > %s; [ "$COGSCRIBE_HOOK_BUDGET_S" -ge 60 ] && '  # slow is not "not ready"
+               'echo "$COGSCRIBE_DISABLE - [project] setup-probe-harbor — x"' % (box.root / "dir"))
     assert _setup(capsys)[0] == 0
     assert not Path((box.root / "dir").read_text().strip()).exists()
 
@@ -343,5 +343,5 @@ def test_interrupt_is_clean(box, capsys, monkeypatch):
 
 @pytest.mark.skipif(not embed.model_available(), reason="bge-m3 not in local HF cache")
 def test_the_real_hook_passes_the_self_test():
-    r = subprocess.run([sys.executable, "-m", "engram.cli", "setup", "--no-plugin"], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-m", "cogscribe.cli", "setup", "--no-plugin"], capture_output=True, text=True)
     assert r.returncode == 0 and "self-test: ok (" in r.stdout, r.stdout + r.stderr

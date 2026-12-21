@@ -1,4 +1,4 @@
-"""Recorded rejections surfaced at prompt time by `engram hook`.
+"""Recorded rejections surfaced at prompt time by `cogscribe hook`.
 
 A rejection entry is one whole note line (or the description) carrying a rejection marker, embedded as
 `<note name>: <line>` (the line alone loses its referent). Entries are extra rows of the recall index
@@ -58,15 +58,15 @@ def one_line(s) -> str:
 
 
 def floor() -> float:
-    raw = os.environ.get("ENGRAM_REJECT_SURFACE_FLOOR")  # read at use; an explicit value wins over the model's
+    raw = os.environ.get("COGSCRIBE_REJECT_SURFACE_FLOOR")  # read at use; an explicit value wins over the model's
     if raw is None:
-        from engram.embed import active
+        from cogscribe.embed import active
 
         return active().reject_floor
     try:
         return float(raw)
     except ValueError as e:
-        raise ValueError(f"ENGRAM_REJECT_SURFACE_FLOOR must be a number, got {raw!r}") from e
+        raise ValueError(f"COGSCRIBE_REJECT_SURFACE_FLOOR must be a number, got {raw!r}") from e
 
 
 def surface(found) -> list[str]:
