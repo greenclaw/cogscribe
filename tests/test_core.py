@@ -1,9 +1,9 @@
-"""Unit tests for engram core scoring + note parsing (no model needed)."""
+"""Unit tests for cogscribe core scoring + note parsing (no model needed)."""
 from datetime import date
 
 import pytest
 
-from engram.core import (
+from cogscribe.core import (
     DEFAULT_WEIGHTS,
     MemoryNoteError,
     default_importance,
@@ -12,7 +12,7 @@ from engram.core import (
     recency_decay,
     score,
 )
-from engram.store import _iter_notes
+from cogscribe.store import _iter_notes
 
 # --- importance ---------------------------------------------------------
 
@@ -128,9 +128,9 @@ def test_iter_notes_is_recursive_and_skips_index_and_memory(tmp_path):
     (sub / "deep.md").write_text("---\nname: d\n---\ny\n")
     (tmp_path / "MEMORY.md").write_text("# index\n")
     (sub / "MEMORY.md").write_text("# nested index\n")
-    eng = tmp_path / ".engram"
+    eng = tmp_path / ".cogscribe"
     eng.mkdir()
     (eng / "stray.md").write_text("---\nname: s\n---\nz\n")
 
     names = sorted(p.name for p in _iter_notes(tmp_path))
-    assert names == ["deep.md", "top.md"]  # recursive; no MEMORY.md at any level; nothing under .engram
+    assert names == ["deep.md", "top.md"]  # recursive; no MEMORY.md at any level; nothing under .cogscribe

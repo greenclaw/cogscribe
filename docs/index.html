@@ -3,24 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>engram: long-term memory for Claude Code</title>
-<meta name="description" content="Engram gives Claude Code a long-term memory made of plain markdown files in git.">
+<title>Cogscribe: long-term memory for Claude Code</title>
+<meta name="description" content="Cogscribe gives Claude Code a long-term memory made of plain markdown files in git.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" type="image/svg+xml" href="site/favicon.svg">
 <!-- link previews need absolute addresses; the page itself never loads these -->
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="engram">
-<meta property="og:title" content="engram: long-term memory for Claude Code">
-<meta property="og:description" content="Engram gives Claude Code a long-term memory made of plain markdown files in git.">
-<meta property="og:url" content="https://greenclaw.github.io/engram/">
-<meta property="og:image" content="https://greenclaw.github.io/engram/site/social.png">
+<meta property="og:site_name" content="Cogscribe">
+<meta property="og:title" content="Cogscribe: long-term memory for Claude Code">
+<meta property="og:description" content="Cogscribe gives Claude Code a long-term memory made of plain markdown files in git.">
+<meta property="og:url" content="https://greenclaw.github.io/cogscribe/">
+<meta property="og:image" content="https://greenclaw.github.io/cogscribe/site/social.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Memory you can read, diff and undo. A note card stands in an open drawer of an iron card catalogue.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="engram: long-term memory for Claude Code">
-<meta name="twitter:description" content="Engram gives Claude Code a long-term memory made of plain markdown files in git.">
-<meta name="twitter:image" content="https://greenclaw.github.io/engram/site/social.png">
+<meta name="twitter:title" content="Cogscribe: long-term memory for Claude Code">
+<meta name="twitter:description" content="Cogscribe gives Claude Code a long-term memory made of plain markdown files in git.">
+<meta name="twitter:image" content="https://greenclaw.github.io/cogscribe/site/social.png">
 <style>
 /* Besley and Courier Prime: SIL OFL 1.1, Latin subsets, licences in site/fonts/ */
 @font-face{font-family:"Besley";font-weight:400 900;font-style:normal;font-display:block;src:url(site/fonts/Besley.woff2) format("woff2")}
@@ -179,6 +179,27 @@ svg .en{font-family:var(--type);font-weight:700;fill:#0f1d24}
 .under{margin-top:14px;font:700 17px/1.4 var(--head)}
 .with .under{margin-top:22px}
 .small{margin-top:20px;font-size:15px;color:var(--text-2)}
+
+/* ---------- tally: one card per decision; the curator's are green and stamped ---------- */
+.tally{padding-block:8px 84px}
+.tally-head{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1fr);gap:12px clamp(28px,4vw,72px);align-items:end;margin-bottom:40px}
+.tally p{font-family:var(--head)}
+.batch{display:grid;grid-template-columns:minmax(0,290px) minmax(0,1fr);gap:16px clamp(24px,2.6vw,44px);align-items:center}
+.batch+.batch{margin-top:36px}
+.batch h3{font-size:19px;line-height:1.2}
+.batch p{margin-top:6px;line-height:1.45}
+.cards{display:grid;grid-template-columns:repeat(20,minmax(0,1fr));gap:12px 7px}
+.cards>*{height:66px;display:grid;place-items:center;color:var(--acc-ink);border:2px solid var(--ink);border-radius:5px;box-shadow:3px 3px 0 var(--shadow);background:repeating-linear-gradient(transparent 0 10px,var(--rule) 10px 11px) 0 12px/100% 44px no-repeat var(--card)}
+.cards>b{background:var(--acc)}
+.cards>b::after{content:"ADD";font:900 11.5px/1 var(--head);letter-spacing:.02em;border:1.5px solid;border-radius:3px;padding:4px 2px 3px;transform:rotate(-8deg)}
+.batch strong{white-space:nowrap}
+.tally .small{margin-top:34px}
+.tally .small a{padding-block:12px;color:var(--text);font-weight:700;text-decoration-color:var(--link-u);text-underline-offset:4px}
+@media (max-width:1399px){.cards{grid-template-columns:repeat(10,minmax(0,1fr))}.cards>b::after{font-size:13.5px;padding-inline:4px}}
+@media (max-width:1100px){.tally-head{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){.tally{padding-block:0 64px}.batch{grid-template-columns:minmax(0,1fr)}.cards{grid-template-columns:repeat(5,minmax(0,1fr))}.cards>*{height:50px}}
+@media screen and (prefers-reduced-motion:no-preference){.js .cards:not(.in) b{opacity:0}.cards.in b{animation:drop .45s cubic-bezier(.25,1.1,.4,1) backwards}}
+@keyframes drop{from{opacity:0;transform:translateY(-24px)}}
 
 /* ---------- follow ---------- */
 .follow{padding-block:44px 84px}
@@ -347,18 +368,18 @@ html:not(.js) .step{padding-block:22px}
 
 <header class="hero field" id="top">
   <nav class="nav wrap" aria-label="Main">
-    <a class="mark-tab" href="#top">engram</a>
+    <a class="mark-tab" href="#top">cogscribe</a>
     <ul>
       <li><a href="#follow">Follow one fact</a></li>
       <li><a href="#disk">On disk</a></li>
       <li><a href="#install">Install</a></li>
-      <li><a href="https://github.com/greenclaw/engram">GitHub</a></li>
+      <li><a href="https://github.com/greenclaw/cogscribe">GitHub</a></li>
     </ul>
   </nav>
   <div class="wrap hero-grid">
     <div class="hero-copy">
       <h1>Memory you can read, diff and undo.</h1>
-      <p class="lede">Engram gives Claude Code a long-term memory made of plain markdown files in git. A curator writes the notes after you finish, and recall brings up the ones that match your prompt.</p>
+      <p class="lede">Cogscribe gives Claude Code a long-term memory made of plain markdown files in git. A curator writes the notes after you finish, and recall brings up the ones that match your prompt.</p>
       <div class="btns"><a class="btn solid" href="#install">Install</a><a class="btn" href="#follow">Follow one fact</a></div>
     </div>
     <div class="frame hero-scene" aria-hidden="true">
@@ -370,7 +391,7 @@ html:not(.js) .step{padding-block:22px}
             <div class="kind">[gotcha]</div>
             <div class="face">
               <div class="txt"><b class="ttl">tests-run-on-real-postgres</b><p>Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...</p></div>
-              <span class="stamp s-com">COMMITTED<br>f634084</span><i class="hole"></i>
+              <span class="stamp s-com">COMMITTED<br>fb35083</span><i class="hole"></i>
             </div>
           </div>
           <svg viewBox="0 0 800 560" data-draw="drawerFront"></svg>
@@ -386,15 +407,15 @@ html:not(.js) .step{padding-block:22px}
     <div class="why-intro">
       <h2 id="why-t">One question, asked weeks later</h2>
       <p class="ask">Do we really need a database server just to run the tests?</p>
-      <p class="small">Example answers, written by hand. The recalled note is real engram output.</p>
+      <p class="small">Example answers, written by hand. The recalled note is real Cogscribe output.</p>
     </div>
     <div class="side without">
-      <h3>Without engram</h3>
+      <h3>Without Cogscribe</h3>
       <div class="sheet"><p>No, we can drop it. I can switch the test settings to in-memory SQLite. Then no server is needed. Shall I do it?</p></div>
       <p class="under">You turned this down weeks ago. Now you explain it again.</p>
     </div>
     <div class="side with">
-      <h3>With engram</h3>
+      <h3>With Cogscribe</h3>
       <div class="sheet">
         <p class="recalled">[gotcha] <b>tests-run-on-real-postgres</b> — Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; "relation orders does not exist" means the test DB is empty</p>
         <p class="read">Read tests-run-on-real-postgres.md</p>
@@ -405,11 +426,29 @@ html:not(.js) .step{padding-block:22px}
   </div>
 </section>
 
+<section class="tally" id="tally" aria-labelledby="tally-t">
+  <div class="wrap">
+    <div class="tally-head">
+      <h2 id="tally-t">Twenty sessions, twenty decisions kept</h2>
+      <p>We ran the same 20 short sessions in two projects, each session ending with an explicit decision; Claude Code saved some by itself, and Cogscribe's curator, run right after the session, added the rest.</p>
+    </div>
+    <div class="batch">
+      <div><h3>A project without notes</h3><p>Claude Code saved <strong>9</strong> by itself. The curator added the other <strong>11 of 11</strong>.</p></div>
+      <div class="cards" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
+    </div>
+    <div class="batch">
+      <div><h3>A project with 120 notes</h3><p>Claude Code saved <strong>13</strong> by itself. The curator added the other <strong>7 of 7</strong>.</p></div>
+      <div class="cards" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
+    </div>
+    <p class="small">Recall can help only once the index outgrows what Claude Code loads, and that part is not proven yet. <a href="https://github.com/greenclaw/cogscribe/blob/main/bench/value/README.md">How we measured</a></p>
+  </div>
+</section>
+
 <section class="follow field" id="follow" aria-labelledby="follow-t">
   <div class="wrap">
     <div class="follow-head">
       <h2 id="follow-t">Follow one fact</h2>
-      <p>One sentence from a session in a project called shop-api, from the moment you say it to the day it stops being true. The session is an example. The outputs are real: engram ran on a small example store. Long paths and some lines are cut.</p>
+      <p>One sentence from a session in a project called shop-api, from the moment you say it to the day it stops being true. The session is an example. The outputs are real: Cogscribe ran on a small example store. Long paths and some lines are cut.</p>
     </div>
     <div class="player" id="player" data-player>
       <div class="tabs" role="tablist" aria-label="Follow one fact"></div>
@@ -424,7 +463,7 @@ html:not(.js) .step{padding-block:22px}
                 <p class="txt raw">No, not SQLite. We tried it: SQLite ignores SELECT ... FOR UPDATE, so the tests stayed green while two checkouts sold the same last item. Tests run on real Postgres.</p>
                 <div class="txt note"><b class="ttl">tests-run-on-real-postgres</b><p>Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...</p><p class="rej">Rejected (2026-12-18): switching the test settings to in-memory SQLite - SQLite ignores `SELECT ... FOR UPDATE`, ...</p></div>
                 <i class="hole"></i>
-                <span class="stamp s-com">COMMITTED<br>f634084</span><span class="stamp s-add">ADD</span><span class="stamp s-inv">INVALIDATED</span>
+                <span class="stamp s-com">COMMITTED<br>fb35083</span><span class="stamp s-add">ADD</span><span class="stamp s-inv">INVALIDATED</span>
               </div>
             </div>
             <div class="card newcard">
@@ -441,7 +480,7 @@ html:not(.js) .step{padding-block:22px}
           <button class="btn" type="button" id="prev">Back</button>
           <button class="btn play" type="button" id="play"><i aria-hidden="true"></i><span>Play</span></button>
           <p class="hint" aria-hidden="true"><kbd>&#8592;</kbd><kbd>&#8594;</kbd> keys work too</p>
-          <div class="ends" hidden><a class="btn solid" id="inst" href="#install">Install engram</a><button class="btn" type="button" id="again">Run it again</button></div>
+          <div class="ends" hidden><a class="btn solid" id="inst" href="#install">Install Cogscribe</a><button class="btn" type="button" id="again">Run it again</button></div>
         </div>
         <div class="steps" aria-live="off">
           <article class="step"><div class="body">
@@ -454,9 +493,9 @@ html:not(.js) .step{padding-block:22px}
           <article class="step"><div class="body">
             <h3>The session ends</h3>
             <p class="say">The Stop hook queues the transcript for later and commits the notes that changed. This step uses no model.</p>
-            <div class="out"><pre><span class="cmd">$ engram pending list</span>
+            <div class="out"><pre><span class="cmd">$ cogscribe pending list</span>
 <mark>"7d3f0b1e-52c4-4a8e-9b60-2f1c8ad4e713"</mark>: { "transcript_path": ".../7d3f0b1e-52c4-4a8e-9b60-2f1c8ad4e713.jsonl" }</pre><pre><span class="cmd">$ git log -1 --oneline --stat</span>
-6737498 engram: journal 7d3f0b1e (1 files)
+1117444 cogscribe: journal 7d3f0b1e (1 files)
  payment-webhooks-replay.md | 2 +-</pre></div>
           </div></article>
           <article class="step"><div class="body">
@@ -466,23 +505,23 @@ html:not(.js) .step{padding-block:22px}
           </div></article>
           <article class="step"><div class="body">
             <h3>Code checks it, git keeps it</h3>
-            <p class="say">Engram checks paths, required fields and secrets before it writes anything. Then the change-set lands as one commit, and git revert undoes exactly that.</p>
-            <div class="out"><pre><span class="cmd">$ engram curate apply changeset.json</span>
+            <p class="say">Cogscribe checks paths, required fields and secrets before it writes anything. Then the change-set lands as one commit, and git revert undoes exactly that.</p>
+            <div class="out"><pre><span class="cmd">$ cogscribe curate apply changeset.json</span>
 +++ b/tests-run-on-real-postgres.md
 <mark>+description: Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...
 +Rejected (2026-12-18): switching the test settings to in-memory SQLite - SQLite ignores `SELECT ... FOR UPDATE`, ...</mark>
-committed f634084 in .../memory (undo: git -C .../memory revert f634084)</pre><p class="cap2">A change-set with a key in it is refused:</p><pre>engram curate: ADD backup-bucket-access: backup-bucket-access.md: holds what looks like a secret (aws access key id); ...</pre></div>
+committed fb35083 in .../memory (undo: git -C .../memory revert fb35083)</pre><p class="cap2">A change-set with a key in it is refused:</p><pre>cogscribe curate: ADD backup-bucket-access: backup-bucket-access.md: holds what looks like a secret (aws access key id); ...</pre></div>
           </div></article>
           <article class="step"><div class="body">
             <h3>Weeks later, you ask</h3>
             <p class="say">You never say Postgres or SQLite. Claude Code loads the start of the index by itself; recall adds notes beyond it and strong matches, like this one.</p>
-            <div class="out"><pre>Do we really need a database server just to run the tests?</pre><pre><span class="cmd">engram semantic recall (background context; verify before asserting — read the full note at its path if it matters):</span>
+            <div class="out"><pre>Do we really need a database server just to run the tests?</pre><pre><span class="cmd">cogscribe semantic recall (background context; verify before asserting — read the full note at its path if it matters):</span>
 <mark>- [gotcha] tests-run-on-real-postgres — Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; "relation orders does not exist" means the test DB is empty (.../tests-run-on-real-postgres.md)</mark></pre></div>
           </div></article>
           <article class="step"><div class="body">
             <h3>The fact changes</h3>
             <p class="say">Checkout no longer takes row locks, so you move the tests to SQLite. The curator adds a new note and marks the old one invalidated. The old file stays in git, and recall stops showing it.</p>
-            <div class="out"><pre>ad6171c engram: curate (ADD, INVALIDATE)
+            <div class="out"><pre>48399a5 cogscribe: curate (ADD, INVALIDATE)
 <mark>--- a/tests-run-on-real-postgres.md
 +invalidated_by: tests-run-on-in-memory-sqlite</mark></pre><pre><span class="cmd">same prompt: old note gone. MEMORY.md now has:</span>
 - [Tests run on in-memory SQLite](tests-run-on-in-memory-sqlite.md): `uv run pytest`, no server; no more Postgres</pre></div>
@@ -497,7 +536,7 @@ committed f634084 in .../memory (undo: git -C .../memory revert f634084)</pre><p
   <div class="wrap">
     <div class="disk-intro">
       <h2 id="disk-t">A folder you can open</h2>
-      <p>Each note is a markdown file with a short header. You can read, edit and grep it without engram. The search index is rebuilt from these files.</p>
+      <p>Each note is a markdown file with a short header. You can read, edit and grep it without Cogscribe. The index is rebuilt from these files.</p>
     </div>
     <div class="disk-grid">
       <div class="files"><span class="root">memory/</span>
@@ -506,7 +545,7 @@ committed f634084 in .../memory (undo: git -C .../memory revert f634084)</pre><p
           <li class="pull">money-in-integer-cents.md</li>
           <li>order-export-is-streamed.md</li><li>payment-webhooks-replay.md</li><li>small-pull-requests.md</li><li>tests-run-on-in-memory-sqlite.md</li>
           <li class="gone"><span>tests-run-on-real-postgres.md</span><span class="stamp">INVALIDATED</span></li>
-          <li class="box">.git/</li><li class="box">.engram/ (index, rebuilt from the notes)</li>
+          <li class="box">.git/</li><li class="box">.cogscribe/ (index, rebuilt from the notes)</li>
         </ul>
       </div>
       <div class="bigcard">
@@ -535,12 +574,12 @@ All amounts in shop-api are integer cents (`amount_cents`), in the database, in 
     <div><h2 id="install-t">Install</h2>
       <p class="needs">Needs macOS 14 or later (Apple silicon) or Linux, Claude Code, Python 3.11 or later and uv. Runs on your machine, with no service and no database. Setup downloads a 0.6 GB model once, and curation runs on your own Claude Code account.</p></div>
     <div class="order">
-      <code><span>$ </span>uv tool install git+https://github.com/<wbr>greenclaw/<wbr>engram</code>
-      <code><span>$ </span>engram setup</code>
+      <code><span>$ </span>uv tool install git+https://github.com/<wbr>greenclaw/<wbr>cogscribe</code>
+      <code><span>$ </span>cogscribe setup</code>
       <i class="hole"></i><i class="rod"></i>
     </div>
   </section>
-  <footer><div class="wrap">Apache-2.0, <a href="https://github.com/greenclaw/engram">github.com/greenclaw/engram</a></div></footer>
+  <footer><div class="wrap">Apache-2.0, <a href="https://github.com/greenclaw/cogscribe">github.com/greenclaw/cogscribe</a></div></footer>
 </div>
 
 <script>
@@ -591,7 +630,7 @@ const catalogue = [
   () => [enamel(201, 60, 196, 'Stop hook', 'queue, journal commit') + sheet(112, 138, 3, 'card-3') + sheet(84, 156, -4, 'card-2'),
     plate(44, 384, 512, 134) + R(44, 384, 512, 13, 'br') + rivets(62, 538, 410, 9) + rivets(62, 538, 505, 9)
     + R(88, 432, 176, 48, 'br', O()) + R(94, 438, 164, 36, 'dial', O(2)) + T(176, 463, 'pending', 23) + G(330, 428, R(4, 5, 176, 62, 'deep', N, 4) + R(0, 0, 176, 62, 'card', O(2.5), 4) + T(12, 18, 'journal', 14, 'ink', 'start'))
-    + '<g class="journal">' + inked(392, 458, 104, '6737498', -2).replace('font-size="21"', 'font-size="18"').replace('height="36"', 'height="30"').replace('y="26"', 'y="21"') + '</g>' + bench()],
+    + '<g class="journal">' + inked(392, 458, 104, '1117444', -2).replace('font-size="21"', 'font-size="18"').replace('height="36"', 'height="30"').replace('y="26"', 'y="21"') + '</g>' + bench()],
   /* 3 the curator writes the note; UPDATE and NOOP cards lie behind */
   () => [enamel(206, 34, 190, 'curator', 'headless Claude run') + mini(98, 116, -2, 204, 170, 'order-export-', 'is-streamed', inked(58, 55, 112, 'UPDATE', 3)) + mini(300, 110, 2, 204, 170, 'money-in-', 'integer-cents', inked(52, 54, 86, 'NOOP', 3)) + plate(40, 496, 520, 24),
     plate(40, 508, 520, 44) + ['ADD', 'UPDATE', 'INVALIDATE', 'NOOP'].map((s, i) => { const x = [62, 156, 270, 416][i], w = [82, 102, 134, 88][i]; return R(x, 517, w, 26, i ? 'iron-lo' : 'acc', O(2.5), 5) + T(x + w / 2, 536, s, 16, i ? 'lit' : 'on'); }).join('')],
@@ -820,6 +859,12 @@ function setMode() {
   player.classList.toggle('static', on);
   steps.forEach((s, i) => { if (on) { s.removeAttribute('role'); s.removeAttribute('aria-labelledby'); } else { s.setAttribute('role', 'tabpanel'); s.setAttribute('aria-labelledby', 'tab' + (i + 1)); } });
 }
+/* the curator's cards drop in once, when their row is first seen */
+$$('.cards').forEach(r => {
+  $$('b', r).forEach((b, i) => { b.style.animationDelay = i * 70 + 'ms'; });
+  new IntersectionObserver(([e], o) => { if (e.isIntersecting) { r.classList.add('in'); o.disconnect(); } }, { threshold: .4 }).observe(r);
+});
+
 build(); paint(1); setMode(); calm.addEventListener('change', setMode);
 /* setMode stops the timer; a story that was playing starts this step's reading time again */
 narrow.addEventListener('change', () => { build(); paint(cur); setMode(); if (auto && seen) prime(0); });

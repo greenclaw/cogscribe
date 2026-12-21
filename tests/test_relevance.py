@@ -7,9 +7,9 @@ import numpy as np
 import pytest
 
 import bench_precision
-from engram import embed, relevance, store
-from engram.cli import _store_candidates, main
-from engram.relevance import (
+from cogscribe import embed, relevance, store
+from cogscribe.cli import _store_candidates, main
+from cogscribe.relevance import (
     Calibration,
     index_loaded,
     loaded_part,
@@ -17,7 +17,7 @@ from engram.relevance import (
     select,
     visible_files,
 )
-from engram.store import Hit, Hits
+from cogscribe.store import Hit, Hits
 
 FIXTURES = Path(__file__).parent / "fixtures"
 needs_model = pytest.mark.skipif(not embed.model_available(), reason="bge-m3 not in local HF cache")
@@ -141,18 +141,18 @@ def test_without_a_loaded_index_every_note_is_hidden(tmp_path, monkeypatch):
 
 def test_explicit_floor_and_uncalibrated_model(tmp_path, monkeypatch):
     f = _found(tmp_path, monkeypatch, {"a": 0.55, "b": 0.3}, None)
-    monkeypatch.setenv("ENGRAM_RELEVANCE_FLOOR", "0.2")
+    monkeypatch.setenv("COGSCRIBE_RELEVANCE_FLOOR", "0.2")
     assert [h.name for h in select(tmp_path, "a prompt", f, 3)] == ["a", "b"]
-    monkeypatch.delenv("ENGRAM_RELEVANCE_FLOOR")
+    monkeypatch.delenv("COGSCRIBE_RELEVANCE_FLOOR")
     monkeypatch.setattr(relevance, "calibration", lambda: None)
     assert [h.name for h in select(tmp_path, "a prompt", f, 3)] == ["a"]  # the plain 0.35
 
 
 def test_explicit_floor_is_a_minimum_for_visible_notes_too(tmp_path, monkeypatch):
     f = _found(tmp_path, monkeypatch, {"a": 0.75, "b": 0.95}, ["a", "b"])
-    monkeypatch.setenv("ENGRAM_RELEVANCE_FLOOR", "0.9")
+    monkeypatch.setenv("COGSCRIBE_RELEVANCE_FLOOR", "0.9")
     assert [h.name for h in select(tmp_path, "a prompt", f, 3)] == ["b"]
-    monkeypatch.setenv("ENGRAM_RELEVANCE_FLOOR", "0.99")
+    monkeypatch.setenv("COGSCRIBE_RELEVANCE_FLOOR", "0.99")
     assert select(tmp_path, "a prompt", f, 3) == []
 
 
@@ -189,14 +189,14 @@ def test_only_the_store_claude_code_loads_has_a_loaded_index(tmp_path, monkeypat
 
 @pytest.mark.parametrize("model", embed.MODELS, ids=lambda m: m.name)
 def test_every_embedder_has_its_own_calibration(monkeypatch, model):
-    monkeypatch.delenv("ENGRAM_EMBED_REPO", raising=False)
+    monkeypatch.delenv("COGSCRIBE_EMBED_REPO", raising=False)
     monkeypatch.setattr(embed, "_chosen", {})
     monkeypatch.setattr(embed, "_cached", lambda m: ["graph", "tokenizer"] if m is model else None)
     assert relevance.calibration() == (model.name, relevance.CALIBRATION[model.name])
 
 
 def test_unknown_model_has_no_calibration(monkeypatch):
-    monkeypatch.setenv("ENGRAM_EMBED_REPO", "someone/else")
+    monkeypatch.setenv("COGSCRIBE_EMBED_REPO", "someone/else")
     assert relevance.calibration() is None
 
 

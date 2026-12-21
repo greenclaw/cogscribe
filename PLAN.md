@@ -1,4 +1,4 @@
-# PLAN — engram build
+# PLAN — Cogscribe build
 
 **Decision (Option i):** build a thin, **service-less** layer over the user's own `memory/*.md`
 (not adopt basic-memory's server). Rationale: (a) semantic recall is commodity but building it thin
@@ -64,7 +64,7 @@ original claude-bench framing) — the live hook wiring now exists, so dogfoodin
 ## Increment 2 — curator (b)  [THE NOVEL PART]
 **Status (2026-07-06): increment 2 complete.** Deterministic core ✅ (`curate.py`: change-set → diff →
 pathspec-only git commit; path-contained; UPDATE preserves frontmatter; INVALIDATE keeps
-the note; 2026-12-17, GATE-1: the human gate that sat between diff and commit was removed). LLM adjudication ✅ (`/engram-curate` skill, incl. the decision-5 evolution re-touch step).
+the note; 2026-12-17, GATE-1: the human gate that sat between diff and commit was removed). LLM adjudication ✅ (`/cogscribe-curate` skill, incl. the decision-5 evolution re-touch step).
 `mem_curate` bench ✅. Auto-gate ✅ calibrated (see done-when below). Pending-store + Stop-hook ✅
 (`pending.py`: enqueue on Stop, dedup by session_id, skill drains — the manual flow, auto-fed).
 **Build:**

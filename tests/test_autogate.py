@@ -2,7 +2,7 @@
 import pytest
 
 from bench_curate import calibrate, score_changeset
-from engram.curate import auto_approvable
+from cogscribe.curate import auto_approvable
 
 # --- auto_approvable ---------------------------------------------------------
 

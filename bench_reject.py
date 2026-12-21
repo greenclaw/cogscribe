@@ -1,4 +1,4 @@
-"""REJECT-2 bench: does `engram hook` print the recorded rejection a prompt is about, and how often does it
+"""REJECT-2 bench: does `cogscribe hook` print the recorded rejection a prompt is about, and how often does it
 print one for an unrelated prompt? Measures through the shipped entrypoint (`main(["hook", ...])`, stdin
 JSON, parsing the printed `[rejected]` lines). Data is passed in; nothing real is committed.
 
@@ -9,7 +9,7 @@ lines:     [{"store", "note", "line", "id", "label"}]   (the recorded lines; lab
 prompts:   [{"store", "line_id", "prompt"}]             (positives: the prompt is about that line's topic)
 negatives: [{"project", "prompt"}]                      (real prompts, run against every store in --lines)
 labels:    [{"store", "prompt_sha", "line", "label": "on"|"off"}]  (a negative's surfaced line: on-topic or not)
-DIR/<store> is a memory dir; the hook writes its index under DIR/<store>/.engram — point it at copies.
+DIR/<store> is a memory dir; the hook writes its index under DIR/<store>/.cogscribe — point it at copies.
 """
 from __future__ import annotations
 
@@ -23,8 +23,8 @@ import re
 import sys
 from pathlib import Path
 
-from engram.cli import main
-from engram.rejections import is_rejection, one_line
+from cogscribe.cli import main
+from cogscribe.rejections import is_rejection, one_line
 
 PREFIX = "- [rejected] "
 TAIL = re.compile(r" \(([^()]*)\)$")
@@ -51,7 +51,7 @@ def hook(store: Path, prompt: str) -> tuple[list[tuple[str, str]], list[tuple[st
 
 def scores(store: Path, prompt: str) -> dict[str, float]:
     """Raw cosine of the prompt with each rejection row, keyed by its printed text (annotation only)."""
-    from engram.store import recall
+    from cogscribe.store import recall
 
     return {one_line(m["text"])[:300]: c for c, m in recall(store, prompt).rejections()}
 
@@ -100,7 +100,7 @@ def run(args) -> int:
     if args.prompts:
         prompts = json.loads(Path(args.prompts).read_text())
         n_hit = 0
-        print(f"floor {os.environ.get('ENGRAM_REJECT_SURFACE_FLOOR', '(default)')}")
+        print(f"floor {os.environ.get('COGSCRIBE_REJECT_SURFACE_FLOOR', '(default)')}")
         print("== positives")
         for p in prompts:
             target, store = lines[p["line_id"]], root / p["store"]

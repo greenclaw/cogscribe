@@ -4,7 +4,7 @@ explicit commands fail loud."""
 import io
 import json
 
-from engram.cli import default_memory_dir, main
+from cogscribe.cli import default_memory_dir, main
 
 
 def _store(home, project_path):
@@ -25,7 +25,7 @@ def test_derives_store_from_cwd(tmp_path, monkeypatch):
 
 def test_worktree_maps_to_main_project(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    proj = tmp_path / "projects" / "engram"
+    proj = tmp_path / "projects" / "cogscribe"
     d = _store(tmp_path, proj)
     assert default_memory_dir(proj / ".worktrees" / "feature-x" / "sub") == d
 

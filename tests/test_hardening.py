@@ -6,9 +6,9 @@ from datetime import date
 
 import pytest
 
-from engram.core import parse_note
-from engram.curate import CurateError, apply
-from engram.embed import model_available
+from cogscribe.core import parse_note
+from cogscribe.curate import CurateError, apply
+from cogscribe.embed import model_available
 
 
 def _note(mem, name, front="", body="body", sub=None):
@@ -97,7 +97,7 @@ def test_no_commit_to_enclosing_repo(tmp_path, git_repo):
     with pytest.raises(CurateError, match="inside repo"):  # no commit possible → no undo → refuse the write
         apply(mem, {"changes": [{"op": "ADD", "name": "n", "description": "d", "body": "b"}]})
     after = subprocess.run(["git", "-C", str(outer), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
-    assert before == after  # no engram commit onto the enclosing repo
+    assert before == after  # no cogscribe commit onto the enclosing repo
     assert not (mem / "n.md").exists()
 
 
@@ -122,7 +122,7 @@ def test_invalidate_does_not_refresh_recency(tmp_path):
 
 @pytest.mark.skipif(not model_available(), reason="bge-m3 not cached")
 def test_invalidated_note_not_recalled(tmp_path):
-    from engram.store import build_index, recall
+    from cogscribe.store import build_index, recall
 
     mem = tmp_path / "m"
     mem.mkdir()
@@ -136,7 +136,7 @@ def test_invalidated_note_not_recalled(tmp_path):
 # --- hook output injection (#1) ---------------------------------------------
 
 def test_cli_curate_error_is_clean_not_traceback(tmp_path, capsys):
-    from engram.cli import main
+    from cogscribe.cli import main
 
     mem = tmp_path / "m"
     mem.mkdir()
@@ -150,8 +150,8 @@ def test_cli_curate_error_is_clean_not_traceback(tmp_path, capsys):
 
 @pytest.mark.skipif(not model_available(), reason="bge-m3 not cached")
 def test_hook_output_single_line_per_hit(tmp_path, monkeypatch, capsys):
-    from engram.cli import main
-    from engram.store import build_index
+    from cogscribe.cli import main
+    from cogscribe.store import build_index
 
     mem = tmp_path / "m"
     mem.mkdir()

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from engram.store import build_index, recall
+from cogscribe.store import build_index, recall
 
 # tiny stoplist so the lexical baseline isn't dominated by function words
 _STOP = set(

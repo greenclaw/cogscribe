@@ -7,10 +7,10 @@ from datetime import date
 
 import pytest
 
-from engram.cli import main
-from engram.core import parse_note
-from engram.embed import model_available
-from engram.sweep import dated_lines, retirement
+from cogscribe.cli import main
+from cogscribe.core import parse_note
+from cogscribe.embed import model_available
+from cogscribe.sweep import dated_lines, retirement
 
 needs_model = pytest.mark.skipif(not model_available(), reason="bge-m3 not in local HF cache")
 
@@ -69,7 +69,7 @@ def test_model_free_sweep_ack_and_invalidated(mem, capsys):
     cands = _sweep(mem, capsys)
     assert [(c["kind"], c["name"]) for c in cands] == [("dated-lines", "api-access")]
     assert cands[0]["dates"] == ["2026-12-09", "2026-12-10"]
-    assert not (mem / ".engram" / "index.npy").exists()  # no retiring note → no embedder, no index
+    assert not (mem / ".cogscribe" / "index.npy").exists()  # no retiring note → no embedder, no index
     key = cands[0]["key"]
     capsys.readouterr()
     assert main(["curate", "sweep", "--dir", str(mem), "--ack", key, "a" * 64]) == 0
@@ -86,8 +86,8 @@ def test_model_free_sweep_ack_and_invalidated(mem, capsys):
 
 
 def test_corrupt_acks_read_empty_and_missing_store(mem, capsys, tmp_path):
-    (mem / ".engram").mkdir()
-    (mem / ".engram" / "sweep-acks.json").write_text("{not json")
+    (mem / ".cogscribe").mkdir()
+    (mem / ".cogscribe" / "sweep-acks.json").write_text("{not json")
     assert len(_sweep(mem, capsys)) == 1
     assert main(["curate", "sweep", "--dir", str(tmp_path / "nope"), "--json"]) == 2
 
@@ -99,24 +99,24 @@ def test_multiline_description_lines_count_separately(tmp_path):
 
 
 def test_ack_over_corrupt_file_warns(mem, capsys):
-    (mem / ".engram").mkdir()
-    (mem / ".engram" / "sweep-acks.json").write_text("{not json")
+    (mem / ".cogscribe").mkdir()
+    (mem / ".cogscribe" / "sweep-acks.json").write_text("{not json")
     assert main(["curate", "sweep", "--dir", str(mem), "--ack", "a" * 64]) == 0
     assert "sweep-acks.json" in capsys.readouterr().err
     assert main(["curate", "sweep", "--dir", str(mem), "--ack", "b" * 64]) == 0
     assert capsys.readouterr().err == ""  # a valid file merges silently
-    assert json.loads((mem / ".engram" / "sweep-acks.json").read_text()) == ["a" * 64, "b" * 64]
+    assert json.loads((mem / ".cogscribe" / "sweep-acks.json").read_text()) == ["a" * 64, "b" * 64]
 
 
 @pytest.mark.parametrize("bad", [["unknown-key"], ["a" * 12], ["A" * 64], ["a" * 65], ["a" * 64, "abc123"]])
 def test_ack_refuses_malformed_keys_and_stores_nothing(mem, capsys, bad):
-    acks = mem / ".engram" / "sweep-acks.json"
+    acks = mem / ".cogscribe" / "sweep-acks.json"
     capsys.readouterr()
     assert main(["curate", "sweep", "--dir", str(mem), "--ack", *bad]) == 2
     res = capsys.readouterr()
     wrong = [k for k in bad if k != "a" * 64]
     assert res.err.splitlines() == [
-        f"engram curate sweep: not a candidate key (64 lowercase hex chars expected): {k}" for k in wrong]
+        f"cogscribe curate sweep: not a candidate key (64 lowercase hex chars expected): {k}" for k in wrong]
     assert res.out == "" and not acks.exists()
 
 
@@ -129,7 +129,7 @@ def test_re_ack_of_a_current_key_names_it_again(mem, capsys):
 
 
 def test_ack_stores_keys_when_the_naming_sweep_fails(mem, capsys, monkeypatch):
-    import engram.sweep as sw
+    import cogscribe.sweep as sw
 
     def boom(*a, **k):
         raise ValueError("bad\nnote")
@@ -139,8 +139,8 @@ def test_ack_stores_keys_when_the_naming_sweep_fails(mem, capsys, monkeypatch):
     assert main(["curate", "sweep", "--dir", str(mem), "--ack", "a" * 64]) == 0
     res = capsys.readouterr()
     assert res.out == "acked 1 key(s); 1 stored\n"
-    assert res.err == "engram curate sweep: acked without naming candidates - ValueError: bad note\n"
-    assert json.loads((mem / ".engram" / "sweep-acks.json").read_text()) == ["a" * 64]
+    assert res.err == "cogscribe curate sweep: acked without naming candidates - ValueError: bad note\n"
+    assert json.loads((mem / ".cogscribe" / "sweep-acks.json").read_text()) == ["a" * 64]
 
 
 @needs_model
@@ -250,7 +250,7 @@ def test_retired_identifier_sweep_lists_exact_hits_and_acks(retired_store, capsy
     assert [ln["line"] for ln in got["cluster-access"]["lines"]] == [8]  # below a blank line: file line number
     assert got["MEMORY.md"]["path"] == str(d / "MEMORY.md")
     assert [(ln["line"], ln["identifiers"]) for ln in got["MEMORY.md"]["lines"]] == [(3, ["10.20.30.40"])]
-    assert not (d / ".engram" / "index.npy").exists()  # model-free
+    assert not (d / ".cogscribe" / "index.npy").exists()  # model-free
     assert main(["curate", "sweep", "--dir", str(d), "--ack", *[c["key"] for c in cands]]) == 0
     assert _sweep(d, capsys) == []
     capsys.readouterr()
@@ -287,7 +287,7 @@ def test_plain_render_of_retired_identifier(retired_store, capsys):
     ("rebuild-01.example.internal", False), ("build-01.example.internal_x", False), ("x.10.20.30.40", False),
 ])
 def test_identifier_boundaries(line, hit):
-    from engram.sweep import matched_ids
+    from cogscribe.sweep import matched_ids
 
     assert bool(matched_ids(line, ["build-01.example.internal", "10.20.30.40"])) == hit
     assert matched_ids("10.20.30.40", ["10.20.30.4"]) == []
@@ -308,13 +308,13 @@ def test_retires_parse_precedence_and_nested(tmp_path):
 
 
 def sweep_mod(d):
-    from engram.sweep import sweep
+    from cogscribe.sweep import sweep
 
     return sweep(d)
 
 
 def test_scan_lines_line_numbers_and_frontmatter_keys(tmp_path):
-    from engram.sweep import scan_lines
+    from cogscribe.sweep import scan_lines
 
     text = ("---\nname: n\ndescription: |\n  first host-a.internal\n  - dash line host-b.internal\n"
             "retires:\n- host-c.internal\n- host-d.internal\ntype: project\n---\nbody host-e.internal\n")
@@ -339,7 +339,7 @@ def test_bad_retires_fails_the_sweep_loud(tmp_path, capsys, extra):
 
 
 def test_leading_rule_block_is_body_not_frontmatter(retired_store, capsys):
-    from engram.sweep import scan_lines
+    from cogscribe.sweep import scan_lines
 
     assert scan_lines("---\nSee build-01.example.internal\n---\nx")[:2] == [(1, "---"), (2, "See build-01.example.internal")]
     (retired_store / "MEMORY.md").write_text("---\n- gateway 10.20.30.40\n---\n", encoding="utf-8")
@@ -410,7 +410,7 @@ def test_plain_render_of_integrity_kinds(links_store, capsys):
 
 
 def test_retired_subject_failure_keeps_other_kinds(links_store, capsys, monkeypatch):
-    import engram.sweep as sw
+    import cogscribe.sweep as sw
 
     _write(links_store, "runner", "the build runner was switched off")
 
@@ -423,7 +423,7 @@ def test_retired_subject_failure_keeps_other_kinds(links_store, capsys, monkeypa
     res = capsys.readouterr()
     cands = json.loads(res.out)
     assert len(cands) == 5 and "retired-subject" not in {c["kind"] for c in cands}
-    assert res.err.strip() == "engram curate sweep: retired-subject skipped - RuntimeError: no model"
+    assert res.err.strip() == "cogscribe curate sweep: retired-subject skipped - RuntimeError: no model"
 
 
 @pytest.mark.parametrize("body,dangling", [
@@ -463,8 +463,8 @@ def test_index_link_forms(tmp_path, capsys, line, dead):
 
 
 def test_bad_note_during_retired_subject_stays_loud(links_store, capsys, monkeypatch):
-    import engram.sweep as sw
-    from engram.core import MemoryNoteError
+    import cogscribe.sweep as sw
+    from cogscribe.core import MemoryNoteError
 
     _write(links_store, "runner", "the build runner was switched off")
 
@@ -513,7 +513,7 @@ def test_dangling_ack_returns_when_a_hint_appears_and_hint_flags_invalidated(tmp
 
 
 def test_retired_subject_skip_is_one_line_and_catches_panics(links_store, capsys, monkeypatch):
-    import engram.sweep as sw
+    import cogscribe.sweep as sw
 
     _write(links_store, "runner", "the build runner was switched off")
 
@@ -528,7 +528,7 @@ def test_retired_subject_skip_is_one_line_and_catches_panics(links_store, capsys
     assert main(["curate", "sweep", "--dir", str(links_store), "--json", "--subject"]) == 0
     res = capsys.readouterr()
     assert len(json.loads(res.out)) == 5
-    assert res.err == "engram curate sweep: retired-subject skipped - PanicException: tokenizer panicked at src/lib.rs\n"
+    assert res.err == "cogscribe curate sweep: retired-subject skipped - PanicException: tokenizer panicked at src/lib.rs\n"
 
 
 def test_index_single_quoted_title_and_case_insensitive_fs(tmp_path, capsys):
@@ -577,7 +577,7 @@ def replay_store(tmp_path):
 def test_replay_shape_lists_9_of_9_with_own_recipe_line(replay_store, capsys, monkeypatch):
     import sys
 
-    import engram.sweep as sw
+    import cogscribe.sweep as sw
 
     calls = []
     monkeypatch.setattr(sw, "recall", lambda *a, **k: calls.append(a) or 1 / 0)
@@ -597,7 +597,7 @@ def test_replay_shape_lists_9_of_9_with_own_recipe_line(replay_store, capsys, mo
 
 
 def test_subject_flag_runs_the_pairing(replay_store, capsys, monkeypatch):
-    import engram.sweep as sw
+    import cogscribe.sweep as sw
 
     monkeypatch.setattr(sw, "recall", lambda *a, **k: [])
     assert {c["kind"] for c in _sweep(replay_store, capsys, "--subject")} == {"retired-identifier"}
@@ -720,7 +720,7 @@ def test_statement_word_in_the_link_target_is_not_a_statement(tmp_path, capsys):
 
 
 def test_links_to_treats_a_nul_target_as_unresolvable(tmp_path):
-    from engram import sweep
+    from cogscribe import sweep
 
     note = tmp_path / "a.md"
     note.write_text("x")

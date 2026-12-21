@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from engram.cli import main
-from engram.core import _split_frontmatter
-from engram.curate import CurateError, apply, load_changeset
+from cogscribe.cli import main
+from cogscribe.core import _split_frontmatter
+from cogscribe.curate import CurateError, apply, load_changeset
 
 
 def _note(mem: Path, name, front_extra="", body="body"):
@@ -102,7 +102,7 @@ def test_apply_commits_in_git_repo(tmp_path):
     subprocess.run(["git", "-C", str(mem), "config", "user.name", "t"], check=True)
     apply(mem, {"changes": [{"op": "ADD", "name": "a", "description": "d", "body": "b"}]})
     log = subprocess.run(["git", "-C", str(mem), "log", "--oneline"], capture_output=True, text=True).stdout
-    assert "engram" in log and (mem / "a.md").exists()
+    assert "cogscribe" in log and (mem / "a.md").exists()
 
 
 def test_path_escape_fails_loud(tmp_path):
@@ -156,14 +156,14 @@ def test_commit_does_not_sweep_prestaged_files(tmp_path, git_repo):
     shown = subprocess.run(["git", "-C", str(mem), "show", "--name-only", "--format=", "HEAD"],
                            capture_output=True, text=True).stdout
     assert "note1.md" in shown
-    assert "unrelated.txt" not in shown  # engram must not sweep the user's staged work
+    assert "unrelated.txt" not in shown  # cogscribe must not sweep the user's staged work
     status = subprocess.run(["git", "-C", str(mem), "status", "--short"], capture_output=True, text=True).stdout
     assert "unrelated.txt" in status  # still staged, untouched
 
 
 def _git(mem, *args):
-    # engram's fixed identity: the test must not depend on the machine's git config (CI has no user.name)
-    from engram.journal import GIT_CFG, git_env
+    # cogscribe's fixed identity: the test must not depend on the machine's git config (CI has no user.name)
+    from cogscribe.journal import GIT_CFG, git_env
 
     return subprocess.run(["git", *GIT_CFG, "-C", str(mem), *args], capture_output=True, text=True, check=True,
                           env=git_env()).stdout
@@ -173,7 +173,7 @@ def test_cli_apply_from_stdin_without_terminal_writes_and_commits(tmp_path, monk
     # agents run the CLI with the change-set on stdin and no TTY: no prompt, the change lands and is committed
     import io
 
-    from engram.cli import main
+    from cogscribe.cli import main
 
     mem = tmp_path / "m"
     mem.mkdir()
@@ -183,12 +183,12 @@ def test_cli_apply_from_stdin_without_terminal_writes_and_commits(tmp_path, monk
     assert (mem / "n.md").exists()
     out = capsys.readouterr().out
     assert "nothing applied" not in out and "applied" in out
-    assert _git(mem, "log", "-1", "--format=%an <%ae>|%s") == "engram <engram@localhost>|engram: curate (ADD)\n"
+    assert _git(mem, "log", "-1", "--format=%an <%ae>|%s") == "cogscribe <cogscribe@localhost>|cogscribe: curate (ADD)\n"
     assert _git(mem, "status", "--porcelain") == ""
 
 
 def test_cli_dry_run_writes_nothing_and_commits_nothing(tmp_path, git_repo, capsys):
-    from engram.cli import main
+    from cogscribe.cli import main
 
     mem = git_repo(tmp_path / "m")
     cs = tmp_path / "cs.json"
@@ -201,7 +201,7 @@ def test_cli_dry_run_writes_nothing_and_commits_nothing(tmp_path, git_repo, caps
 
 
 def test_cli_yes_is_an_accepted_no_op(tmp_path):
-    from engram.cli import main
+    from cogscribe.cli import main
 
     mem = tmp_path / "m"
     mem.mkdir()
@@ -224,13 +224,13 @@ def test_non_repo_store_gets_init_and_snapshot_before_write(tmp_path):
     _note(mem, "old", body="pre-existing")
     apply(mem, {"changes": [{"op": "ADD", "name": "new", "description": "d", "body": "b"}]})
     curate, snap = (_git(mem, "show", "--name-only", "--format=%an|%s", r) for r in ("HEAD", "HEAD~1"))
-    assert curate.startswith("engram|engram: curate (ADD)") and "new.md" in curate and "old.md" not in curate
-    assert snap.startswith("engram|engram: journal before curate") and "old.md" in snap and ".gitignore" in snap
-    assert ".engram/" in (mem / ".gitignore").read_text()
+    assert curate.startswith("cogscribe|cogscribe: curate (ADD)") and "new.md" in curate and "old.md" not in curate
+    assert snap.startswith("cogscribe|cogscribe: journal before curate") and "old.md" in snap and ".gitignore" in snap
+    assert ".cogscribe/" in (mem / ".gitignore").read_text()
 
 
 def test_nested_store_is_refused_and_nothing_written(tmp_path, git_repo, capsys):
-    from engram.cli import main
+    from cogscribe.cli import main
 
     outer = git_repo(tmp_path / "outer")
     mem = outer / "memory"
@@ -241,7 +241,7 @@ def test_nested_store_is_refused_and_nothing_written(tmp_path, git_repo, capsys)
     assert main(["curate", "apply", str(cs), "--dir", str(mem)]) == 1
     assert "inside repo" in capsys.readouterr().err
     assert not (mem / "n.md").exists() and "old desc" in (mem / "a.md").read_text()
-    assert not (mem / ".engram").exists()  # refused before the store lock: nothing created
+    assert not (mem / ".cogscribe").exists()  # refused before the store lock: nothing created
     assert subprocess.run(["git", "-C", str(outer), "rev-parse", "-q", "--verify", "HEAD"]).returncode != 0
 
 
@@ -252,13 +252,13 @@ def test_uncommitted_target_edit_is_snapshotted_and_survives_revert(tmp_path):
     p = mem / "fact.md"
     p.write_text(p.read_text().replace("v1", "session edit"))  # uncommitted session edit of the target
     apply(mem, {"changes": [{"op": "UPDATE", "target": "fact", "description": "curated"}]})
-    assert _git(mem, "log", "-2", "--format=%s") == "engram: curate (UPDATE)\nengram: journal before curate (1 files)\n"
+    assert _git(mem, "log", "-2", "--format=%s") == "cogscribe: curate (UPDATE)\ncogscribe: journal before curate (1 files)\n"
     _git(mem, "revert", "--no-edit", "HEAD")
     assert "session edit" in p.read_text() and "curated" not in p.read_text()
 
 
 def test_failed_commit_rolls_back(tmp_path, monkeypatch):
-    from engram import curate
+    from cogscribe import curate
 
     mem = tmp_path / "m"
     _note(mem, "a")
@@ -276,14 +276,14 @@ def test_failed_commit_rolls_back(tmp_path, monkeypatch):
 
 def test_journal_committing_the_write_first_is_not_rolled_back(tmp_path, monkeypatch):
     # a Stop journal landing between our write and our commit: HEAD holds the change, the tree must not go behind it
-    from engram import curate, journal
+    from cogscribe import curate, journal
 
     mem = tmp_path / "m"
     _note(mem, "a")
 
     def journal_wins(d, rel, cs):
         journal._git(d, "add", "-A", "--", *rel)
-        journal._git(d, "commit", "-q", "-m", "engram: journal race", "--", *rel)
+        journal._git(d, "commit", "-q", "-m", "cogscribe: journal race", "--", *rel)
         raise subprocess.CalledProcessError(1, ["git", "commit"], stderr="nothing to commit")
 
     monkeypatch.setattr(curate, "_commit", journal_wins)
@@ -297,7 +297,7 @@ def test_stale_index_lock_is_removed_fresh_one_refuses(tmp_path, monkeypatch):
     import os
     import time
 
-    from engram import curate
+    from cogscribe import curate
 
     monkeypatch.setattr(curate, "LOCK_WAIT_S", 0.2)
     mem = tmp_path / "m"
@@ -336,7 +336,7 @@ def test_failed_write_mid_batch_rolls_back_earlier_writes(tmp_path):
 
 
 def test_unrestorable_file_is_named(tmp_path, monkeypatch):
-    from engram import curate
+    from cogscribe import curate
 
     mem = tmp_path / "m"
     _note(mem, "a")
@@ -357,7 +357,7 @@ def test_unrestorable_file_is_named(tmp_path, monkeypatch):
 
 def test_unwritable_single_note_is_not_reported_applied(tmp_path, capsys):
     # the write fails and leaves the note as in HEAD: that is a failure, not "HEAD already holds the change"
-    from engram.cli import main
+    from cogscribe.cli import main
 
     mem = tmp_path / "m"
     _note(mem, "a")
@@ -370,11 +370,11 @@ def test_unwritable_single_note_is_not_reported_applied(tmp_path, capsys):
         (mem / "a.md").chmod(0o644)
     assert "rolled back" in capsys.readouterr().err
     assert "old desc" in (mem / "a.md").read_text()
-    assert "engram: curate" not in _git(mem, "log", "--format=%s")
+    assert "cogscribe: curate" not in _git(mem, "log", "--format=%s")
 
 
 def test_restore_handles_a_write_cut_inside_a_multibyte_char(tmp_path, monkeypatch):
-    from engram import curate
+    from cogscribe import curate
 
     mem = tmp_path / "m"
     _note(mem, "a", body="заметка")
@@ -393,7 +393,7 @@ def test_restore_handles_a_write_cut_inside_a_multibyte_char(tmp_path, monkeypat
 
 
 def test_unwritable_crlf_note_rolls_back_intact(tmp_path, capsys):
-    from engram.cli import main
+    from cogscribe.cli import main
 
     mem = tmp_path / "m"
     mem.mkdir()
@@ -418,7 +418,7 @@ def test_rollback_waits_for_a_journal_holding_the_lock(tmp_path, monkeypatch):
     import os
     import threading
 
-    from engram import curate, journal
+    from cogscribe import curate, journal
 
     mem = tmp_path / "m"
     _note(mem, "a")
@@ -434,7 +434,7 @@ def test_rollback_waits_for_a_journal_holding_the_lock(tmp_path, monkeypatch):
         def land():
             git("read-tree", "HEAD")
             git("add", "-A", "--", *rel)
-            git("commit", "-q", "-m", "engram: journal race", "--", *rel)  # HEAD moves while the lock is held
+            git("commit", "-q", "-m", "cogscribe: journal race", "--", *rel)  # HEAD moves while the lock is held
             os.replace(alt, lock)
             os.replace(lock, index)  # release, as git does
 
@@ -449,12 +449,12 @@ def test_rollback_waits_for_a_journal_holding_the_lock(tmp_path, monkeypatch):
     assert "changed" in (mem / "a.md").read_text() and _git(mem, "status", "--porcelain") == ""
 
 
-# --- one store lock for engram's git writers (journal commit vs curate apply) -------------------------------
+# --- one store lock for cogscribe's git writers (journal commit vs curate apply) -------------------------------
 
 def test_journal_started_during_apply_waits_for_it(tmp_path, monkeypatch):
     import threading
 
-    from engram import curate, journal
+    from cogscribe import curate, journal
 
     mem = tmp_path / "m"
     _note(mem, "a")
@@ -475,14 +475,14 @@ def test_journal_started_during_apply_waits_for_it(tmp_path, monkeypatch):
     assert apply(mem, {"changes": [{"op": "UPDATE", "target": "a", "description": "curated"}]}) is True
     res["t"].join()
     assert res["blocked"] and res["j"] == "committed"
-    assert _git(mem, "log", "-2", "--format=%s") == "engram: journal racer (1 files)\nengram: curate (UPDATE)\n"
+    assert _git(mem, "log", "-2", "--format=%s") == "cogscribe: journal racer (1 files)\ncogscribe: curate (UPDATE)\n"
     assert _git(mem, "status", "--porcelain") == ""  # HEAD and tree agree
 
 
 def test_apply_started_during_a_journal_commit_waits_for_it(tmp_path, monkeypatch):
     import threading
 
-    from engram import journal
+    from cogscribe import journal
 
     mem = tmp_path / "m"
     _note(mem, "a")
@@ -505,12 +505,12 @@ def test_apply_started_during_a_journal_commit_waits_for_it(tmp_path, monkeypatc
     assert apply(mem, {"changes": [{"op": "UPDATE", "target": "a", "description": "curated"}]}) is True
     t.join()
     assert res["j"] == "committed"
-    assert _git(mem, "log", "-2", "--format=%s") == "engram: curate (UPDATE)\nengram: journal first (1 files)\n"
+    assert _git(mem, "log", "-2", "--format=%s") == "cogscribe: curate (UPDATE)\ncogscribe: journal first (1 files)\n"
     assert _git(mem, "status", "--porcelain") == ""
 
 
 def test_store_lock_held_too_long_refuses_apply_and_busies_the_journal(tmp_path, monkeypatch):
-    from engram import curate, journal
+    from cogscribe import curate, journal
 
     monkeypatch.setattr(curate, "STORE_LOCK_WAIT_S", 0.2)
     monkeypatch.setattr(journal, "JOURNAL_LOCK_WAIT_S", 0.2)
@@ -524,14 +524,14 @@ def test_store_lock_held_too_long_refuses_apply_and_busies_the_journal(tmp_path,
     assert not (mem / "n.md").exists() and not (mem / ".git").exists()
 
 
-@pytest.mark.parametrize("how", ["readonly-store", "engram-is-a-file"])
+@pytest.mark.parametrize("how", ["readonly-store", "cogscribe-is-a-file"])
 def test_unlockable_store_is_a_clean_error(tmp_path, capsys, how):
-    from engram.cli import main
+    from cogscribe.cli import main
 
     mem = tmp_path / "m"
     _note(mem, "a")
-    if how == "engram-is-a-file":
-        (mem / ".engram").write_text("not a dir")
+    if how == "cogscribe-is-a-file":
+        (mem / ".cogscribe").write_text("not a dir")
     else:
         mem.chmod(0o555)
     cs = tmp_path / "cs.json"
@@ -590,7 +590,7 @@ def test_update_replaces_retires_where_it_lives(tmp_path):
     assert _meta(mem / "none.md")["retires"] == new
 
 
-def test_curate_commit_uses_engram_identity_and_runs_no_hooks(tmp_path, monkeypatch):
+def test_curate_commit_uses_cogscribe_identity_and_runs_no_hooks(tmp_path, monkeypatch):
     mem = tmp_path / "m"
     _note(mem, "a")
     subprocess.run(["git", "init", "-q", str(mem)], check=True)
@@ -605,8 +605,8 @@ def test_curate_commit_uses_engram_identity_and_runs_no_hooks(tmp_path, monkeypa
     apply(mem, {"changes": [{"op": "ADD", "name": "b", "description": "d", "body": "x"}]})
     log = subprocess.run(["git", "-C", str(mem), "log", "--format=%an <%ae>|%ce|%s"], capture_output=True,
                          text=True, check=True).stdout
-    assert log == ("engram <engram@localhost>|engram@localhost|engram: curate (ADD)\n"
-                   "engram <engram@localhost>|engram@localhost|engram: journal before curate (2 files)\n")
+    assert log == ("cogscribe <cogscribe@localhost>|cogscribe@localhost|cogscribe: curate (ADD)\n"
+                   "cogscribe <cogscribe@localhost>|cogscribe@localhost|cogscribe: journal before curate (2 files)\n")
 
 
 @pytest.mark.parametrize("op", ["ADD", "UPDATE", "INVALIDATE"])
@@ -647,7 +647,7 @@ def test_fix_links_rewrites_only_unambiguous_near_misses(tmp_path, capsys):
     assert raw == front + ("a [[foo_bar|the foo]] b [[x-y]] c [[nowhere]] d `[[foo-bar]]`\r\n"
                            "again [[foo_bar#sec]]\n")  # alias + section kept, CRLF and frontmatter bytes intact
     log = _git(mem, "log", "--format=%s", "-2").splitlines()
-    assert log[0] == "engram: fix-links (2 links in 1 notes)" and log[1].startswith("engram: journal before curate")
+    assert log[0] == "cogscribe: fix-links (2 links in 1 notes)" and log[1].startswith("cogscribe: journal before curate")
     assert _git(mem, "show", "--name-only", "--format=", "HEAD").split() == ["hub.md"]
     assert main(["curate", "fix-links", "--dir", str(mem)]) == 0  # idempotent: nothing left to fix
     assert "fixed 0 link(s)" in capsys.readouterr().out
@@ -663,7 +663,7 @@ def test_fix_links_dry_run_writes_nothing(tmp_path, capsys):
 
 
 def test_fix_links_skips_invalidated_notes_and_targets(tmp_path):
-    from engram.curate import fix_links
+    from cogscribe.curate import fix_links
 
     mem = tmp_path / "m"
     mem.mkdir()
@@ -683,7 +683,7 @@ def test_fix_links_skips_and_names_an_unparsable_note_and_fixes_the_rest(tmp_pat
 
 
 def test_fix_links_keeps_code_text_in_a_section(tmp_path):
-    from engram.curate import fix_links
+    from cogscribe.curate import fix_links
 
     mem, _ = _links_store(tmp_path)
     (mem / "sec.md").write_text("---\nname: sec\ndescription: d\ntype: project\n---\n[[foo-bar#The `curate` command]]\n")
@@ -734,7 +734,7 @@ def test_update_keeping_an_old_bare_ref_passes_adding_one_fails(tmp_path):
 
 
 def test_fix_links_to_a_stem_with_a_space_creates_no_bare_ref(tmp_path):
-    from engram.curate import fix_links
+    from cogscribe.curate import fix_links
     mem = tmp_path / "m"
     _note(mem, "Stem Name")
     _note(mem, "x", body="see [[stem-name#2]]")

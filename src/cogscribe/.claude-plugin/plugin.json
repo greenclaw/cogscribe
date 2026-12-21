@@ -1,0 +1,11 @@
+{
+  "name": "cogscribe",
+  "description": "Curated, git-native, plain-text memory: semantic recall on every prompt, a write guard for memory notes, a git journal and automatic curation. Needs the cogscribe command: uv tool install git+https://github.com/greenclaw/cogscribe && cogscribe setup",
+  "author": {
+    "name": "greenclaw",
+    "url": "https://github.com/greenclaw"
+  },
+  "homepage": "https://github.com/greenclaw/cogscribe",
+  "repository": "https://github.com/greenclaw/cogscribe",
+  "license": "Apache-2.0"
+}

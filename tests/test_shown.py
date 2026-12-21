@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from engram import rejections, shown, store
-from engram.cli import main
-from engram.embed import model_available
+from cogscribe import rejections, shown, store
+from cogscribe.cli import main
+from cogscribe.embed import model_available
 
 ASK = "how is the application deployed to production?"
 PASTE = '<pasted_content id="a1b2">\n'
@@ -59,7 +59,7 @@ class Session:
 
     @property
     def state(self):
-        return self.mem / ".engram/shown" / f"{self.sid}.json"
+        return self.mem / ".cogscribe/shown" / f"{self.sid}.json"
 
 
 @pytest.fixture
@@ -100,7 +100,7 @@ def test_only_new_or_changed_lines_print(s, notes):
     notes[0].description = "Runs on Hetzner."
     out = s.ask()
     assert "Runs on Hetzner." in out and "deploy" not in out and "[rejected]" not in out
-    assert out.startswith("engram semantic recall (")
+    assert out.startswith("cogscribe semantic recall (")
 
 
 def test_a_cancelled_prompt_gets_its_lines_again(s):
@@ -166,8 +166,8 @@ def test_a_corrupt_state_prints_everything_and_recovers(s, text):
 
 
 def test_an_unwritable_state_prints_everything(s):
-    (s.mem / ".engram").mkdir()
-    (s.mem / ".engram/shown").write_text("a file where the directory belongs")
+    (s.mem / ".cogscribe").mkdir()
+    (s.mem / ".cogscribe/shown").write_text("a file where the directory belongs")
     first = s.ask()
     assert first.count("\n- [") == 3 and s.ask() == first
 
@@ -221,7 +221,7 @@ def test_two_sessions_do_not_affect_each_other(s, tmp_path, monkeypatch, capsys)
 @pytest.mark.parametrize("sid", [None, 7, "", "../escape", "a/b", "..", "x" * 300])
 def test_no_usable_session_id_keeps_no_state(s, sid):
     assert s.hook(session_id=sid) == s.hook(session_id=sid) != ""
-    assert not (s.mem / ".engram/shown").exists()
+    assert not (s.mem / ".cogscribe/shown").exists()
 
 
 def test_old_state_files_go_on_write(s):
@@ -263,7 +263,7 @@ def test_off_lines_are_never_suppressed(s, monkeypatch):
 
     s.ask()
     monkeypatch.setattr(rejections, "surface", boom)
-    off = "engram: rejection recall is OFF - RuntimeError: injected\n"
+    off = "cogscribe: rejection recall is OFF - RuntimeError: injected\n"
     assert s.ask() == off
     assert s.ask() == off
 
@@ -272,9 +272,9 @@ def test_off_lines_are_never_suppressed(s, monkeypatch):
 @pytest.mark.parametrize("prefix", shown.NOTICES)
 def test_a_notice_gets_no_recall_but_keeps_the_off_lines(s, monkeypatch, prefix, wrap):
     monkeypatch.setattr(store, "recall", lambda *a, **k: pytest.fail("recall ran"))
-    (s.mem / ".engram").mkdir()
-    (s.mem / ".engram/auto-error").write_text("boom")
-    assert s.hook(f"{wrap}{prefix} something happened in the background") == "engram: auto-curation is OFF - boom\n"
+    (s.mem / ".cogscribe").mkdir()
+    (s.mem / ".cogscribe/auto-error").write_text("boom")
+    assert s.hook(f"{wrap}{prefix} something happened in the background") == "cogscribe: auto-curation is OFF - boom\n"
 
 
 @pytest.mark.parametrize("prompt", [
@@ -309,7 +309,7 @@ def test_a_skipped_prompt_moves_the_scan_on(s, skipped):
 
 
 def test_the_environment_adds_prefixes(s, monkeypatch):
-    monkeypatch.setenv("ENGRAM_SKIP_PREFIXES", "[my bot]\n\n  \n[cron] ")
+    monkeypatch.setenv("COGSCRIBE_SKIP_PREFIXES", "[my bot]\n\n  \n[cron] ")
     assert s.hook("[my bot] nightly run finished") == s.hook("[cron] nightly run finished") == ""
     assert s.hook("[INBOX] three new messages") == ""
     assert "hosting" in s.hook()  # a blank line is no prefix

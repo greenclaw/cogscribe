@@ -198,7 +198,7 @@ QUOTE_HINT = ('quote the value: description: "..." (escape inner double quotes a
 
 
 def frontmatter_error(text: str, path: Path) -> str | None:
-    """Why engram can't read this note as written, or None. Stricter than parse_note: a name/description/
+    """Why cogscribe can't read this note as written, or None. Stricter than parse_note: a name/description/
     type that YAML turns into a non-string (`description: no` → False, a date) is silently mangled
     there, so it is an error here — the PreToolUse guard refuses the write before it lands."""
     path = Path(path)
@@ -454,7 +454,7 @@ def bare_refs(text: str) -> list[str]:
     """The distinct bare #N tokens in a note's description and body lines (every line of MEMORY.md), in order of
     first appearance, plus the frontmatter invalidated_by value (all its lines). Fenced code is skipped, a code span with other text and
     a [[link]] target blanked (its alias is checked); a list note's item id is exempt."""
-    from engram.listnote import _ITEM_ID, is_list_note  # lazy: listnote imports core
+    from cogscribe.listnote import _ITEM_ID, is_list_note  # lazy: listnote imports core
 
     text = text.replace("\r\n", "\n")
     end, is_list = _front_end(text), is_list_note(text)

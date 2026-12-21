@@ -4,13 +4,13 @@ import json
 
 import pytest
 
-from engram import pending
-from engram.cli import main
+from cogscribe import pending
+from cogscribe.cli import main
 
 
 @pytest.fixture(autouse=True)
 def _no_auto_spawn(monkeypatch):  # the Stop-hook trigger is tested in test_auto.py
-    monkeypatch.setenv("ENGRAM_AUTO", "0")
+    monkeypatch.setenv("COGSCRIBE_AUTO", "0")
 
 
 @pytest.fixture
@@ -41,8 +41,8 @@ def test_two_sessions_queue_independently(mem):
 
 
 def test_corrupt_queue_file_reads_as_empty(mem):
-    (mem / ".engram").mkdir()
-    (mem / ".engram" / "pending.json").write_text("{not json")
+    (mem / ".cogscribe").mkdir()
+    (mem / ".cogscribe" / "pending.json").write_text("{not json")
     assert pending.load(mem) == {}
 
 
@@ -62,15 +62,15 @@ def test_concurrent_add_and_clear_from_two_processes_lose_nothing(mem):
     import sys
 
     pending._save(mem, {f"old-{i}": {"transcript_path": "/t", "ts": 1.0} for i in range(150)})
-    adder = "import sys\nfrom engram import pending\nfor i in range(150): pending.add(sys.argv[1], f'new-{i}', '/t')"
-    clearer = "import sys\nfrom engram import pending\nfor i in range(150): pending.clear(sys.argv[1], [f'old-{i}'])"
+    adder = "import sys\nfrom cogscribe import pending\nfor i in range(150): pending.add(sys.argv[1], f'new-{i}', '/t')"
+    clearer = "import sys\nfrom cogscribe import pending\nfor i in range(150): pending.clear(sys.argv[1], [f'old-{i}'])"
     procs = [subprocess.Popen([sys.executable, "-c", code, str(mem)]) for code in (adder, clearer)]
     assert [p.wait(timeout=120) for p in procs] == [0, 0]
     assert set(pending.load(mem)) == {f"new-{i}" for i in range(150)}  # no add lost, no cleared id put back
 
 
 def test_a_held_queue_lock_is_waited_for(mem, monkeypatch):
-    from engram import journal
+    from cogscribe import journal
 
     with journal.store_lock(mem, 0, pending.LOCK) as held:
         assert held

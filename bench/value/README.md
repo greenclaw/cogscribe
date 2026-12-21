@@ -1,5 +1,7 @@
 # Does engram make Claude Code better?
 
+engram is Cogscribe, called engram until 2026-12-21. The measured versions, the rows and this code keep the old name.
+
 **The question.** Some coding tasks can only be done right with something learned in an earlier session. How often does Claude Code
 get them right with its built-in memory alone, and how often with engram on top?
 

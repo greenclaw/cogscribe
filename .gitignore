@@ -10,7 +10,8 @@ build/
 .coverage
 htmlcov/
 
-# engram rebuildable index (markdown is the source of truth)
+# cogscribe rebuildable index (markdown is the source of truth); .engram: stores from before the rename
+.cogscribe/
 .engram/
 *.npy
 index.db
