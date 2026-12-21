@@ -161,11 +161,44 @@ def test_another_tool_called_engram_is_not_ours(box, capsys, path):  # noqa: F81
     assert rc == 0 and line["hooks"] == "ok (plugin cogscribe@cogscribe)"
 
 
+def script(exe, module="engram.cli"):  # as uv and pip write a tool's command
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_text(f"#!/x/python\nimport sys\nfrom {module} import main\n")
+    exe.chmod(0o755)
+
+
+@pytest.mark.parametrize("on_path", ["nothing", "link", "foreign"])
+@pytest.mark.parametrize("form", ["uv run --project /src/engram engram hook --dir /m", "{root}/src/.venv/bin/engram hook"])
+def test_hooks_of_an_old_checkout_fail_the_step(box, capsys, form, on_path):  # noqa: F811
+    script(box.root / "src" / ".venv" / "bin" / "engram")
+    if on_path == "link":
+        link(box)
+    elif on_path == "foreign":
+        script(box.root / "bin" / "engram", "other")
+    box.user.write_text(_hook_settings(form.format(root=box.root)))
+    rc, line, _ = _setup(capsys)
+    assert rc == 1 and "still runs this tool's old version" in line["hooks"] and box.calls() == []
+
+
+@pytest.mark.parametrize("form", ["engram hook", "~/.local/bin/engram hook", "{bin}/engram hook"])
+def test_hooks_that_call_a_removed_engram_fail_the_step(box, capsys, form):  # noqa: F811
+    box.user.write_text(_hook_settings(form.format(bin=box.root / "bin")))
+    rc, line, _ = _setup(capsys)
+    assert rc == 1 and str(box.user) in line["hooks"] and "engram, which is not installed" in line["hooks"]
+    assert box.calls() == []
+
+
+def test_another_uv_tool_called_engram_is_not_ours(box, capsys):  # noqa: F811
+    script(box.root / "uv" / "tools" / "engram" / "bin" / "engram", "other")
+    link(box, box.root / "uv" / "tools" / "engram" / "bin" / "engram")
+    box.user.write_text(_hook_settings("engram hook"))
+    rc, line, _ = _setup(capsys)
+    assert rc == 0 and line["hooks"] == "ok (plugin cogscribe@cogscribe)"
+
+
 def test_hooks_of_the_old_version_fail_the_step(box, capsys):  # noqa: F811
     exe = box.root / "uv" / "tools" / "engram" / "bin" / "engram"
-    exe.parent.mkdir(parents=True)
-    exe.write_text("")
-    exe.chmod(0o755)
+    script(exe)
     link(box, exe)
     box.user.write_text(_hook_settings("engram hook"))
     rc, line, _ = _setup(capsys)
@@ -204,20 +237,50 @@ def test_the_old_plugin_fails_the_step_only_when_it_is_ours(box, capsys, monkeyp
 
 # --- the maintainer's script and the benchmark ----------------------------------------------------------------------
 
-@pytest.mark.skipif(not shutil.which("zsh"), reason="needs zsh")
-def test_reinstall_refuses_a_foreign_engram_before_any_change(tmp_path):
-    for d in ("bin", "path"):
-        (tmp_path / d).mkdir()
+@pytest.fixture
+def reinstall(tmp_path):
+    """Run reinstall.sh with fake uv and git (git fails, which ends a run that got past the check) under HOME=`home`."""
+    if not shutil.which("zsh"):
+        pytest.skip("needs zsh")
+    (tmp_path / "real" / "bin").mkdir(parents=True)
+    (tmp_path / "path").mkdir()
+    (tmp_path / "link").symlink_to("real")
     uv = tmp_path / "path" / "uv"
-    uv.write_text(f'#!/bin/sh\necho "$*" >>{tmp_path}/calls\n[ "$3" = --bin ] && echo {tmp_path}/bin || echo {tmp_path}/tools\n')
-    uv.chmod(0o755)
-    (tmp_path / "path" / "git").symlink_to("/usr/bin/false")
-    (tmp_path / "bin" / "engram").write_text("theirs")
-    r = subprocess.run(["zsh", str(ROOT / "scripts" / "reinstall.sh")], capture_output=True, text=True,
-                       env={"HOME": str(tmp_path), "PATH": f"{tmp_path / 'path'}:/usr/bin:/bin"})
-    assert r.returncode == 1 and "another program; nothing was changed" in r.stderr
-    assert (tmp_path / "calls").read_text().splitlines() == ["tool dir --bin", "tool dir"]
-    assert (tmp_path / "bin" / "engram").read_text() == "theirs"
+    uv.write_text('#!/bin/sh\n[ "$3" = --bin ] && echo "$HOME/bin" || echo "$HOME/tools"\n')
+    git = tmp_path / "path" / "git"
+    git.write_text(f"#!/bin/sh\ntouch {tmp_path}/passed\nexit 1\n")
+    for f in (uv, git):
+        f.chmod(0o755)
+
+    def run(home):
+        r = subprocess.run(["zsh", str(ROOT / "scripts" / "reinstall.sh")], capture_output=True, text=True,
+                           env={"HOME": str(tmp_path / home), "PATH": f"{tmp_path / 'path'}:/usr/bin:/bin"})
+        assert r.returncode == 1
+        return (tmp_path / "passed").exists(), r.stderr
+    return run
+
+
+@pytest.mark.parametrize("how", ["file", "link", "uv tool"])
+def test_reinstall_refuses_a_foreign_engram_before_any_change(tmp_path, reinstall, how):
+    home = tmp_path / "real"
+    exe = home / {"file": "bin", "link": "Cellar", "uv tool": "tools/engram/bin"}[how] / "engram"
+    script(exe, "other")
+    if how != "file":
+        (home / "bin" / "engram").symlink_to(exe)
+    passed, err = reinstall("real")
+    assert not passed and "another program; nothing was changed" in err
+
+
+@pytest.mark.parametrize("home, target", [("real", "{real}/tools/engram/bin/engram"), ("link", "{real}/tools/engram/bin/engram"),
+                                          ("real", "../tools/engram/bin/engram"), ("real", "cogscribe"),
+                                          ("real", "{real}/bin/cogscribe")])
+def test_reinstall_knows_its_own_engram_however_it_is_linked(tmp_path, reinstall, home, target):
+    real = tmp_path / "real"
+    script(real / "tools" / "engram" / "bin" / "engram")
+    script(real / "bin" / "cogscribe", "cogscribe.cli")
+    (real / "bin" / "engram").symlink_to(target.format(real=real))
+    passed, err = reinstall(home)
+    assert passed, err
 
 
 def test_the_benchmark_refuses_a_commit_after_the_rename():

@@ -89,18 +89,24 @@ def _user_files() -> list[Path]:
     return list(dict.fromkeys(files))
 
 
-def _whose(word: str) -> str | None:
-    """Whose command a hook starts by this word: "cogscribe"; "engram", the old name as our link (scripts/reinstall.sh);
-    "old", this tool from before the rename; None, another tool called engram."""
+def _whose(word: str, before: str) -> str | None:
+    """Whose command a hook starts by this word, `before` being the entry's text up to it: "cogscribe"; "engram", the old
+    name as our link (scripts/reinstall.sh); "old", this tool from before the rename; "gone", an engram that is not there;
+    None, another tool called engram."""
     if Path(word).name == "cogscribe":
         return "cogscribe"
+    if "/" not in word and re.search(r"\buv\s+run\b[^;&|]*$", before):
+        return "old"  # a checkout's command, whatever PATH holds; the other tool of that name is no Python project
     p = Path(os.path.expandvars(word)).expanduser()
-    if not (p.is_absolute() and p.exists()):
+    if not p.is_absolute():
         p = Path(shutil.which("engram") or Path.home() / ".local" / "bin" / "engram")
+    if not p.exists():
+        return "gone"
     p = p.resolve()
     if p.name == "cogscribe":
         return "engram"
-    return "old" if p.parts[-3:] == ("engram", "bin", "engram") else None  # where uv installs a tool
+    with p.open("rb") as f:  # the script uv and pip write for a tool's command
+        return "old" if b"from engram.cli import main" in f.read(1000) else None
 
 
 def _calls(settings: dict, command: str = "hook") -> set[str]:
@@ -111,19 +117,25 @@ def _calls(settings: dict, command: str = "hook") -> set[str]:
             for h in (g.get("hooks") if isinstance(g, dict) else None) or ():
                 if isinstance(h, dict):
                     args = h.get("args") if isinstance(h.get("args"), list) else []
-                    for m in HOOK_CALLS[command].finditer(" ".join(map(str, [h.get("command") or "", *args]))):
-                        found.add(_whose(next(filter(None, m.groups()))))
+                    text = " ".join(map(str, [h.get("command") or "", *args]))
+                    for m in HOOK_CALLS[command].finditer(text):
+                        found.add(_whose(next(filter(None, m.groups())), text[:m.start()]))
     return found - {None}
 
 
 def _old_name(sources) -> str:
     """The end of the step's line when hooks call us by the old name ('' when none do). Fails the step where that makes
-    everything run twice: the version from before the rename still there, or a command registered under both names."""
+    everything run twice (the version from before the rename still there, or a command registered under both names) and
+    where a hook's engram is not there."""
     calls = {c: {name: p for p, s in sources for name in _calls(s, c)} for c in HOOK_CALLS}
     for c, by in calls.items():
         if "old" in by:
             raise StepFailed(f"{by['old']} still runs this tool's old version, engram; write cogscribe instead of engram "
-                             "there, run: uv tool uninstall engram, then run cogscribe setup again")
+                             "there, run: uv tool uninstall engram (where uv installed it), then run cogscribe setup again")
+        if "gone" in by:
+            raise StepFailed(f"{by['gone']} calls engram, which is not installed, so that hook fails every time; write "
+                             "cogscribe instead of engram there (this tool's old name), or remove the hook if it was "
+                             "another tool's, then run cogscribe setup again")
         if len(by) > 1:
             raise StepFailed(f"`{c}` is registered twice, as cogscribe in {by['cogscribe']} and by its old name engram "
                              f"in {by['engram']}, so it runs twice; remove the engram hooks")
