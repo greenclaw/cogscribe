@@ -18,7 +18,10 @@ Against the one baseline that was run here, plain BM25:
   with best chunk the same input gives 97.4%.
 - **int8 against fp32** (user turns, one vector): any-hit@5 97.7% and 97.4%, strict@5 88.5% and 89.6%; the intervals overlap.
 
-fp32 was not run on all turns. The rule was to run it there only if one vector beat best chunk, and best chunk won.
+**Two fp32 rows are missing.** fp32 ran on one input only: user turns, one vector. On all turns, best chunk won, and fp32 with
+best chunk was skipped for its running time (about 5 hours projected on this machine), so there is no fp32 figure for all turns.
+On user turns, one vector was picked over best chunk by a single question (459 against 458 of 470), and fp32 with best chunk was
+not measured. The "on par" statement above rests on int8 rows only.
 
 ## Our results
 

@@ -2,7 +2,7 @@
 
     uv run python bench/longmemeval/run.py selftest
     uv run python bench/longmemeval/run.py tables                                    # README tables from results/
-    uv run python bench/longmemeval/run.py speed --data D.json --cache C.sqlite      # projected hours
+    uv run python bench/longmemeval/run.py speed int8-user-one --data D.json --cache C.sqlite   # projected hours
     uv run python bench/longmemeval/run.py run bm25 int8-user-one --data D.json --cache C.sqlite
 
 bge-m3 on raw sessions, not Cogscribe's shipped path. No language model is called.
@@ -105,6 +105,9 @@ def selftest() -> None:
     assert [hit(one, 5, False), hit(one, 5, True)] == [True, True]
     assert [hit(half, 5, False), hit(half, 5, True), hit(half, 10, True), hit(half, 12, True)] == [1, 0, 0, 1]
     assert not any(hit(none, k, s) for k in (5, 10) for s in (False, True))
+    # a gold session with no document (absent from what was searched) has no rank and is never found
+    absent = gold_ranks(ids, scores, ["s0", "gone"])
+    assert absent == [1, None] and hit(absent, 5, False) and not hit(absent, 20, True)
     # chunks: a session scores as its best one and counts once
     assert gold_ranks(["a", "a", "b", "b"], [0.1, 0.9, 0.5, 0.4], ["b", "a"]) == [2, 1]
     assert bm25("red fox", ["a dog", "the red fox", "a fox"])[1] > bm25("red fox", ["a dog", "the red fox", "a fox"])[2]
