@@ -41,7 +41,7 @@ def test_an_engram_file_is_no_state_directory(tmp_path):
 
 
 @pytest.mark.parametrize("old", [True, False])
-def test_every_writer_uses_the_one_directory(env, monkeypatch, capsys, old):  # noqa: F811
+def test_every_writer_uses_the_one_directory(env, monkeypatch, capsys, old):
     if old:
         (env.mem / ".engram").mkdir()
     monkeypatch.setattr(store, "Embedder", lambda: pytest.fail("no model here"))
@@ -78,18 +78,21 @@ def test_notes_are_never_read_from_either_state_directory(tmp_path):
 
 # --- the variables --------------------------------------------------------------------------------------------------
 
-def test_the_old_kill_switch_still_stops_every_hook(env, monkeypatch, capsys, call):  # noqa: F811
+def test_the_old_kill_switch_still_stops_every_hook(env, monkeypatch, capsys):
     monkeypatch.setenv("ENGRAM_DISABLE", "1")
     assert stop(monkeypatch, env.mem) == 0 and pending.load(env.mem) == {} and not (env.mem / ".git").exists()
     monkeypatch.setattr("sys.stdin", io.StringIO("not json"))
     assert main(["hook", "--dir", str(env.mem)]) == 0 and capsys.readouterr() == ("", "")
-    bad = {"tool_name": "Write", "tool_input": {"file_path": str(env.tmp / "memory" / "x.md"), "content": "no header"}}
+    bad = {"tool_name": "Write", "tool_input": {"file_path": str(env.tmp / "memory" / "x.md"), "content": "---\nname: a\ndescription: b: c\n---\n"}}
     (env.tmp / "memory").mkdir()
     (env.tmp / "memory" / "MEMORY.md").write_text("")
     for value, rc in (("1", 0), ("0", 2)):
         monkeypatch.setenv("ENGRAM_DISABLE", value)
         monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(bad)))
         assert main(["check-note"]) == rc
+
+
+def test_the_old_kill_switch_still_stops_the_plugin(call):  # noqa: F811
     assert call(["hook"], "exit 2", env={"ENGRAM_DISABLE": "1"}) == (0, "", "")
     assert call(["hook"], "echo on", env={"ENGRAM_DISABLE": "0"}) == (0, "on\n", "")
 
@@ -184,8 +187,10 @@ def test_the_old_plugin_fails_the_step_only_when_it_is_ours(box, capsys, monkeyp
     if owner:
         market.write_text(json.dumps({"name": "engram", "owner": {"name": owner}}))
     f = box.root / "bin" / "claude"
-    f.write_text(f.read_text().replace('print(json.dumps([{"name": "cogscribe"}]', "print(json.dumps([" + json.dumps(
-        {"name": "engram", "installLocation": str(market.parent.parent)}) + '] + [{"name": "cogscribe"}]'))
+    row, market_list = {"name": "engram", "installLocation": str(market.parent.parent)}, 'print(json.dumps([{"name": "cogscribe"}]'
+    assert market_list in f.read_text()
+    f.write_text(f.read_text().replace(market_list, f'print(json.dumps([{json.dumps(row)}] + ([{{"name": "cogscribe"}}]')
+                 .replace('if state["market"] else []))', 'if state["market"] else [])))'))
     box.user.write_text(json.dumps({"enabledPlugins": {"engram@engram": True}}))
     got, line, out = _setup(capsys)
     assert got == rc
@@ -224,7 +229,7 @@ def test_the_benchmark_refuses_a_commit_after_the_rename():
 
 HISTORY = ("bench/value/", "docs/research/", "tests/test_old_name.py")  # measured, or about the old name
 ALLOWED = {  # file -> what a line holding the word must match
-    "src/cogscribe/state.py": r"called engram|\.engram|ENGRAM_",
+    "src/cogscribe/state.py": r"called engram|\.engram|ENGRAM_|\"ENGRAM\"",
     "src/cogscribe/shown.py": r"OLD_HEADER",
     "src/cogscribe/auto.py": r'get\("ENGRAM_AUTO"\)',
     "src/cogscribe/hooks/run.sh": r"ENGRAM_DISABLE",
@@ -232,7 +237,7 @@ ALLOWED = {  # file -> what a line holding the word must match
     "scripts/reinstall.sh": None,  # replaces the old tool
     "tests/conftest.py": r"ENGRAM_(DISABLE|AUTO|CURATOR)",
     ".gitignore": r"\.engram",
-    "README.md": r"engram evolve|\.engram|ENGRAM_DISABLE",
+    "README.md": r"installed engram|engram evolve|\.engram|ENGRAM_DISABLE",
     "CLAUDE.md": r"engram evolve|until 2026-12-21",
     "PLAN.md": r"engram evolve",
 }

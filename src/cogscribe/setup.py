@@ -127,7 +127,7 @@ def _old_name(sources) -> str:
         if len(by) > 1:
             raise StepFailed(f"`{c}` is registered twice, as cogscribe in {by['cogscribe']} and by its old name engram "
                              f"in {by['engram']}, so it runs twice; remove the engram hooks")
-    if old := next((by["engram"] for by in calls.values() if by), None):
+    if old := next((by["engram"] for by in calls.values() if "engram" in by), None):
         return f" - old name engram in {old}, works through the link; replace it by cogscribe"
     return ""
 

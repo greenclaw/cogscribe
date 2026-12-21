@@ -89,7 +89,7 @@ Cogscribe does not read that directory yet; `cogscribe setup` says so when it fi
 |---|---|
 | update | `uv tool upgrade cogscribe && cogscribe setup` |
 | stop only the background curation | set `COGSCRIBE_AUTO=0` |
-| pause all hooks (CLI commands keep working) | set `COGSCRIBE_DISABLE=1` |
+| pause all hooks (CLI commands keep working) | set `COGSCRIBE_DISABLE=1` (`ENGRAM_DISABLE`, its old name, works too) |
 | uninstall | `claude plugin uninstall cogscribe@cogscribe`, `claude plugin marketplace remove cogscribe`, `uv tool uninstall cogscribe` |
 
 Uninstalling keeps your notes and the model (`~/.cache/huggingface/hub/models--Xenova--bge-m3`).
@@ -154,7 +154,7 @@ be, 1800 s), `COGSCRIBE_AUTO_MIN_CHARS` (how much of it starts a run for a sessi
 `COGSCRIBE_AUTO_MAX_CHARS` (how much one run reads, 400000).
 
 The same Stop hook keeps a git journal of the store: the store directory becomes its own repository
-on first use (`.cogscribe/` is ignored), and every Stop commits the notes that changed (`*.md` at any
+on first use (`.cogscribe/`, the derived state, is ignored; a store from before the rename keeps `.engram/`), and every Stop commits the notes that changed (`*.md` at any
 depth, deletions included, plus the store's `.gitignore`; other files stay untracked) as `cogscribe: journal
 <session> (<n> files)`, under a fixed `cogscribe` identity, without your git hooks or signing. Curator
 commits use the same identity. It never pushes and never blocks the session. A store that sits inside
@@ -213,7 +213,8 @@ uv tool install --force -c /tmp/cogscribe-constraints.txt .
 ```
 
 The maintainer's `zsh scripts/reinstall.sh` does this for `origin/main` (through the release worktree
-`.worktrees/release`) and checks that the installed hook recalls a note.
+`.worktrees/release`) and checks that the installed hook recalls a note. It also replaces an installed engram, this
+tool's name until 2026-12-21, and leaves a link so that hooks calling the old name go on working.
 
 **Development.**
 
