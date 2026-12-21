@@ -141,7 +141,8 @@ in `plans/block1-a.json`.
 
 Read this before you trust any number here: **in that benchmark's own official run these tasks did not separate memory tools.**
 No arm's 95% interval excluded zero, and the arm with meaningless filler text scored highest (0.672, against 0.659 without
-memory). That run used another model (deepseek-v4-flash), one seed per cell and 26 tasks. We pick the tasks a model
+memory). That run used another model (deepseek-v4-flash), one seed per cell and 26 tasks. Of the tools measured in runs of their own and
+added to its results later, one, supermemory, was reliably below the baseline. We pick the tasks a model
 without memory mostly fails, and screen each one again on the model under test.
 
 All companies, people, incidents and decisions in the tasks and notes are invented. No real notes were used.
