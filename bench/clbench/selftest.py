@@ -189,7 +189,7 @@ def test_row_written_but_not_noted():
     with tempfile.TemporaryDirectory() as d:
         p = passes.Pass.__new__(passes.Pass)
         p.dir, p.arm, p.number, p.length, p.stub, p.env = Path(d), "builtin", 1, 0, True, {}
-        p.s = {"done": 0, "graded": {"reward": 1.0, "success": True, "queries": 1, "failure": None, "used": {"output": 7}}, "open": 0, "steps": []}
+        p.s = {"done": 0, "graded": {"reward": 1.0, "success": True, "queries": 1, "failure": None, "used": {"output": 7}, "before": {"tool": {}}, "answered": {"tool": {}}}, "open": 0, "steps": []}
         assert p.run() == 0 and p.rows()[0]["reward"] == 1.0 and p.rows()[0]["tokens"]["question"] == {"output": 7}  # killed after the grade
         p.length = 1
         p.s = {"done": 0, "graded": {"steps": [["ANSWER", "x"]]}, "open": 0, "steps": []}
@@ -221,6 +221,8 @@ class Fake:
             self.tool["pending"] = [json.loads(stdin)["session_id"]]
         elif command.startswith("engram curate"):
             self.tool, code = {**self.tool, "curator": self.curator, "pending": []}, self.curate_code
+        elif command.startswith("cat ~/.claude-mem"):
+            out = "its log"
         elif command.startswith("cat"):
             hook = [{"attachment": {"type": "hook_additional_context", "hookEvent": EVENT[self.arm], "content": HOOK[self.arm]}}] if self.arm in HOOK else []
             out = "\n".join(json.dumps(x) for x in [*hook, {"type": "user", "message": {"content": self.feedback}}])
@@ -262,9 +264,35 @@ def question(d, arm, after=None, call=None, kind=Fake, **change):
         p.after()
     except passes.Void as e:  # as stretch() and go() do it
         p.stopped = e.limit
-        p.write(0, str(e), **p.cost())
+        p.failed(e)
+        p.write(0, str(e), **e.cost)
         return p, str(e)
     return p, None
+
+
+def test_cost_of_a_void_attempt():
+    used, tool = {k: 9 for k in rows.KINDS}, Fake("claude-mem").tool
+    with tempfile.TemporaryDirectory() as d:  # the benchmark fails at its closing step, after the last question got its row
+        p, _ = question(d, "claude-mem")
+        e = passes.Void("the benchmark's container ended early")
+        p.failed(e)
+        assert e.cost["tokens"] == {"question": None, "verdict": None, "processing": None} and "reward" not in e.cost and e.cost["tokens_complete"], e.cost
+    with tempfile.TemporaryDirectory() as d:  # graded, but no counted row: what the observer used before the grade is in the void table
+        busy = {"tool": {**tool, "calls": {"haiku": [5, 3, 3, 3, 3]}}}
+        p, _ = question(d, "claude-mem", after={"feedback": "something else"}, **busy)
+        old = {**row("claude-mem", 1, 0), **p.rows()[0]}
+        assert old["tokens"]["before_grade"] == {k: 2 for k in rows.KINDS} and not any(old["tokens"]["processing"].values()), old["tokens"]
+        assert analyze.wasted([old, old])[-1].endswith("| 6 / 2 | 0 |"), analyze.wasted([old, old])  # two tries after the grade, one question
+        assert analyze.wasted([old, row("claude-mem", 1, 0)])[-1].endswith("| 0 / 0 | 0 |")  # a counted row has it
+        assert (Path(d) / "raw" / "q01" / "x" / "claude-mem.log").read_text() == "its log"
+    with tempfile.TemporaryDirectory() as d:  # void before the grade
+        p, _ = question(d, "claude-mem", tool={**tool, "faults": ["an observation met an API error"]})
+        assert (Path(d) / "raw" / "q01" / "x" / "claude-mem.log").exists()
+    for late, turn in (({}, {"fresh": -8, "cache_read": -6, "cache_write": -5, "output": -7}), ({"verdict": stream(is_error=True)}, dict.fromkeys(rows.KINDS, 0))):
+        with tempfile.TemporaryDirectory() as d:  # a good turn that reports less than the question did must be seen, a refused one is no surprise
+            big = stream(modelUsage={"m": {"inputTokens": 9, "outputTokens": 9, "cacheReadInputTokens": 9, "cacheCreationInputTokens": 9}})
+            p, _ = question(d, "builtin", after=late, call=big)
+            assert p.rows()[0]["tokens"]["question"] == used and p.rows()[0]["tokens"]["verdict"] == turn, p.rows()[0]["tokens"]
 
 
 def test_a_faulty_question_writes_no_row():

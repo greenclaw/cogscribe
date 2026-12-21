@@ -124,10 +124,18 @@ class Pass:
     def known(self):
         """Of a graded question, for a void row."""
         g = self.s["graded"]
-        return {**{k: g[k] for k in ("reward", "success", "queries", "failure")}, "tokens": {"question": g["used"], "verdict": None, "processing": None}} if g else {}
+        return {**{k: g[k] for k in ("reward", "success", "queries", "failure")}, "tokens": {"question": g["used"], "verdict": None, "processing": None,
+                "before_grade": rows.spent(self.arm, g["before"]["tool"], g["answered"]["tool"])}} if g else {}
+
+    def failed(self, e):
+        """Keep what explains a void attempt, before its container goes."""
+        if self.arm == "claude-mem":
+            self.raw("claude-mem.log", self.agent.exec("cat ~/.claude-mem/logs/*.log", 60)["stdout"])
+        e.cost = self.cost()
 
     def cost(self):
-        """What a failed attempt used, as far as it can be known. A graded question's tokens stand in its counted row too."""
+        """What a failed attempt used, as far as it can be known. Of a graded question, `question` and `before_grade` (claude-mem's observer
+        until then) stand in its counted row too; `processing` is what this attempt added."""
         g, tokens = self.s["graded"], {"question": self.used, "verdict": None, "processing": None}
         tokens = {**self.known().get("tokens", tokens), "verdict": self.turn}
         old = g["answered"] if g else self.before
@@ -156,7 +164,7 @@ class Pass:
                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=(self.dir / "bench.log").open("a"), text=True)
                 self.talk(bench)
             except Void as e:
-                e.cost = self.cost()
+                self.failed(e)
                 raise
             finally:
                 with (self.dir / "network.log").open("a") as f:
@@ -298,7 +306,9 @@ class Pass:
         _, c = self.claude(args, CLAUDE_TIMEOUT, "verdict.jsonl")
         text, seen = self.look(g["session"])
         if c["usage"]:
-            self.turn = {k: max(n, 0) for k, n in rows.minus(c["usage"], g["used"]).items()}  # a refused call reports less than the session had
+            self.turn = rows.minus(c["usage"], g["used"])
+            if c["error"]:  # a refused call reports less than the session had; from a good one a negative number must stay in sight
+                self.turn = {k: max(n, 0) for k, n in self.turn.items()}
         if c["own"]:  # it had the verdict and its time; a second turn would be a second try at its notes
             c["error"] = None
         self.raw("transcript.jsonl", text)
@@ -331,6 +341,7 @@ class Pass:
 
     def advance(self):
         self.keep(done=self.s["done"] + 1, steps=[*self.s["steps"], self.s["graded"]["steps"]], graded=None, open=None)
+        self.before, self.used, self.turn, self.whole, self.began = None, None, None, True, time.time()  # what fails now is no cost of this question
 
     def engram(self, g, noted):
         """The curator, forced now: as shipped it starts at a later Stop, half an hour after the session went quiet."""

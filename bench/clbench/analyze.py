@@ -85,13 +85,14 @@ def wasted(rows):
     for arm in ARMS:
         void, sums, seen = [r for r in rows if r["void"] and r["arm"] == arm], {p: Counter() for p in ("question", "verdict", "processing")}, set()
         for r in void:
+            key, spent = (arm, r["pass"], r["index"]), r["tokens"] or {}
             for part, total in sums.items():
-                key = (arm, r["pass"], r["index"])
-                if part == "question" and "reward" in r:  # each try after the grade names the same question
-                    if key in counted or key in seen:
-                        continue
-                    seen.add(key)
-                total.update((r["tokens"] or {}).get(part) or {})
+                if part != "question" or "reward" not in r:
+                    total.update(spent.get(part) or {})
+            if "reward" in r and key not in counted | seen:  # each try after the grade names the same question
+                seen.add(key)
+                sums["question"].update(spent.get("question") or {})
+                sums["processing"].update(spent.get("before_grade") or {})
         if void:
             out.append(f"| {arm} | {len(void)} | " + " | ".join(f"{sum(t[k] for k in KINDS[:3]):,} / {t['output']:,}" for t in sums.values())
                        + f" | {sum(not r['tokens_complete'] for r in void)} |")
