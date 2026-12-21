@@ -1,6 +1,6 @@
 """Curator core: apply a Claude-produced change-set as a validated, git-committed edit.
 
-Claude (via the /engram-curate skill) does the adjudication and emits a change-set; this module is the
+Claude (via the /cogscribe-curate skill) does the adjudication and emits a change-set; this module is the
 deterministic half — it never decides, only applies ADD/UPDATE/INVALIDATE/NOOP. No approval step (owner
 decision 2026-12-08/14): safety is the automated checks (change-set validation, secret refusal, retires
 validation) plus undo — every apply lands as one pathspec-only commit in the store's own repo, after a journal
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import yaml
 
-from engram import core, journal
+from cogscribe import core, journal
 
 
 class CurateError(Exception):
@@ -113,7 +113,7 @@ def _note_path(mem_dir: Path, name: str, op: str) -> Path:
 def _resolve_target(mem_dir: Path, target: str, op: str) -> Path:
     """UPDATE/INVALIDATE reference a note by its recall id (frontmatter name), which may not match the
     filename for nested notes. Look it up; the index (MEMORY.md) is never a target (not in _iter_notes)."""
-    from engram.store import _iter_notes
+    from cogscribe.store import _iter_notes
 
     if not isinstance(target, str):
         raise CurateError(f"{op}: 'target' must be a string, got {type(target).__name__}")
@@ -231,7 +231,7 @@ def _ensure_undo(d: Path) -> None:
         n = len(journal._git(d, "status", "--porcelain", "-uall", "--", *specs).stdout.splitlines())
         if n:
             journal._git(d, "add", "-A", "--", *specs)
-            journal._git(d, "commit", "-q", "--no-verify", "-m", f"engram: journal before curate ({n} files)",
+            journal._git(d, "commit", "-q", "--no-verify", "-m", f"cogscribe: journal before curate ({n} files)",
                          "--", *specs)
     except CurateError:
         raise
@@ -259,7 +259,7 @@ def _in_head(d: Path, rel: list[str]) -> bool:
     return st.returncode == ls.returncode == 0 and not st.stdout.strip() and len(ls.stdout.splitlines()) == len(rel)
 
 
-STORE_LOCK_WAIT_S = 30.0  # how long apply waits for engram's store lock (a journal commit) before refusing
+STORE_LOCK_WAIT_S = 30.0  # how long apply waits for cogscribe's store lock (a journal commit) before refusing
 LOCK_WAIT_S = 10.0  # how long a failed commit waits for another git's index.lock before deciding to roll back
 
 
@@ -322,7 +322,7 @@ def apply(mem_dir, changeset: dict, now: date | None = None, *, dry_run: bool = 
     if dry_run:
         return False
     ops = ", ".join(sorted({c.get("op") for c in changeset["changes"] if isinstance(c, dict) and c.get("op") != "NOOP"}))
-    return _land(mem_dir.resolve(), edits, f"engram: curate ({ops})", show)
+    return _land(mem_dir.resolve(), edits, f"cogscribe: curate ({ops})", show)
 
 
 def _read(path: Path) -> str:
@@ -336,11 +336,11 @@ def _land(d: Path, edits, message: str, show, read=_read) -> bool:
         if not path.resolve().is_relative_to(d):
             raise CurateError(f"{path.name} resolves outside the memory dir — nothing written")
     rel = [str(p.resolve().relative_to(d)) for p, _, _ in edits]
-    _refuse_nested(d)  # read-only refusals first: a refused store gets no .engram/git.lock either
+    _refuse_nested(d)  # read-only refusals first: a refused store gets no .cogscribe/git.lock either
     try:
         with journal.store_lock(d, STORE_LOCK_WAIT_S) as held:  # no journal commit interleaves from here to the end
             if not held:
-                raise CurateError(f"store busy: {journal.STORE_LOCK} held by another engram git write for "
+                raise CurateError(f"store busy: {journal.STORE_LOCK} held by another cogscribe git write for "
                                   f"{STORE_LOCK_WAIT_S:g} s — nothing written, re-run curate")
             return _apply_locked(d, edits, rel, message, show, read)
     except journal.StoreLockError as e:  # raised on entry only: nothing ran
@@ -391,7 +391,7 @@ def fix_links(mem_dir, *, dry_run: bool = False, show=print) -> dict:
     Ambiguous (2+ loose matches) and unmatched links are counted and left alone; a note that does not parse is
     skipped and named. One provenance commit, like apply. Returns {fixed, notes, ambiguous, unmatched, skipped};
     raises CurateError (nothing written) like apply."""
-    from engram.store import _iter_notes
+    from cogscribe.store import _iter_notes
 
     mem_dir = Path(mem_dir)
     if not mem_dir.is_dir():
@@ -439,7 +439,7 @@ def fix_links(mem_dir, *, dry_run: bool = False, show=print) -> dict:
     if edits:
         show(_diff(edits, mem_dir))
     if edits and not dry_run:
-        _land(mem_dir.resolve(), edits, f"engram: fix-links ({counts['fixed']} links in {len(edits)} notes)", show,
+        _land(mem_dir.resolve(), edits, f"cogscribe: fix-links ({counts['fixed']} links in {len(edits)} notes)", show,
               read=_raw)
     return counts
 

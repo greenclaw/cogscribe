@@ -7,8 +7,8 @@ an identifier a note lists in `retires:`, the recording note's own leftover line
 file holding the lines, with the recording note under `retired_by`; model-free, and it replaces retired-subject
 for that note). Integrity kinds (model-free):
 `dangling-link` ([[target]] matching no note), `link-invalid` (a live note linking an invalidated one) and
-`index-invalid` (a MEMORY.md line pointing to a missing or invalidated note). The sweep only lists; the engram-curate skill decides and
-emits change-set ops. Acked candidate keys live in `.engram/sweep-acks.json` (derived state like the index).
+`index-invalid` (a MEMORY.md line pointing to a missing or invalidated note). The sweep only lists; the cogscribe-curate skill decides and
+emits change-set ops. Acked candidate keys live in `.cogscribe/sweep-acks.json` (derived state like the index).
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from urllib.parse import unquote
 
 import yaml
 
-from engram.core import (  # the [[link]] parser lives in core (check-note hot path); re-exported here
+from cogscribe.core import (  # the [[link]] parser lives in core (check-note hot path); re-exported here
     _FRONTMATTER,
     INDEX_FILE,
     LINK,
@@ -37,7 +37,7 @@ from engram.core import (  # the [[link]] parser lives in core (check-note hot p
     parse_note,
     scan_lines,
 )
-from engram.store import INDEX_DIR, _atomic_write, _iter_notes, _lock, recall
+from cogscribe.store import INDEX_DIR, _atomic_write, _iter_notes, _lock, recall
 
 __all__ = ["LINK", "RETIREMENT", "scan_lines"]  # re-exported: they live in core (check-note hot path)
 
@@ -235,7 +235,7 @@ def ack(mem_dir, keys) -> int:
         except (OSError, ValueError):
             raw = "?"
         if not old and raw not in ("", "[]"):
-            print(f"engram curate sweep: {f} was unreadable; earlier acks are lost, starting afresh", file=sys.stderr)
+            print(f"cogscribe curate sweep: {f} was unreadable; earlier acks are lost, starting afresh", file=sys.stderr)
         acks = sorted(old | set(keys))
         _atomic_write(f, lambda fh: fh.write(json.dumps(acks, indent=0).encode("utf-8")))
     return len(acks)
@@ -277,7 +277,7 @@ def sweep(mem_dir, subject: bool = False, include_acked: bool = False) -> list[d
     except (KeyboardInterrupt, SystemExit, MemoryNoteError):  # a bad note stays fail-loud (exit 1)
         raise
     except BaseException as e:  # model/tokenizer/index, a Rust panic (PanicException): drops only this kind
-        print(f"engram curate sweep: retired-subject skipped - {type(e).__name__}: {' '.join(str(e).split())[:300]}",
+        print(f"cogscribe curate sweep: retired-subject skipped - {type(e).__name__}: {' '.join(str(e).split())[:300]}",
               file=sys.stderr)
     if include_acked:
         return out

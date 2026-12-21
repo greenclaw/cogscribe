@@ -1,5 +1,5 @@
 """List notes: a shared checklist note many sessions write, opted in by `list: true` in its frontmatter
-(top level or under `metadata:`). Pure logic for `engram check-note` (hygiene violations) and `engram hook`
+(top level or under `metadata:`). Pure logic for `cogscribe check-note` (hygiene violations) and `cogscribe hook`
 (overdue items on a recall hit). An item is a body line at column 0 starting with `- `:
 `- <id>: <text> ... due: YYYY-MM-DD`; indented lines are free text except for the done-marker rule."""
 from __future__ import annotations
@@ -8,7 +8,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-from engram.core import MemoryNoteError, _split_frontmatter
+from cogscribe.core import MemoryNoteError, _split_frontmatter
 
 _ID_CHARS = r"A-Za-z0-9._#/-"
 _ITEM_ID = re.compile(rf"- ([A-Za-z0-9#][{_ID_CHARS}]*):")

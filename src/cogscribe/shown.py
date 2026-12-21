@@ -5,7 +5,7 @@ hook's output as an attachment, and a cancelled prompt, a rewind or a compaction
 counts as shown when its attachment is on the parentUuid chain of the last record, below the last compaction, and an
 assistant record follows it on that chain (a prompt cancelled before its answer still ends the chain on disk).
 
-`.engram/shown/<session id>.json` carries that over to the next prompt, so only the new part is scanned:
+`.cogscribe/shown/<session id>.json` carries that over to the next prompt, so only the new part is scanned:
 {offset: the first byte to scan, head: the uuid of the record the chain must reach from there, lines: [sha256]}. The
 chain reaching another record means a rewind, and the lines are forgotten. Every doubt prints: a repeat is better than
 a lost note.
@@ -25,11 +25,11 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-from engram.transcript import PASTED, READ_CAP
+from cogscribe.transcript import PASTED, READ_CAP
 
-HEADER = ("engram semantic recall (background context; verify before asserting — read the full note at its path if it "
+HEADER = ("cogscribe semantic recall (background context; verify before asserting — read the full note at its path if it "
           "matters):")
-# how a prompt starts that no person or agent wrote as a request; ENGRAM_SKIP_PREFIXES (one per line) adds more
+# how a prompt starts that no person or agent wrote as a request; COGSCRIBE_SKIP_PREFIXES (one per line) adds more
 NOTICES = ("<task-notification>", "[SYSTEM NOTIFICATION", "[INBOX]", "[horde watch]", "<bash-input>", "<bash-stdout>",
            "<local-command-stdout>")
 PASTE_TAG = re.compile(r"\s*<pasted_content\b[^>]*>\s*")
@@ -48,7 +48,7 @@ def is_notice(prompt: str) -> bool:
     if (m := PASTED.match(prompt)) and (rest := prompt[m.end():].strip()):  # words typed after a paste are a request
         return is_notice(m[0]) and is_notice(rest)
     text = PASTE_TAG.sub("", prompt, count=1) if PASTE_TAG.match(prompt) else prompt
-    more = (p.strip() for p in os.environ.get("ENGRAM_SKIP_PREFIXES", "").split("\n"))
+    more = (p.strip() for p in os.environ.get("COGSCRIBE_SKIP_PREFIXES", "").split("\n"))
     return text.startswith((*NOTICES, *(p for p in more if p)))
 
 
@@ -57,13 +57,13 @@ def digest(line: str) -> str:
 
 
 def _warn(what: str, e: Exception) -> None:
-    print(f"engram hook: {what}: {type(e).__name__}: {' '.join(str(e).split())[:200]}", file=sys.stderr)
+    print(f"cogscribe hook: {what}: {type(e).__name__}: {' '.join(str(e).split())[:200]}", file=sys.stderr)
 
 
 def _file(mem_dir, payload: dict) -> Path | None:
     sid = payload.get("session_id")
     ok = isinstance(sid, str) and SESSION.fullmatch(sid) and isinstance(payload.get("transcript_path"), str)
-    return Path(mem_dir) / ".engram/shown" / f"{sid}.json" if ok else None
+    return Path(mem_dir) / ".cogscribe/shown" / f"{sid}.json" if ok else None
 
 
 def _load(f: Path) -> State | None:
@@ -150,7 +150,7 @@ def _scan(path: str, old: State | None) -> State:
             commit = State(end, uuid, frozenset())
         if compacted:
             break
-        if commit and b"engram semantic recall (" in line:
+        if commit and b"cogscribe semantic recall (" in line:
             lines.update(_printed(_record(line)))
         uuid = parent
     if leaf is None:  # nothing new

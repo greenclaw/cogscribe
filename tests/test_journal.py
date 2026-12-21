@@ -7,8 +7,8 @@ import time
 
 import pytest
 
-from engram import journal
-from engram.cli import main
+from cogscribe import journal
+from cogscribe.cli import main
 
 NOTE = "---\nname: n\ndescription: d\ntype: project\n---\nbody\n"
 
@@ -34,9 +34,9 @@ def mem(tmp_path):
 def test_non_repo_store_is_initialized_ignored_and_committed(mem, monkeypatch):
     assert stop(monkeypatch, mem) == 0
     assert (mem / ".git").is_dir()
-    assert ".engram/" in (mem / ".gitignore").read_text().splitlines()
-    assert git(mem, "log", "--format=%s").splitlines() == ["engram: journal abcdef12 (2 files)"]
-    assert git(mem, "status", "--porcelain") == ""  # .engram/pending.json ignored
+    assert ".cogscribe/" in (mem / ".gitignore").read_text().splitlines()
+    assert git(mem, "log", "--format=%s").splitlines() == ["cogscribe: journal abcdef12 (2 files)"]
+    assert git(mem, "status", "--porcelain") == ""  # .cogscribe/pending.json ignored
     assert git(mem, "ls-files").split() == [".gitignore", "a.md"]
 
 
@@ -46,7 +46,7 @@ def test_dirty_repo_store_gets_one_commit_with_fixed_identity(mem, monkeypatch):
     (mem / "b.md").write_text(NOTE)
     stop(monkeypatch, mem, {"session_id": "s2", "transcript_path": "/t"})
     log = git(mem, "log", "--format=%an <%ae>|%s").splitlines()
-    assert log[0] == "engram <engram@localhost>|engram: journal s2 (2 files)" and len(log) == 2
+    assert log[0] == "cogscribe <cogscribe@localhost>|cogscribe: journal s2 (2 files)" and len(log) == 2
 
 
 def test_existing_gitignore_gets_the_line_appended_once(mem, monkeypatch):
@@ -54,7 +54,7 @@ def test_existing_gitignore_gets_the_line_appended_once(mem, monkeypatch):
     (mem / ".gitignore").write_text("*.tmp")
     stop(monkeypatch, mem)
     stop(monkeypatch, mem)
-    assert (mem / ".gitignore").read_text() == "*.tmp\n.engram/\n"
+    assert (mem / ".gitignore").read_text() == "*.tmp\n.cogscribe/\n"
 
 
 def test_clean_store_makes_no_commit(mem, monkeypatch):
@@ -79,12 +79,12 @@ def test_store_nested_in_another_repo_is_never_initialized_or_committed(tmp_path
     assert stop(monkeypatch, d) == 0
     assert not (d / ".git").exists()
     assert subprocess.run(["git", "log"], cwd=tmp_path, capture_output=True).returncode != 0  # no commits
-    monkeypatch.setattr("engram.store.recall", lambda *a, **k: [])
-    monkeypatch.setattr("engram.rejections.surface", lambda found: [])
+    monkeypatch.setattr("cogscribe.store.recall", lambda *a, **k: [])
+    monkeypatch.setattr("cogscribe.rejections.surface", lambda found: [])
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": "where do we deploy the application?"})))
     capsys.readouterr()
     assert main(["hook", "--dir", str(d)]) == 0
-    assert capsys.readouterr().out == f"engram: journal is OFF - {d.resolve()} is inside repo {tmp_path.resolve()}\n"
+    assert capsys.readouterr().out == f"cogscribe: journal is OFF - {d.resolve()} is inside repo {tmp_path.resolve()}\n"
 
 
 def test_held_index_lock_skips_silently(mem, monkeypatch):
@@ -107,15 +107,15 @@ def test_stale_index_lock_is_removed_and_committed(mem, monkeypatch):
     assert not lock.exists() and git(mem, "status", "--porcelain") == ""
 
 
-def test_tracked_engram_dir_is_untracked_once(mem, monkeypatch):
+def test_tracked_cogscribe_dir_is_untracked_once(mem, monkeypatch):
     git(mem, "init", "-q")
-    (mem / ".engram").mkdir()
-    (mem / ".engram" / "meta.json").write_text("{}")
+    (mem / ".cogscribe").mkdir()
+    (mem / ".cogscribe" / "meta.json").write_text("{}")
     git(mem, "add", "-A")
     git(mem, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "old")
     stop(monkeypatch, mem)
-    assert ".engram/meta.json" not in git(mem, "ls-files")
-    (mem / ".engram" / "meta.json").write_text('{"x": 1}')
+    assert ".cogscribe/meta.json" not in git(mem, "ls-files")
+    (mem / ".cogscribe" / "meta.json").write_text('{"x": 1}')
     assert journal.commit(mem, "x") == "clean"
 
 
@@ -123,7 +123,7 @@ def test_gitfile_store_commits_and_honours_its_lock(tmp_path, mem, monkeypatch):
     git(mem, "init", "-q", f"--separate-git-dir={tmp_path / 'sep.git'}")
     assert (mem / ".git").is_file()
     stop(monkeypatch, mem)
-    assert git(mem, "status", "--porcelain") == "" and "engram: journal" in git(mem, "log", "--format=%s")
+    assert git(mem, "status", "--porcelain") == "" and "cogscribe: journal" in git(mem, "log", "--format=%s")
     (mem / "b.md").write_text(NOTE)
     (tmp_path / "sep.git" / "index.lock").write_text("")
     assert journal.commit(mem, "x") == "busy"
@@ -149,7 +149,7 @@ def test_empty_store_in_another_repo_prints_no_off_line(tmp_path):
 
 
 def test_kill_switch_does_nothing(mem, monkeypatch):
-    monkeypatch.setenv("ENGRAM_DISABLE", "1")
+    monkeypatch.setenv("COGSCRIBE_DISABLE", "1")
     assert stop(monkeypatch, mem) == 0
     assert not (mem / ".git").exists()
 
@@ -160,15 +160,15 @@ def test_failing_git_exits_zero(mem, monkeypatch, capsys, tmp_path):
     fake.chmod(0o755)
     monkeypatch.setattr(journal, "GIT", str(fake))
     assert stop(monkeypatch, mem) == 0
-    assert "engram journal:" in capsys.readouterr().err and not (mem / ".git").exists()
+    assert "cogscribe journal:" in capsys.readouterr().err and not (mem / ".git").exists()
     monkeypatch.setattr(journal, "GIT", str(tmp_path / "missing-git"))
     assert stop(monkeypatch, mem) == 0
 
 
 def test_payload_that_breaks_the_enqueue_still_commits(mem, monkeypatch, capsys):
     assert stop(monkeypatch, mem, "not json{") == 0
-    assert "engram pending:" in capsys.readouterr().err
-    assert git(mem, "log", "--format=%s").splitlines() == ["engram: journal unknown (2 files)"]
+    assert "cogscribe pending:" in capsys.readouterr().err
+    assert git(mem, "log", "--format=%s").splitlines() == ["cogscribe: journal unknown (2 files)"]
 
 
 def test_global_hook_that_fails_does_not_stop_the_commit(mem, monkeypatch, tmp_path):
@@ -181,12 +181,12 @@ def test_global_hook_that_fails_does_not_stop_the_commit(mem, monkeypatch, tmp_p
     cfg.write_text(f"[core]\n\thooksPath = {hooks}\n[commit]\n\tgpgsign = true\n")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
     assert stop(monkeypatch, mem) == 0
-    assert git(mem, "log", "--format=%s").startswith("engram: journal")
+    assert git(mem, "log", "--format=%s").startswith("cogscribe: journal")
 
 
 def hook_out(monkeypatch, capsys, mem, prompt="hi"):
-    monkeypatch.setattr("engram.store.recall", lambda *a, **k: [])
-    monkeypatch.setattr("engram.rejections.surface", lambda found: [])
+    monkeypatch.setattr("cogscribe.store.recall", lambda *a, **k: [])
+    monkeypatch.setattr("cogscribe.rejections.surface", lambda found: [])
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": prompt})))
     capsys.readouterr()
     assert main(["hook", "--dir", str(mem)]) == 0
@@ -215,7 +215,7 @@ def test_failure_is_recorded_shown_once_and_cleared_by_a_good_commit(mem, monkey
     assert err.read_text().startswith("RuntimeError: git add failed: ") and err.read_text().count("\n") == 1
     for prompt in ("hi", "/retro now", "where do we deploy the application?"):  # every run, skipped ones too
         out = hook_out(monkeypatch, capsys, mem, prompt)
-        assert out.count("engram: journal is OFF - ") == 1 and out.startswith("engram: journal is OFF - RuntimeError: git add")
+        assert out.count("cogscribe: journal is OFF - ") == 1 and out.startswith("cogscribe: journal is OFF - RuntimeError: git add")
         assert out.count("\n") == 1
     subprocess.run(["chmod", "-R", "u+w", str(readonly_git)], check=True)
     assert stop(monkeypatch, mem) == 0
@@ -232,10 +232,10 @@ def test_clean_store_clears_a_recorded_failure(mem, monkeypatch):
 def test_nested_line_wins_over_a_recorded_failure(tmp_path, monkeypatch, capsys):
     git(tmp_path, "init", "-q")
     d = tmp_path / "memory"
-    (d / ".engram").mkdir(parents=True)
+    (d / ".cogscribe").mkdir(parents=True)
     (d / "a.md").write_text(NOTE)
     (d / journal.ERROR_FILE).write_text("RuntimeError: x\n")
-    assert hook_out(monkeypatch, capsys, d) == f"engram: journal is OFF - {d.resolve()} is inside repo {tmp_path.resolve()}\n"
+    assert hook_out(monkeypatch, capsys, d) == f"cogscribe: journal is OFF - {d.resolve()} is inside repo {tmp_path.resolve()}\n"
 
 
 def test_only_notes_and_gitignore_are_committed(mem, monkeypatch):
@@ -248,7 +248,7 @@ def test_only_notes_and_gitignore_are_committed(mem, monkeypatch):
     (mem / "debug.log").write_text("log")
     (mem / "shot.png").write_bytes(b"\x89PNG")
     assert journal.commit(mem, "s3") == "committed"
-    assert git(mem, "log", "-1", "--format=%s") == "engram: journal s3 (2 files)\n"
+    assert git(mem, "log", "-1", "--format=%s") == "cogscribe: journal s3 (2 files)\n"
     assert git(mem, "ls-files").split() == [".gitignore", "a.md", "notes/sub/x.md"]
     assert sorted(git(mem, "status", "--porcelain").splitlines()) == ["?? debug.log", "?? shot.png"]
     assert journal.commit(mem, "s4") == "clean"  # untracked non-notes don't make the store dirty
@@ -266,7 +266,7 @@ def test_files_staged_by_someone_else_are_not_committed(mem, monkeypatch):
 
 def test_empty_store_clears_a_recorded_failure(tmp_path):
     d = tmp_path / "mem"
-    (d / ".engram").mkdir(parents=True)
+    (d / ".cogscribe").mkdir(parents=True)
     (d / journal.ERROR_FILE).write_text("RuntimeError: old\n")
     assert journal.stop(d, "x") == "empty" and not (d / journal.ERROR_FILE).exists()
 
@@ -277,23 +277,23 @@ def test_identity_env_does_not_change_the_author(mem, monkeypatch):
     for k in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"):
         monkeypatch.setenv(k, "owner@example.com")
     stop(monkeypatch, mem)
-    assert git(mem, "log", "--format=%an <%ae>|%cn <%ce>") == "engram <engram@localhost>|engram <engram@localhost>\n"
+    assert git(mem, "log", "--format=%an <%ae>|%cn <%ce>") == "cogscribe <cogscribe@localhost>|cogscribe <cogscribe@localhost>\n"
 
 
 # --- the store lock cannot be taken: commit anyway, keep the failure visible --------------------------------
 
-def test_engram_path_that_is_a_file_still_commits_and_reports_on_stderr(mem, monkeypatch, capsys):
+def test_cogscribe_path_that_is_a_file_still_commits_and_reports_on_stderr(mem, monkeypatch, capsys):
     git(mem, "init", "-q")
-    (mem / ".engram").write_text("not a dir")
+    (mem / ".cogscribe").write_text("not a dir")
     assert stop(monkeypatch, mem) == 0
-    assert "engram: journal" in git(mem, "log", "-1", "--format=%s")  # committed without the lock
+    assert "cogscribe: journal" in git(mem, "log", "-1", "--format=%s")  # committed without the lock
     err = capsys.readouterr().err
     assert "StoreLockError" in err and "ran without the store lock (result: committed):" in err
-    assert "cannot record the failure" in err  # ERROR_FILE lives under the same .engram path
+    assert "cannot record the failure" in err  # ERROR_FILE lives under the same .cogscribe path
 
 
 def test_unopenable_lock_file_still_commits_and_records_journal_error(mem, monkeypatch):
-    (mem / ".engram").mkdir()
+    (mem / ".cogscribe").mkdir()
     lock = mem / journal.STORE_LOCK
     lock.write_text("")
     lock.chmod(0o000)
@@ -301,6 +301,6 @@ def test_unopenable_lock_file_still_commits_and_records_journal_error(mem, monke
         assert journal.stop(mem, "abcdef12") == "error"
     finally:
         lock.chmod(0o600)
-    assert "engram: journal abcdef12" in git(mem, "log", "-1", "--format=%s")
+    assert "cogscribe: journal abcdef12" in git(mem, "log", "-1", "--format=%s")
     recorded = (mem / journal.ERROR_FILE).read_text()
     assert "StoreLockError" in recorded and "ran without the store lock (result: committed):" in recorded

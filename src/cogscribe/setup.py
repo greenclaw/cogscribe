@@ -1,6 +1,6 @@
-"""`engram setup`: make this machine ready - the model, the Claude Code hooks (the plugin), PATH and a self-test.
+"""`cogscribe setup`: make this machine ready - the model, the Claude Code hooks (the plugin), PATH and a self-test.
 
-Idempotent; one printed line per step (ok / skipped: why / failed: why and what to do); exit 0 only when engram is
+Idempotent; one printed line per step (ok / skipped: why / failed: why and what to do); exit 0 only when cogscribe is
 ready. The only command that downloads the model (embed.download). It never edits a settings file itself: the hooks come
 from the plugin, which `claude plugin` installs.
 """
@@ -18,15 +18,15 @@ import tempfile
 import time
 from pathlib import Path
 
-from engram import embed
+from cogscribe import embed
 
-REPO = "greenclaw/engram"
-MARKETPLACE = "engram"
-PLUGIN = f"engram@{MARKETPLACE}"
+REPO = "greenclaw/cogscribe"
+MARKETPLACE = "cogscribe"
+PLUGIN = f"cogscribe@{MARKETPLACE}"
 CLAUDE_TIMEOUT_S = 300  # one `claude plugin` call; its own git clone gives up after 120 s
 SELFTEST_TIMEOUT_S = 120  # a cold load of the model from a slow disk; also the hook's own time budget in the self-test
-# an engram command in a hook entry: bare, an absolute or ~ path (quoted or not), `uv run --project <path> engram hook ...`
-HOOK_CALLS = {c: re.compile(r"""(?:^|[\s/"'])engram["']?\s+""" + c.replace(" ", r"\s+") + r"""(?=$|[\s;&|"'])""")
+# a cogscribe command in a hook entry: bare, an absolute or ~ path (quoted or not), `uv run --project <path> cogscribe hook ...`
+HOOK_CALLS = {c: re.compile(r"""(?:^|[\s/"'])cogscribe["']?\s+""" + c.replace(" ", r"\s+") + r"""(?=$|[\s;&|"'])""")
               for c in ("hook", "pending add", "check-note")}
 
 
@@ -54,7 +54,7 @@ def _managed_files() -> list[Path]:
 
 def _unreadable(path: Path, e: BaseException) -> str:
     return (f"cannot read {path} ({_one_line(e)}), so it is unknown which hooks may run; repair the file "
-            "(a managed one: ask an administrator), then run engram setup again")
+            "(a managed one: ask an administrator), then run cogscribe setup again")
 
 
 def _read(files) -> list[tuple[Path, dict]]:
@@ -84,8 +84,8 @@ def _user_files() -> list[Path]:
     return list(dict.fromkeys(files))
 
 
-def _calls_engram(settings: dict, command: str = "hook") -> bool:
-    """True when a hook entry of these settings runs `engram <command>`."""
+def _calls_cogscribe(settings: dict, command: str = "hook") -> bool:
+    """True when a hook entry of these settings runs `cogscribe <command>`."""
     hooks = settings.get("hooks")
     for groups in hooks.values() if isinstance(hooks, dict) else ():
         for g in groups if isinstance(groups, list) else ():
@@ -103,9 +103,9 @@ def _missing(sources, here=()) -> str:
     does = {"pending add": "Stop: no queue, journal or background curation",
             "check-note": "PreToolUse: no check of written notes"}
     def found(where, c):
-        return any(_calls_engram(s, c) for _, s in where)
+        return any(_calls_cogscribe(s, c) for _, s in where)
 
-    out = [f"`engram {c}` ({'in this project only; elsewhere ' if found(here, c) else ''}{why})"
+    out = [f"`cogscribe {c}` ({'in this project only; elsewhere ' if found(here, c) else ''}{why})"
            for c, why in does.items() if not found(sources, c)]
     return f" - not registered: {', '.join(out)}; see README, Manual setup" if out else ""
 
@@ -160,14 +160,14 @@ def _model(check: bool) -> str:
     from huggingface_hub.constants import HF_HUB_CACHE
 
     if check:
-        raise StepFailed(f"{m.repo} is not in {HF_HUB_CACHE}; run: engram setup (downloads {m.size})")
+        raise StepFailed(f"{m.repo} is not in {HF_HUB_CACHE}; run: cogscribe setup (downloads {m.size})")
     print(f"model: downloading {m.repo} ({m.size}) to {HF_HUB_CACHE}", flush=True)
     try:
         embed.download(m)
         embed._resolve()
     except Exception as e:
         raise StepFailed(f"{_one_line(e)}; check the network and the free disk space ({m.size}), then run "
-                         "engram setup again, which continues the download") from e
+                         "cogscribe setup again, which continues the download") from e
     return f"ok ({m.name}, {m.repo})"
 
 
@@ -175,36 +175,36 @@ def _hooks(check: bool) -> str:
     managed = _read(_managed_files())
     if off := _managed_on(managed, "disableAllHooks"):  # managed hooks included
         raise StepFailed(f"{off} turns every hook off (disableAllHooks); an administrator must remove that line")
-    calling = [p for p, s in managed if _calls_engram(s)]
+    calling = [p for p, s in managed if _calls_cogscribe(s)]
     if only := _managed_on(managed, "allowManagedHooksOnly"):  # no plugin: its hooks would not run
         if calling:
             return f"ok (managed hooks in {calling[0]})" + _missing(managed)
         raise StepFailed(f"{only} allows only managed hooks (allowManagedHooksOnly), so the plugin's hooks would not "
-                         "run; an administrator must register engram there (README, Manual setup)")
+                         "run; an administrator must register Cogscribe there (README, Manual setup)")
     own = _read(_user_files())
     for p, s in own:
         if s.get("disableAllHooks") is True:
-            raise StepFailed(f"{p} turns every hook off (disableAllHooks); remove that line, then run engram setup again")
-    calling += [p for p, s in own if _calls_engram(s)]
+            raise StepFailed(f"{p} turns every hook off (disableAllHooks); remove that line, then run cogscribe setup again")
+    calling += [p for p, s in own if _calls_cogscribe(s)]
     if calling:  # a second registration would double every recall and commit
         wide = [*((p, s) for p, s in own if p == _user_files()[0]), *managed]  # what every project sees
-        wide_calls, wide_on = any(_calls_engram(s) for _, s in wide), _plugin_on(wide)
+        wide_calls, wide_on = any(_calls_cogscribe(s) for _, s in wide), _plugin_on(wide)
         if _plugin_on([*own, *managed]) or (wide_calls and wide_on):
-            raise StepFailed(f"{calling[0]} registers engram's hooks and the plugin {PLUGIN} is on too, so every recall "
-                             "and commit runs twice; keep one: remove the engram hooks from that file, or run: "
+            raise StepFailed(f"{calling[0]} registers Cogscribe's hooks and the plugin {PLUGIN} is on too, so every recall "
+                             "and commit runs twice; keep one: remove the Cogscribe hooks from that file, or run: "
                              f"claude plugin uninstall {PLUGIN}")
         line = f"skipped: hooks already registered in {calling[0]}" 
         line += _missing(wide, own) if wide_calls else _missing([*managed, *own])
         if not wide_calls and not wide_on:
-            line += (" - this project only, every other project has no engram hooks; to cover them all, remove the "
-                     "engram hooks from that file and run engram setup again")
+            line += (" - this project only, every other project has no Cogscribe hooks; to cover them all, remove the "
+                     "Cogscribe hooks from that file and run cogscribe setup again")
         return line
     have = _installed()
     ready = bool(have and have.get("enabled"))
     if check:
         if ready:
             return f"ok (plugin {PLUGIN})"
-        raise StepFailed(f"the plugin {PLUGIN} is {'disabled' if have else 'not installed'}; run: engram setup")
+        raise StepFailed(f"the plugin {PLUGIN} is {'disabled' if have else 'not installed'}; run: cogscribe setup")
     if any(m.get("name") == MARKETPLACE for m in json.loads(_claude("marketplace", "list", "--json"))):
         _claude("marketplace", "update", MARKETPLACE)
     else:
@@ -216,22 +216,22 @@ def _hooks(check: bool) -> str:
 
 
 def _path(check: bool) -> str:
-    if shutil.which("engram") is None:
-        raise StepFailed("the command engram is not on PATH, and the curator skill calls it; run: uv tool update-shell, "
-                         "then open a new terminal and run engram setup again")
+    if shutil.which("cogscribe") is None:
+        raise StepFailed("the command cogscribe is not on PATH, and the curator skill calls it; run: uv tool update-shell, "
+                         "then open a new terminal and run cogscribe setup again")
     return "ok"
 
 
 def _binary() -> str:
-    """The engram a hook would run (hooks/run.sh: PATH, else ~/.local/bin), else the one running this."""
-    local = Path.home() / ".local" / "bin" / "engram"
-    return shutil.which("engram") or str(local if local.exists() else Path(sys.executable).with_name("engram"))
+    """The cogscribe a hook would run (hooks/run.sh: PATH, else ~/.local/bin), else the one running this."""
+    local = Path.home() / ".local" / "bin" / "cogscribe"
+    return shutil.which("cogscribe") or str(local if local.exists() else Path(sys.executable).with_name("cogscribe"))
 
 
 def _selftest(check: bool) -> str:
     if not embed.model_available():
         return "skipped: needs the model"
-    with tempfile.TemporaryDirectory(prefix="engram-setup-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="cogscribe-setup-") as tmp:
         for name, about in (("setup-probe-harbor", "The ferry to the island leaves from the north harbor at seven"),
                             ("setup-probe-bread", "Bread dough needs a second rise before it goes into the oven")):
             (Path(tmp) / f"{name}.md").write_text(
@@ -239,7 +239,7 @@ def _selftest(check: bool) -> str:
         t0 = time.monotonic()
         r = subprocess.run([_binary(), "hook", "--dir", tmp, "-k", "1"], capture_output=True, text=True,
                            input=json.dumps({"prompt": "When does the boat to the island depart?"}),
-                           env={**os.environ, "ENGRAM_DISABLE": "0", "ENGRAM_HOOK_BUDGET_S": str(SELFTEST_TIMEOUT_S)},
+                           env={**os.environ, "COGSCRIBE_DISABLE": "0", "COGSCRIBE_HOOK_BUDGET_S": str(SELFTEST_TIMEOUT_S)},
                            timeout=SELFTEST_TIMEOUT_S)
         took = time.monotonic() - t0
     if r.returncode or "] setup-probe-harbor " not in r.stdout:
@@ -249,26 +249,26 @@ def _selftest(check: bool) -> str:
 
 
 def _auto_memory_note() -> str | None:
-    """engram does not read a custom autoMemoryDirectory: say so when one is set."""
+    """cogscribe does not read a custom autoMemoryDirectory: say so when one is set."""
     try:
         sources = _read([*_managed_files(), *_user_files()])
     except StepFailed:  # the hooks step reports it
         return None
     for p, s in sources:
         if d := s.get("autoMemoryDirectory"):
-            return (f"note: {p} sets autoMemoryDirectory to {d}; engram does not read that directory yet, only "
+            return (f"note: {p} sets autoMemoryDirectory to {d}; Cogscribe does not read that directory yet, only "
                     "~/.claude/projects/<project>/memory")
     return None
 
 
 NEXT = f"""
-engram is ready. Start a new Claude Code session: the hooks load when a session starts.
+Cogscribe is ready. Start a new Claude Code session: the hooks load when a session starts.
 Your notes are markdown files in ~/.claude/projects/<project>/memory.
 After a session has been idle for a while, a headless Claude run curates its learnings into notes in the background. It
 uses your Claude plan, at most once an hour per project.
-ENGRAM_AUTO=0 stops only those runs, ENGRAM_DISABLE=1 stops everything engram does in a session.
-Update: uv tool upgrade engram && engram setup
-Uninstall: claude plugin uninstall {PLUGIN}; claude plugin marketplace remove {MARKETPLACE}; uv tool uninstall engram
+COGSCRIBE_AUTO=0 stops only those runs, COGSCRIBE_DISABLE=1 stops everything Cogscribe does in a session.
+Update: uv tool upgrade cogscribe && cogscribe setup
+Uninstall: claude plugin uninstall {PLUGIN}; claude plugin marketplace remove {MARKETPLACE}; uv tool uninstall cogscribe
 (your notes stay; the model stays in the Hugging Face cache)"""
 
 
@@ -290,7 +290,7 @@ def run(check: bool = False, plugin: bool = True) -> int:
     if plugin and (note := _auto_memory_note()):
         print(note)
     if not ready:
-        print("engram is not ready: fix the failed steps above, then run engram setup again")
+        print("Cogscribe is not ready: fix the failed steps above, then run cogscribe setup again")
         return 1
     if plugin and not check:
         print(NEXT)

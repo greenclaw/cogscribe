@@ -5,7 +5,7 @@ import threading
 import numpy as np
 import pytest
 
-from engram import store
+from cogscribe import store
 
 
 def _note(mem, name, body="body"):

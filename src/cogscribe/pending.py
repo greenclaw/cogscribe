@@ -1,7 +1,7 @@
-"""Pending-store: the Stop hook enqueues finished sessions; the /engram-curate skill drains the queue, run by hand
-or by `engram curate auto` (auto.py), which the Stop hook starts detached.
+"""Pending-store: the Stop hook enqueues finished sessions; the /cogscribe-curate skill drains the queue, run by hand
+or by `cogscribe curate auto` (auto.py), which the Stop hook starts detached.
 
-The queue is derived state under `.engram/` (like the index) — never a note, never committed. The hook
+The queue is derived state under `.cogscribe/` (like the index) — never a note, never committed. The hook
 only RECORDS the session (fast, no LLM call); adjudication stays in the skill, offline —
 this is the "strict superset of the manual flow": same curation path, auto-fed instead of hand-fed.
 
@@ -17,14 +17,14 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from engram import journal
+from cogscribe import journal
 
-LOCK = ".engram/pending.lock"  # flock around every load-modify-save of both files: the Stop hook vs the curator
+LOCK = ".cogscribe/pending.lock"  # flock around every load-modify-save of both files: the Stop hook vs the curator
 LOCK_WAIT_S = 5.0  # writers hold it for milliseconds; past this the write fails loud (TimeoutError)
 
 
 def _file(mem_dir, name: str = "pending") -> Path:
-    return Path(mem_dir) / ".engram" / f"{name}.json"
+    return Path(mem_dir) / ".cogscribe" / f"{name}.json"
 
 
 def load(mem_dir) -> dict:

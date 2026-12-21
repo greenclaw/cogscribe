@@ -1,7 +1,7 @@
-"""`engram index-line`: replace, add or drop a note's line in the store's MEMORY.md.
+"""`cogscribe index-line`: replace, add or drop a note's line in the store's MEMORY.md.
 
 Claude Code refuses Edit/Write under ~/.claude in a headless dontAsk run (even with --add-dir), where the stores live,
-so the automatic curator changes the index through this engram command. Applies check-note's MEMORY.md rule (no
+so the automatic curator changes the index through this cogscribe command. Applies check-note's MEMORY.md rule (no
 secret). No commit: the journal commits MEMORY.md at the next Stop.
 """
 from __future__ import annotations
@@ -12,9 +12,9 @@ import tempfile
 from pathlib import Path
 from urllib.parse import unquote
 
-from engram import core, journal
-from engram.curate import STORE_LOCK_WAIT_S, CurateError, _note_path
-from engram.sweep import INDEX_LINK
+from cogscribe import core, journal
+from cogscribe.curate import STORE_LOCK_WAIT_S, CurateError, _note_path
+from cogscribe.sweep import INDEX_LINK
 
 
 class IndexLineError(ValueError):

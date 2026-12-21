@@ -22,11 +22,11 @@ from pathlib import Path
 
 import numpy as np
 
-from engram import journal, rejections
-from engram.core import INDEX_FILE, note_importance, parse_note, recency_decay, score
-from engram.embed import Embedder, model_key
+from cogscribe import journal, rejections
+from cogscribe.core import INDEX_FILE, note_importance, parse_note, recency_decay, score
+from cogscribe.embed import Embedder, model_key
 
-INDEX_DIR = ".engram"
+INDEX_DIR = ".cogscribe"
 BODY_HEAD = 500  # chars of body embedded alongside the description
 # Index layout version + the rejection-marker regex digest, stamped on every meta.json row: an index from
 # older code or another regex is stale, so it rebuilds once (vector reuse embeds only the new rows).
@@ -35,8 +35,8 @@ INDEX_STAMP = f"4:{rejections.REGEX_SHA}"  # 4: note rows carry `retires`
 PARTIAL = f"{INDEX_STAMP}:partial"  # the stamp of an unfinished build's rows: reusable, and always stale
 BATCH = 4  # texts embedded between two saves: what a killed build loses, and how far a budget can overrun
 # (4 texts of the maximum length take ~1.7 s on a loaded laptop; batches of 8 are only ~5% faster per note)
-ERROR_FILE = ".engram/index-error"  # the last detached build's failure; removed by the next complete build
-BUILD_FILE = ".engram/index-build"  # the detached build's pid, until it ends by itself; a dead pid = it was killed
+ERROR_FILE = ".cogscribe/index-error"  # the last detached build's failure; removed by the next complete build
+BUILD_FILE = ".cogscribe/index-build"  # the detached build's pid, until it ends by itself; a dead pid = it was killed
 HOOK_BUDGET = "10"  # seconds; Claude Code cancels a UserPromptSubmit hook at 30 s and discards its output
 
 # Abstention floor on RAW cosine: drop hits below it so an unrelated query returns nothing rather than
@@ -47,21 +47,21 @@ DEFAULT_FLOOR = "0.35"
 
 
 def _env_floor() -> float:
-    raw = os.environ.get("ENGRAM_RELEVANCE_FLOOR", DEFAULT_FLOOR)  # read at use, not frozen at import
+    raw = os.environ.get("COGSCRIBE_RELEVANCE_FLOOR", DEFAULT_FLOOR)  # read at use, not frozen at import
     try:
         return float(raw)
     except ValueError as e:
-        raise ValueError(f"ENGRAM_RELEVANCE_FLOOR must be a number, got {raw!r}") from e
+        raise ValueError(f"COGSCRIBE_RELEVANCE_FLOOR must be a number, got {raw!r}") from e
 
 
 def hook_budget() -> float:
-    """Seconds one `engram hook` may take while the index is not ready: the lock wait, the model load and embedding
+    """Seconds one `cogscribe hook` may take while the index is not ready: the lock wait, the model load and embedding
     together (the hook stops those at nine tenths of it)."""
-    raw = os.environ.get("ENGRAM_HOOK_BUDGET_S") or HOOK_BUDGET  # read at use
+    raw = os.environ.get("COGSCRIBE_HOOK_BUDGET_S") or HOOK_BUDGET  # read at use
     try:
         return float(raw)
     except ValueError as e:
-        raise ValueError(f"ENGRAM_HOOK_BUDGET_S must be a number, got {raw!r}") from e
+        raise ValueError(f"COGSCRIBE_HOOK_BUDGET_S must be a number, got {raw!r}") from e
 
 
 @dataclass
@@ -81,7 +81,7 @@ def _paths(mem_dir: Path) -> tuple[Path, Path, Path]:
 
 def _iter_notes(mem_dir: Path):
     """Recursive: real stores nest notes (e.g. learnings/). Skip the MEMORY.md index at any level and
-    anything under the rebuildable `.engram/` index dir."""
+    anything under the rebuildable `.cogscribe/` index dir."""
     mem_dir = Path(mem_dir)
     for p in sorted(mem_dir.rglob("*.md")):
         if p.name == INDEX_FILE or INDEX_DIR in p.relative_to(mem_dir).parts:
@@ -127,7 +127,7 @@ def build_index(mem_dir) -> int:
     if not mem_dir.is_dir():  # a typo'd --dir must error, not auto-create an empty ghost store
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
     with _lock(mem_dir):
-        _build(mem_dir, reuse=False)  # explicit `engram index` = full re-embed (escape hatch)
+        _build(mem_dir, reuse=False)  # explicit `cogscribe index` = full re-embed (escape hatch)
         return sum(1 for m in _load(mem_dir)[1] if m.get("kind") != "rejection")
 
 
@@ -139,7 +139,7 @@ def _ensure_fresh(mem_dir: Path, deadline: float | None = None) -> bool:
     if not _is_stale(mem_dir):
         _clear_error(mem_dir)
         return True
-    if not mem_dir.is_dir():  # before _lock — it mkdirs .engram (would ghost-create the store)
+    if not mem_dir.is_dir():  # before _lock — it mkdirs .cogscribe (would ghost-create the store)
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
     with _lock(mem_dir, deadline) as held:
         if not held:
@@ -158,11 +158,11 @@ def _clear_error(mem_dir: Path) -> None:
 
 
 def _spawn_finish(mem_dir: Path) -> None:
-    """Start `engram index --resume` detached: it outlives the hook. A failure to start is recorded in ERROR_FILE."""
+    """Start `cogscribe index --resume` detached: it outlives the hook. A failure to start is recorded in ERROR_FILE."""
     d = os.path.abspath(mem_dir)  # not resolved: index rows carry the path as the hook spells it
     try:
         # -P as in auto.maybe_spawn: the hook's cwd (the session's project) never lands on sys.path
-        p = subprocess.Popen([sys.executable, "-P", "-m", "engram.cli", "index", "--resume", "--dir", d],
+        p = subprocess.Popen([sys.executable, "-P", "-m", "cogscribe.cli", "index", "--resume", "--dir", d],
                              start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, close_fds=True)
         (Path(mem_dir) / BUILD_FILE).write_text(str(p.pid), encoding="utf-8")
@@ -176,8 +176,8 @@ def _record_failure(mem_dir: Path, what: str, e: BaseException) -> None:
 
 
 def resume_index(mem_dir) -> int:
-    """`engram index --resume`: finish or refresh the index, embedding only what is missing (the hook starts it
-    detached). A failure is recorded in ERROR_FILE, which `engram hook` shows; returns the exit code. BUILD_FILE goes
+    """`cogscribe index --resume`: finish or refresh the index, embedding only what is missing (the hook starts it
+    detached). A failure is recorded in ERROR_FILE, which `cogscribe hook` shows; returns the exit code. BUILD_FILE goes
     in both cases: one left behind with a dead pid is a build that was killed or never got here."""
     mem_dir = Path(mem_dir)
     try:
@@ -185,12 +185,12 @@ def resume_index(mem_dir) -> int:
         (mem_dir / BUILD_FILE).unlink(missing_ok=True)
         return 0
     except BaseException as e:  # a Rust panic from the embedder is a BaseException
-        if mem_dir.is_dir():  # a missing store gets no ghost .engram/
+        if mem_dir.is_dir():  # a missing store gets no ghost .cogscribe/
             _record_failure(mem_dir, "", e)
             if journal.read_error(mem_dir / ERROR_FILE):  # not written (a full disk): the dead pid still tells
                 (mem_dir / BUILD_FILE).unlink(missing_ok=True)
         else:
-            print(f"engram index: {e}", file=sys.stderr)
+            print(f"cogscribe index: {e}", file=sys.stderr)
         if isinstance(e, (KeyboardInterrupt, SystemExit)):
             raise
         return 1
@@ -289,7 +289,7 @@ def _save(mem_dir: Path, rows_src, keys, vecs: dict, stamp: str) -> None:
 def _load(mem_dir: Path):
     _, npy, metaf = _paths(mem_dir)
     if not npy.exists() or not metaf.exists():
-        raise FileNotFoundError(f"No engram index under {mem_dir}; run `engram index --dir {mem_dir}` first.")
+        raise FileNotFoundError(f"No cogscribe index under {mem_dir}; run `cogscribe index --dir {mem_dir}` first.")
     return np.load(npy), json.loads(metaf.read_text())
 
 

@@ -1,5 +1,5 @@
 {
-  "description": "engram: recall on every prompt, the write guard of memory notes, the Stop queue with its journal and curation",
+  "description": "Cogscribe: recall on every prompt, the write guard of memory notes, the Stop queue with its journal and curation",
   "hooks": {
     "UserPromptSubmit": [
       {

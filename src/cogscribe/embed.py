@@ -2,7 +2,7 @@
 
 Decision #1: local ONNX bge-m3, no service, no torch. The ONNX graph already bakes in CLS pooling
 (output `sentence_embedding`), so we only tokenize → run → L2-normalize. Model is resolved from the
-HF cache without going online; only `engram setup` (download() below) ever fetches it.
+HF cache without going online; only `cogscribe setup` (download() below) ever fetches it.
 """
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ def _cached(m: Model) -> list[str] | None:
     above holds: with it off, hf_hub_download(local_files_only=True) fetches the hub's list of agent names once a day."""
     from huggingface_hub import try_to_load_from_cache
 
-    # int8 only at its pinned revision; fp32 (and ENGRAM_EMBED_REPO) first at main, as installs cached it before the pin
+    # int8 only at its pinned revision; fp32 (and COGSCRIBE_EMBED_REPO) first at main, as installs cached it before the pin
     for rev in (m.revision,) if m.name == "int8" else (None, m.revision) if m.revision else (None,):
         paths = [try_to_load_from_cache(m.repo, f, revision=rev) for f, _, _ in m.files]
         if all(isinstance(p, str) for p in paths):  # else None, or the hub's "known not to exist" marker
@@ -79,13 +79,13 @@ def _cached(m: Model) -> list[str] | None:
     return None
 
 
-_chosen: dict[str, Model] = {}  # per ENGRAM_EMBED_REPO value: once found, one process never changes its model
+_chosen: dict[str, Model] = {}  # per COGSCRIBE_EMBED_REPO value: once found, one process never changes its model
 
 
 def active() -> Model:
-    """The model in use: ENGRAM_EMBED_REPO (a repo with fp32's file names) when set, else the first of MODELS that is
+    """The model in use: COGSCRIBE_EMBED_REPO (a repo with fp32's file names) when set, else the first of MODELS that is
     complete in the local cache, else the one setup would download."""
-    repo = os.environ.get("ENGRAM_EMBED_REPO", "")  # read at use, not frozen at import
+    repo = os.environ.get("COGSCRIBE_EMBED_REPO", "")  # read at use, not frozen at import
     if repo and repo != FP32.repo:
         return replace(FP32, name=repo, repo=repo, revision=None, files=tuple((f, b, None) for f, b, _ in FP32.files))
     if repo:
@@ -107,16 +107,16 @@ def _resolve() -> tuple[str, str]:
     m = active()
     paths = _cached(m)
     if paths is None:
-        raise ModelMissing(f"the embedding model {m.repo} is not in the local Hugging Face cache - run: engram setup")
+        raise ModelMissing(f"the embedding model {m.repo} is not in the local Hugging Face cache - run: cogscribe setup")
     return paths[0], paths[-1]
 
 
 def download(m: Model | None = None) -> None:
-    """Fetch the missing files of m (default: the active model) into the HF cache. `engram setup` is the only command
+    """Fetch the missing files of m (default: the active model) into the HF cache. `cogscribe setup` is the only command
     that calls this: nothing else downloads.
 
     huggingface_hub 2.x deletes an unfinished file and starts it over (2026-12-20: 704 MB thrown away), so each blob is
-    fetched here into <etag>.engram-part, which the next run continues; hf_hub_download then finds the blob in place and
+    fetched here into <etag>.cogscribe-part, which the next run continues; hf_hub_download then finds the blob in place and
     only links it into the snapshot."""
     from huggingface_hub import (
         constants,
@@ -133,7 +133,7 @@ def download(m: Model | None = None) -> None:
         url = hf_hub_url(m.repo, f, revision=m.revision)
         meta = get_hf_file_metadata(url)
         if sha and meta.etag != sha:
-            raise RuntimeError(f"{m.repo} serves another {f} than the one engram was tested with")
+            raise RuntimeError(f"{m.repo} serves another {f} than the one Cogscribe was tested with")
         if not (blobs / meta.etag).exists():
             _fetch(url, blobs / meta.etag, meta.size, f)
         hf_hub_download(m.repo, f, revision=m.revision)
@@ -145,12 +145,12 @@ def _fetch(url: str, blob: Path, size: int, name: str) -> None:
     from huggingface_hub.file_download import http_get
     from huggingface_hub.utils import build_hf_headers
 
-    part = blob.with_name(blob.name + ".engram-part")
+    part = blob.with_name(blob.name + ".cogscribe-part")
     with open(part, "a+b") as fh:
         try:
             fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise RuntimeError(f"another engram setup is downloading {name}; wait for it to finish") from None
+            raise RuntimeError(f"another cogscribe setup is downloading {name}; wait for it to finish") from None
         have = fh.seek(0, os.SEEK_END)
         if have > size:
             fh.truncate(have := 0)

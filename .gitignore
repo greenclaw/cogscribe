@@ -10,8 +10,8 @@ build/
 .coverage
 htmlcov/
 
-# engram rebuildable index (markdown is the source of truth)
-.engram/
+# cogscribe rebuildable index (markdown is the source of truth)
+.cogscribe/
 *.npy
 index.db
 

@@ -3,8 +3,8 @@ from datetime import date
 
 import pytest
 
-from engram.curate import CurateError, apply
-from engram.embed import model_available
+from cogscribe.curate import CurateError, apply
+from cogscribe.embed import model_available
 
 
 def _note(mem, name, desc="d", body="b", sub=None):
@@ -15,7 +15,7 @@ def _note(mem, name, desc="d", body="b", sub=None):
 
 # --- ghost store on a typo'd --dir (recall must not manufacture an empty store) ---
 def test_recall_on_missing_dir_raises(tmp_path):
-    from engram.store import recall
+    from cogscribe.store import recall
 
     with pytest.raises(FileNotFoundError):
         recall(tmp_path / "does-not-exist", "any query", k=3)
@@ -50,7 +50,7 @@ def test_bench_extract_json_handles_prose():
 # --- staleness must catch a rename (count + mtime unchanged) ---
 @pytest.mark.skipif(not model_available(), reason="bge-m3 not cached")
 def test_recall_detects_rename(tmp_path):
-    from engram.store import build_index, recall
+    from cogscribe.store import build_index, recall
 
     mem = tmp_path / "m"
     _note(mem, "deploy", desc="Ship to production on Coolify.")
@@ -64,13 +64,13 @@ def test_recall_detects_rename(tmp_path):
 # --- env floor read at use time (not frozen at import) ---
 @pytest.mark.skipif(not model_available(), reason="bge-m3 not cached")
 def test_relevance_floor_env_read_at_use(tmp_path, monkeypatch):
-    from engram.store import build_index, recall
+    from cogscribe.store import build_index, recall
 
     mem = tmp_path / "m"
     _note(mem, "n", desc="The office coffee machine is on floor three.")
     build_index(mem)
     assert recall(mem, "where is the coffee machine", k=3)  # matches at the default floor
-    monkeypatch.setenv("ENGRAM_RELEVANCE_FLOOR", "0.99")  # after import → must still take effect
+    monkeypatch.setenv("COGSCRIBE_RELEVANCE_FLOOR", "0.99")  # after import → must still take effect
     assert recall(mem, "where is the coffee machine", k=3) == []  # 0.99 drops even the matching note
 
 
@@ -79,7 +79,7 @@ def test_relevance_floor_env_read_at_use(tmp_path, monkeypatch):
 def test_encode_chunks_large_batch(tmp_path):
     import numpy as np
 
-    from engram.embed import Embedder
+    from cogscribe.embed import Embedder
 
     texts = [f"note number {i} about widgets" for i in range(40)] + ["note number 0 about widgets"]
     vecs = Embedder().encode(texts)

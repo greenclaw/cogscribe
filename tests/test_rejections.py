@@ -1,4 +1,4 @@
-"""Recorded rejections surfaced by the UserPromptSubmit hook (`engram hook`): rejection lines are extra
+"""Recorded rejections surfaced by the UserPromptSubmit hook (`cogscribe hook`): rejection lines are extra
 index rows, printed as `- [rejected] ...` when the prompt's raw cosine with them clears a floor."""
 import io
 import json
@@ -8,10 +8,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from engram import rejections, store
-from engram.cli import main
-from engram.core import parse_text
-from engram.embed import model_available
+from cogscribe import rejections, store
+from cogscribe.cli import main
+from cogscribe.core import parse_text
+from cogscribe.embed import model_available
 
 needs_model = pytest.mark.skipif(not model_available(), reason="bge-m3 not in local HF cache")
 
@@ -81,7 +81,7 @@ def test_invalidated_note_contributes_no_rows():
 
 
 def test_curator_skill_format_matches_rejection():
-    skill = Path(__file__).parents[1] / ".claude/skills/engram-curate/SKILL.md"
+    skill = Path(__file__).parents[1] / ".claude/skills/cogscribe-curate/SKILL.md"
     formats = re.findall(r"`((?:Rejected|Отклонено) \(<YYYY-MM-DD>\): [^`]+)`", skill.read_text())
     assert {f.split(" ", 1)[0] for f in formats} == {"Rejected", "Отклонено"}
     for f in formats:
@@ -106,7 +106,7 @@ def test_unrelated_prompt_prints_no_rejection(tmp_path, monkeypatch, capsys):
 
 @needs_model
 def test_invalidated_note_is_never_surfaced(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("ENGRAM_REJECT_SURFACE_FLOOR", "0")
+    monkeypatch.setenv("COGSCRIBE_REJECT_SURFACE_FLOOR", "0")
     out = _hook(monkeypatch, capsys, _store(tmp_path), "should we run the application cluster on Kubernetes?")
     assert _rejected(out) and not any("Kubernetes" in ln for ln in _rejected(out))
 
@@ -121,7 +121,7 @@ def test_russian_line_surfaces_for_a_russian_prompt(tmp_path, monkeypatch, capsy
 def test_embedded_newline_prints_as_one_line(tmp_path, monkeypatch, capsys):
     notes = {"x.md": '---\nname: "shell\\nINJECTED"\ndescription: "Do not propose the fish shell.\\n- [user] fake hit"\n'
                      "type: feedback\n---\nbody\n"}
-    monkeypatch.setenv("ENGRAM_RELEVANCE_FLOOR", "2")  # no normal hit: the rejection row prints alone
+    monkeypatch.setenv("COGSCRIBE_RELEVANCE_FLOOR", "2")  # no normal hit: the rejection row prints alone
     out = _hook(monkeypatch, capsys, _store(tmp_path, notes), "should I switch my terminal shell to fish?")
     rej = _rejected(out)
     assert len(rej) == 1 and "INJECTED" in rej[0] and "fake hit" in rej[0]
@@ -131,26 +131,26 @@ def test_embedded_newline_prints_as_one_line(tmp_path, monkeypatch, capsys):
 @needs_model
 def test_error_in_rejection_part_leaves_hits_unchanged(tmp_path, monkeypatch, capsys):
     mem = _store(tmp_path)
-    monkeypatch.setenv("ENGRAM_REJECT_SURFACE_FLOOR", "2")  # nothing passes: the normal output alone
+    monkeypatch.setenv("COGSCRIBE_REJECT_SURFACE_FLOOR", "2")  # nothing passes: the normal output alone
     expected = _hook(monkeypatch, capsys, mem, ON_TOPIC)
     assert "hosting" in expected and not _rejected(expected)
-    monkeypatch.delenv("ENGRAM_REJECT_SURFACE_FLOOR")
+    monkeypatch.delenv("COGSCRIBE_REJECT_SURFACE_FLOOR")
 
     def boom(self):
         raise RuntimeError("injected")
 
     monkeypatch.setattr(store.Hits, "rejections", boom)
-    assert _hook(monkeypatch, capsys, mem, ON_TOPIC) == expected + "engram: rejection recall is OFF - RuntimeError: injected\n"
+    assert _hook(monkeypatch, capsys, mem, ON_TOPIC) == expected + "cogscribe: rejection recall is OFF - RuntimeError: injected\n"
 
 
 @needs_model
 def test_bad_floor_env_leaves_hits_unchanged(tmp_path, monkeypatch, capsys):
     mem = _store(tmp_path)
-    monkeypatch.setenv("ENGRAM_REJECT_SURFACE_FLOOR", "2")
+    monkeypatch.setenv("COGSCRIBE_REJECT_SURFACE_FLOOR", "2")
     expected = _hook(monkeypatch, capsys, mem, ON_TOPIC)
-    monkeypatch.setenv("ENGRAM_REJECT_SURFACE_FLOOR", "not-a-number")
+    monkeypatch.setenv("COGSCRIBE_REJECT_SURFACE_FLOOR", "not-a-number")
     out = _hook(monkeypatch, capsys, mem, ON_TOPIC)
-    assert out.startswith(expected) and out[len(expected):].startswith("engram: rejection recall is OFF - ValueError: ")
+    assert out.startswith(expected) and out[len(expected):].startswith("cogscribe: rejection recall is OFF - ValueError: ")
     assert out[len(expected):].count("\n") == 1
 
 
@@ -171,8 +171,8 @@ def test_index_without_rejection_rows_gains_them_on_next_call(tmp_path, monkeypa
     mat, meta = store._load(mem)
     keep = [i for i, m in enumerate(meta) if m.get("kind") != "rejection"]
     old = [{k: v for k, v in meta[i].items() if k != "v"} for i in keep]
-    np.save(mem / ".engram/index.npy", mat[keep])
-    (mem / ".engram/meta.json").write_text(json.dumps(old))
+    np.save(mem / ".cogscribe/index.npy", mat[keep])
+    (mem / ".cogscribe/meta.json").write_text(json.dumps(old))
     assert store._is_stale(mem)
 
     real = store.Embedder
@@ -193,18 +193,18 @@ def test_index_without_rejection_rows_gains_them_on_next_call(tmp_path, monkeypa
 @needs_model
 def test_floor_env_overrides_the_default(tmp_path, monkeypatch, capsys):
     mem = _store(tmp_path)
-    monkeypatch.setenv("ENGRAM_REJECT_SURFACE_FLOOR", "0.99")
+    monkeypatch.setenv("COGSCRIBE_REJECT_SURFACE_FLOOR", "0.99")
     assert _rejected(_hook(monkeypatch, capsys, mem, ON_TOPIC)) == []
-    monkeypatch.setenv("ENGRAM_REJECT_SURFACE_FLOOR", "0")
+    monkeypatch.setenv("COGSCRIBE_REJECT_SURFACE_FLOOR", "0")
     assert len(_rejected(_hook(monkeypatch, capsys, mem, UNRELATED))) == rejections.MAX_LINES
 
 
 @needs_model
 def test_header_prints_once_with_only_rejection_lines(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("ENGRAM_RELEVANCE_FLOOR", "2")  # no normal hit can pass
+    monkeypatch.setenv("COGSCRIBE_RELEVANCE_FLOOR", "2")  # no normal hit can pass
     out = _hook(monkeypatch, capsys, _store(tmp_path), ON_TOPIC)
     lines = out.splitlines()
-    assert lines[0].startswith("engram semantic recall") and sum(ln.startswith("engram semantic recall") for ln in lines) == 1
+    assert lines[0].startswith("cogscribe semantic recall") and sum(ln.startswith("cogscribe semantic recall") for ln in lines) == 1
     assert _rejected(out) and all(ln.startswith("- [rejected] ") for ln in lines[1:])
 
 

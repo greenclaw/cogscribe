@@ -18,7 +18,7 @@ REV = "c" * 40
 CODE = """
 import json, os, sys
 from dataclasses import replace
-from engram import embed
+from cogscribe import embed
 embed.INT8 = replace(embed.INT8, revision="c" * 40, files=tuple(map(tuple, json.loads(os.environ["FILES"]))))
 embed.MODELS = (embed.FP32, embed.INT8)
 """
@@ -95,7 +95,7 @@ def cmd(hub, tmp_path):
 
 
 def _parts(root):
-    return list(root.rglob("*.engram-part"))
+    return list(root.rglob("*.cogscribe-part"))
 
 
 def test_a_killed_download_continues_where_it_stopped(hub, cmd, tmp_path):
@@ -107,7 +107,7 @@ def test_a_killed_download_continues_where_it_stopped(hub, cmd, tmp_path):
             break
         threading.Event().wait(0.05)
     second = subprocess.run(**cmd)  # a second setup beside a running one never writes into its file
-    assert second.returncode and "another engram setup is downloading" in second.stderr
+    assert second.returncode and "another cogscribe setup is downloading" in second.stderr
     p.kill()
     p.communicate()
     (part,) = _parts(tmp_path)
@@ -125,7 +125,7 @@ def test_a_killed_download_continues_where_it_stopped(hub, cmd, tmp_path):
 def test_a_damaged_part_is_dropped_and_the_next_run_starts_over(hub, cmd, tmp_path):
     blobs = tmp_path / "hub" / "models--Xenova--bge-m3" / "blobs"
     blobs.mkdir(parents=True)
-    (blobs / (hashlib.sha256(hub.files[BIG]).hexdigest() + ".engram-part")).write_bytes(b"x" * 1000)
+    (blobs / (hashlib.sha256(hub.files[BIG]).hexdigest() + ".cogscribe-part")).write_bytes(b"x" * 1000)
     r = subprocess.run(**cmd)
     assert r.returncode and "arrived damaged" in r.stderr and not _parts(tmp_path)
     assert subprocess.run(**cmd).returncode == 0

@@ -1,0 +1,1 @@
+../../../src/cogscribe/skills/cogscribe-curate/SKILL.md

@@ -13,8 +13,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from engram import store
-from engram.cli import main
+from cogscribe import store
+from cogscribe.cli import main
 
 PROMPT = "a long enough prompt here"
 
@@ -43,7 +43,7 @@ class Fake:
 def fake(monkeypatch):
     Fake.seen, Fake.batch_s, Fake.fail_after = [], 0.0, None
     monkeypatch.setattr(store, "Embedder", Fake)
-    monkeypatch.setenv("ENGRAM_RELEVANCE_FLOOR", "0")
+    monkeypatch.setenv("COGSCRIBE_RELEVANCE_FLOOR", "0")
 
 
 @pytest.fixture
@@ -86,15 +86,15 @@ def assert_complete(mem, n):
 def test_budget_saves_spawns_and_recalls_over_what_is_there(tmp_path, monkeypatch, capsys, spawned):
     mem = notes(tmp_path, 10 * store.BATCH)
     Fake.batch_s = 0.1
-    monkeypatch.setenv("ENGRAM_HOOK_BUDGET_S", "0.45")
+    monkeypatch.setenv("COGSCRIBE_HOOK_BUDGET_S", "0.45")
     out = hook(monkeypatch, capsys, mem)
     done = len(store._load(mem)[1])
     assert 0 < done < 10 * store.BATCH and done % store.BATCH == 0
-    assert out.splitlines()[-1] == f"engram: index is still building ({done}/{10 * store.BATCH} notes)"
+    assert out.splitlines()[-1] == f"cogscribe: index is still building ({done}/{10 * store.BATCH} notes)"
     assert out.count("\n- [project]") == 3  # hits from the part that is there
     assert store._is_stale(mem)
     [(cmd, kw)] = spawned
-    assert cmd[1:] == ["-P", "-m", "engram.cli", "index", "--resume", "--dir", str(mem)] and kw["start_new_session"]
+    assert cmd[1:] == ["-P", "-m", "cogscribe.cli", "index", "--resume", "--dir", str(mem)] and kw["start_new_session"]
 
     Fake.seen = []
     assert main(cmd[4:]) == 0  # what the detached process runs
@@ -123,19 +123,19 @@ def test_a_held_lock_ends_the_wait_at_the_budget_without_a_spawn(tmp_path, monke
     store.build_index(mem)
     (mem / "n000.md").write_text("---\nname: n000\ndescription: d\ntype: project\ninvalidated_by: x\n---\nbody\n")
     (mem / "n001.md").unlink()
-    monkeypatch.setenv("ENGRAM_HOOK_BUDGET_S", "0.3")
+    monkeypatch.setenv("COGSCRIBE_HOOK_BUDGET_S", "0.3")
     with store._lock(mem):  # another open file: flock excludes it as another process
         t0 = time.monotonic()
         out = hook(monkeypatch, capsys, mem)
         took = time.monotonic() - t0
     assert 0.27 <= took < 1.5
-    assert "engram: index is still building (1/2 notes)" in out and spawned == []
+    assert "cogscribe: index is still building (1/2 notes)" in out and spawned == []
     assert "n002" in out and "n000" not in out and "n001" not in out  # nothing edited or deleted since is served
 
 
 def test_a_killed_build_loses_at_most_the_batch_in_flight(tmp_path):
     mem = notes(tmp_path, 6 * store.BATCH)
-    code = ("import sys, time, numpy as np\nfrom engram import store\nn = 0\n"
+    code = ("import sys, time, numpy as np\nfrom cogscribe import store\nn = 0\n"
             "class E:\n    def encode(self, texts):\n        global n\n        n += 1\n"
             "        if n == 4:\n            print('in flight', flush=True); time.sleep(60)\n"
             "        return np.ones((len(list(texts)), 8), dtype=np.float32)\n"
@@ -166,7 +166,7 @@ def test_a_failed_background_build_shows_on_the_next_prompt(tmp_path, monkeypatc
     Fake.fail_after = store.BATCH
     assert main(["index", "--resume", "--dir", str(mem)]) == 1
     Fake.fail_after = None
-    line = "engram: index build failed - "
+    line = "cogscribe: index build failed - "
     out = hook(monkeypatch, capsys, mem, prompt="hi")  # shown on skipped prompts too
     assert out.startswith(line) and out.endswith("RuntimeError: no memory left\n") and out.count("\n") == 1
     assert line in hook(monkeypatch, capsys, mem)  # this prompt completes the index: the failure still shows once
@@ -176,7 +176,7 @@ def test_a_failed_background_build_shows_on_the_next_prompt(tmp_path, monkeypatc
 
 def test_a_failed_spawn_is_recorded(tmp_path, monkeypatch, capsys):
     mem = notes(tmp_path, 3)
-    monkeypatch.setenv("ENGRAM_HOOK_BUDGET_S", "0")
+    monkeypatch.setenv("COGSCRIBE_HOOK_BUDGET_S", "0")
 
     real = subprocess.Popen
 
@@ -199,15 +199,15 @@ def test_a_pair_from_two_saves_never_mixes_rows(tmp_path):
     mem = notes(tmp_path, 4)
     store.build_index(mem)
     mat, meta = store._load(mem)
-    np.save(mem / ".engram/index.npy", mat[[1, 1, 2]])  # the matrix of another save
+    np.save(mem / ".cogscribe/index.npy", mat[[1, 1, 2]])  # the matrix of another save
     got, rows, whole = store._load_matching(mem)
     assert not whole and [m["name"] for m in rows] == ["n001", "n002"] and np.allclose(got, mat[[1, 2]])
 
 
 def test_a_bad_budget_is_one_visible_line(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("ENGRAM_HOOK_BUDGET_S", "soon")
+    monkeypatch.setenv("COGSCRIBE_HOOK_BUDGET_S", "soon")
     assert hook(monkeypatch, capsys, notes(tmp_path, 1)) == \
-        "engram: semantic recall is OFF - ValueError: ENGRAM_HOOK_BUDGET_S must be a number, got 'soon'\n"
+        "cogscribe: semantic recall is OFF - ValueError: COGSCRIBE_HOOK_BUDGET_S must be a number, got 'soon'\n"
 
 
 def test_the_detached_process_really_finishes_the_index(tmp_path):
@@ -224,16 +224,16 @@ def test_the_detached_process_really_finishes_the_index(tmp_path):
 
 def test_a_model_that_loads_past_the_budget_still_hands_over_and_exits_zero(tmp_path):
     mem = notes(tmp_path, 3)
-    code = ("import sys, time\nfrom engram import store\nfrom engram.cli import main\n"
+    code = ("import sys, time\nfrom cogscribe import store\nfrom cogscribe.cli import main\n"
             "class Slow:\n    def __init__(self): time.sleep(60)\n"
             "store.Embedder = Slow\nstore._spawn_finish = lambda d: print('handed over')\n"
             "raise SystemExit(main(['hook', '--dir', sys.argv[1]]))")
     t0 = time.monotonic()
     p = subprocess.run([sys.executable, "-c", code, str(mem)], input=json.dumps({"prompt": PROMPT}), text=True,
-                       capture_output=True, env={**os.environ, "ENGRAM_HOOK_BUDGET_S": "1"}, timeout=30)
+                       capture_output=True, env={**os.environ, "COGSCRIBE_HOOK_BUDGET_S": "1"}, timeout=30)
     assert time.monotonic() - t0 < 10 and p.returncode == 0, p.stderr
-    assert p.stdout == ("handed over\nengram: index is still building (0/3 notes)\n"
-                        "engram: no recall for this prompt - the embedding model did not load in time\n")
+    assert p.stdout == ("handed over\ncogscribe: index is still building (0/3 notes)\n"
+                        "cogscribe: no recall for this prompt - the embedding model did not load in time\n")
 
 
 def test_a_model_that_fails_to_load_in_the_hook_is_one_line(tmp_path, monkeypatch, capsys, spawned):
@@ -241,13 +241,13 @@ def test_a_model_that_fails_to_load_in_the_hook_is_one_line(tmp_path, monkeypatc
         raise RuntimeError("no model")
 
     monkeypatch.setattr(store, "Embedder", boom)
-    assert hook(monkeypatch, capsys, notes(tmp_path, 2)) == "engram: semantic recall is OFF - RuntimeError: no model\n"
+    assert hook(monkeypatch, capsys, notes(tmp_path, 2)) == "cogscribe: semantic recall is OFF - RuntimeError: no model\n"
 
 
 def test_a_killed_background_build_shows_on_the_next_prompt(tmp_path, monkeypatch, capsys, spawned):
     mem = notes(tmp_path, 3 * store.BATCH)
-    monkeypatch.setenv("ENGRAM_HOOK_BUDGET_S", "0")
-    line = "engram: index build failed - the background build (pid "
+    monkeypatch.setenv("COGSCRIBE_HOOK_BUDGET_S", "0")
+    line = "cogscribe: index build failed - the background build (pid "
     assert line not in hook(monkeypatch, capsys, mem)
     assert line not in hook(monkeypatch, capsys, mem, "hi")  # its pid (here: ours) is alive
     dead = subprocess.Popen(["true"])
@@ -299,7 +299,7 @@ def test_a_kill_between_the_two_renames_loses_at_most_that_batch(tmp_path, monke
 def test_a_damaged_matrix_is_rebuilt_not_silent(tmp_path, monkeypatch, capsys, damage):
     mem = notes(tmp_path, 4)
     store.build_index(mem)
-    npy = mem / ".engram/index.npy"
+    npy = mem / ".cogscribe/index.npy"
     whole = npy.read_bytes()
     if damage == "another save":
         np.save(npy, np.ones((4, 8), dtype=np.float32))
@@ -315,8 +315,8 @@ def test_an_index_damaged_after_the_check_is_one_visible_line(tmp_path, monkeypa
     mem = notes(tmp_path, 2)
     store.build_index(mem)
     monkeypatch.setattr(store, "_is_stale", lambda d: False)
-    (mem / ".engram/index.npy").write_bytes(b"")
-    assert hook(monkeypatch, capsys, mem).startswith("engram: semantic recall is OFF - RuntimeError: the index under ")
+    (mem / ".cogscribe/index.npy").write_bytes(b"")
+    assert hook(monkeypatch, capsys, mem).startswith("cogscribe: semantic recall is OFF - RuntimeError: the index under ")
 
 
 def test_a_relative_dir_still_searches_while_another_process_builds(tmp_path, monkeypatch, capsys, spawned):
@@ -325,7 +325,7 @@ def test_a_relative_dir_still_searches_while_another_process_builds(tmp_path, mo
     Fake.fail_after = store.BATCH
     assert main(["index", "--resume", "--dir", str(mem)]) == 1  # a part, with the detached build's absolute paths
     Fake.fail_after = None
-    monkeypatch.setenv("ENGRAM_HOOK_BUDGET_S", "0.3")
+    monkeypatch.setenv("COGSCRIBE_HOOK_BUDGET_S", "0.3")
     with store._lock(mem):
         out = hook(monkeypatch, capsys, "memory")
     assert out.count("\n- [project]") == 3 and f"({store.BATCH}/{3 * store.BATCH} notes)" in out
@@ -335,7 +335,7 @@ def test_an_error_that_cannot_be_written_leaves_the_pid_to_tell(tmp_path, monkey
     mem = notes(tmp_path, 2)
     dead = subprocess.Popen(["true"])
     dead.wait()
-    (mem / ".engram").mkdir()
+    (mem / ".cogscribe").mkdir()
     (mem / store.BUILD_FILE).write_text(str(dead.pid))
     Fake.fail_after = 0
     monkeypatch.setattr(store.journal, "record_error", lambda f, *a: f.write_text(""))  # what ENOSPC leaves
@@ -350,7 +350,7 @@ def test_a_resolved_failure_is_shown_once_then_cleared(tmp_path, monkeypatch, ca
     bad.write_text("---\nname: [\n---\nb\n")
     assert main(["index", "--resume", "--dir", str(mem)]) == 1
     bad.unlink()  # the index matches the store again: nothing is left to build
-    line = "engram: index build failed - "
+    line = "cogscribe: index build failed - "
     assert line in hook(monkeypatch, capsys, mem) and line not in hook(monkeypatch, capsys, mem)
 
 
@@ -362,5 +362,5 @@ def test_a_bad_note_is_named_before_the_model_is_touched(tmp_path, monkeypatch, 
     mem = notes(tmp_path, 2)
     (mem / "clone.md").write_text("---\nname: clone\ndescription: a: b: c\n---\nb\n")
     out = hook(monkeypatch, capsys, mem)
-    assert out.startswith("engram: semantic recall is OFF - MemoryNoteError: ") and "clone.md" in out
+    assert out.startswith("cogscribe: semantic recall is OFF - MemoryNoteError: ") and "clone.md" in out
     assert spawned == []

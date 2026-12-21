@@ -1,4 +1,4 @@
-"""engram curate auto: the Stop hook starts a detached headless curator over a store's idle queued sessions."""
+"""cogscribe curate auto: the Stop hook starts a detached headless curator over a store's idle queued sessions."""
 import json
 import os
 import re
@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 from autokit import NOTE, err, hook_out, queue, stop
 
-from engram import auto, journal, pending
-from engram.cli import main
+from cogscribe import auto, journal, pending
+from cogscribe.cli import main
 
 # --- the run -------------------------------------------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ def test_no_idle_session_makes_no_claude_call(env):
 
 
 def test_idle_sessions_one_call_oldest_first_within_the_batch_cap(env, monkeypatch, capsys):
-    monkeypatch.setenv("ENGRAM_AUTO_BATCH", "2")
+    monkeypatch.setenv("COGSCRIBE_AUTO_BATCH", "2")
     queue(env, "s-new", idle_s=4000)
     queue(env, "s-old", idle_s=9000)
     queue(env, "s-mid", idle_s=6000)
@@ -34,14 +34,14 @@ def test_idle_sessions_one_call_oldest_first_within_the_batch_cap(env, monkeypat
     assert prompt.startswith(auto.skill_text()) and prompt.startswith("---")  # on stdin: never parsed as an option
     assert call["argv"][0] == "-p" and not any(a.startswith("---") for a in call["argv"])
     assert f"--dir {env.mem}" in prompt
-    assert "Bash runs only commands that start with `engram`" in prompt and "no `cd`, no variables" in prompt
-    assert f"engram index-line --dir {env.mem} <note file> --line" in prompt and "--drop" in prompt
+    assert "Bash runs only commands that start with `cogscribe`" in prompt and "no `cd`, no variables" in prompt
+    assert f"cogscribe index-line --dir {env.mem} <note file> --line" in prompt and "--drop" in prompt
     assert "--add-dir" not in call["argv"]
     assert "MEMORY.md changes before clearing, whatever order the skill gives" in prompt
-    assert "exited 0 for this batch (run it also when every op is NOOP) AND every `engram index-line` call" in prompt
+    assert "exited 0 for this batch (run it also when every op is NOOP) AND every `cogscribe index-line` call" in prompt
     assert "If apply or an index-line call failed and you could not fix it" in prompt and "clear nothing" in prompt
-    assert "write each apostrophe in it as `'\\''`" in prompt  # a shell-safe form Bash(engram:*) allows (probed)
-    ids = re.findall(r"`engram pending clear [^`]*`", prompt)[-1]
+    assert "write each apostrophe in it as `'\\''`" in prompt  # a shell-safe form Bash(cogscribe:*) allows (probed)
+    ids = re.findall(r"`cogscribe pending clear [^`]*`", prompt)[-1]
     assert ids.split()[-2:] == ["s-old", "s-mid`"]
     assert call["curator"] == "1"
     cwd = Path(call["cwd"]).resolve()
@@ -76,15 +76,15 @@ def test_the_owner_session_identity_never_reaches_the_curator(env, monkeypatch):
     assert {"PATH", "HOME", *auth} <= set(call["env"])  # auth and provider settings pass through
 
 
-def test_an_empty_store_gets_its_first_committed_note_with_a_path_lacking_engram(env, monkeypatch):
+def test_an_empty_store_gets_its_first_committed_note_with_a_path_lacking_cogscribe(env, monkeypatch):
     (env.mem / "a.md").unlink()  # as Claude Code creates it for a new project: an empty directory
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "firstnote")
     monkeypatch.setenv("PATH", os.pathsep.join([str(env.tmp / "bin"), "/usr/bin", "/bin"]))
-    assert shutil.which("engram") is None
+    assert shutil.which("cogscribe") is None
     queue(env, "s1")
     assert auto.run(env.mem) == 0, err(env)
     log = subprocess.run(["git", "log", "--format=%s", "--", "first.md"], cwd=env.mem, capture_output=True, text=True)
-    assert log.stdout.startswith("engram: ") and pending.load(env.mem) == {}
+    assert log.stdout.startswith("cogscribe: ") and pending.load(env.mem) == {}
 
 
 @pytest.mark.parametrize("which", ["store", "machine"])
@@ -108,7 +108,7 @@ def test_a_held_lock_is_busy_exit_zero_and_no_error(env, which, capsys):
 ])
 def test_a_failed_curator_run_is_recorded_and_shown_until_a_success(env, monkeypatch, capsys, mode, reason, counted):
     monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
-    monkeypatch.setenv("ENGRAM_AUTO_TIMEOUT_S", "1")
+    monkeypatch.setenv("COGSCRIBE_AUTO_TIMEOUT_S", "1")
     queue(env, "s1")
     t0 = time.monotonic()
     assert auto.run(env.mem) == 1
@@ -116,7 +116,7 @@ def test_a_failed_curator_run_is_recorded_and_shown_until_a_success(env, monkeyp
     e = err(env)
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ " + re.escape(reason) + r".*\n", e), e
     out = hook_out(monkeypatch, capsys, env.mem)
-    assert out == f"engram: auto-curation is OFF - {' '.join(e.split())}\n"
+    assert out == f"cogscribe: auto-curation is OFF - {' '.join(e.split())}\n"
     assert pending.progress(env.mem)["s1"].get("fails", 0) == counted and "s1" in pending.load(env.mem)
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "ok")
     assert auto.run(env.mem) == 0
@@ -136,7 +136,7 @@ def test_a_relative_dir_reaches_the_curator_absolute(env, monkeypatch, spawns):
 
 def test_timeout_does_not_hang_on_an_orphan_holding_the_pipes(env, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "orphan")
-    monkeypatch.setenv("ENGRAM_AUTO_TIMEOUT_S", "1")
+    monkeypatch.setenv("COGSCRIBE_AUTO_TIMEOUT_S", "1")
     queue(env, "s1")
     t0 = time.monotonic()
     try:
@@ -155,7 +155,7 @@ def test_a_signal_to_the_detached_run_is_recorded_and_kills_the_curator(env, mon
 
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
     queue(env, "s1")
-    p = subprocess.Popen([sys.executable, "-m", "engram.cli", "curate", "auto", "--dir", str(env.mem)],
+    p = subprocess.Popen([sys.executable, "-m", "cogscribe.cli", "curate", "auto", "--dir", str(env.mem)],
                          start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     pidf = env.tmp / "calls.jsonl.pid"
     for _ in range(200):
@@ -178,9 +178,9 @@ def test_a_signal_to_the_detached_run_is_recorded_and_kills_the_curator(env, mon
                 pass
 
 
-def test_engram_curator_0_is_not_curator_mode(env, monkeypatch, spawns):
+def test_cogscribe_curator_0_is_not_curator_mode(env, monkeypatch, spawns):
     queue(env, "s1")
-    monkeypatch.setenv("ENGRAM_CURATOR", "0")
+    monkeypatch.setenv("COGSCRIBE_CURATOR", "0")
     stop(monkeypatch, env.mem)
     assert len(spawns) == 1 and "current" in pending.load(env.mem)
 
@@ -210,7 +210,7 @@ def test_apply_failure_leaves_the_ids_queued_and_fails_the_run(env, monkeypatch)
     assert auto.run(env.mem) == 1
     assert " uncleared: " in err(env) and "s1" in pending.load(env.mem)
     prompt = env.calls()[0]["prompt"]
-    assert "only after `engram curate apply` exited 0" in prompt
+    assert "only after `cogscribe curate apply` exited 0" in prompt
 
 
 def test_nested_store_fails_before_claude(env):
@@ -285,16 +285,16 @@ def test_the_spawn_ignores_modules_in_the_hook_cwd(env, monkeypatch, spawns, tmp
     argv = spawns[0][0]
     monkeypatch.setattr(subprocess, "Popen", subprocess.Popen.real)
     shadow = tmp_path / "project"
-    (shadow / "engram").mkdir(parents=True)
-    (shadow / "engram" / "__init__.py").write_text("raise SystemExit('shadowed engram imported')\n")
+    (shadow / "cogscribe").mkdir(parents=True)
+    (shadow / "cogscribe" / "__init__.py").write_text("raise SystemExit('shadowed cogscribe imported')\n")
     (shadow / "shlex.py").write_text("raise SystemExit('shadowed shlex imported')\n")
-    r = subprocess.run([*argv[:argv.index("engram.cli") + 1], "curate", "auto", "--help"], cwd=shadow,
+    r = subprocess.run([*argv[:argv.index("cogscribe.cli") + 1], "curate", "auto", "--help"], cwd=shadow,
                        capture_output=True, text=True)
-    assert r.returncode == 0 and "ENGRAM_AUTO_IDLE_S" in r.stdout, r.stderr
+    assert r.returncode == 0 and "COGSCRIBE_AUTO_IDLE_S" in r.stdout, r.stderr
 
 
 def test_fix_links_failure_is_recorded_and_stops_before_claude(env, monkeypatch):
-    from engram import curate
+    from cogscribe import curate
 
     def boom(*a, **k):
         raise curate.CurateError("store busy")
@@ -318,14 +318,14 @@ def test_claude_missing_from_path_is_recorded(env, monkeypatch, capsys):
     queue(env, "s1")
     assert auto.run(env.mem) == 1
     assert " FileNotFoundError: " in err(env) and "claude" in err(env)
-    assert hook_out(monkeypatch, capsys, env.mem).startswith("engram: auto-curation is OFF - ")
+    assert hook_out(monkeypatch, capsys, env.mem).startswith("cogscribe: auto-curation is OFF - ")
 
 
 def test_bad_knob_is_recorded(env, monkeypatch):
-    monkeypatch.setenv("ENGRAM_AUTO_BATCH", "many")
+    monkeypatch.setenv("COGSCRIBE_AUTO_BATCH", "many")
     queue(env, "s1")
     assert auto.run(env.mem) == 1
-    assert "ValueError: ENGRAM_AUTO_BATCH='many' is not a valid int" in err(env)
+    assert "ValueError: COGSCRIBE_AUTO_BATCH='many' is not a valid int" in err(env)
 
 
 def test_an_interrupt_is_recorded_and_re_raised(env, monkeypatch):
@@ -347,7 +347,7 @@ def test_missing_transcript_and_over_age_entries_are_dropped(env):
     assert set(pending.load(env.mem)) == {"fresh"} and env.calls() == []
     log = (env.mem / auto.LOG_FILE).read_text()
     assert "dropped 1 queued session(s): a missing transcript" in log
-    assert "dropped 1 queued session(s): queued over ENGRAM_AUTO_MAX_AGE_S ago" in log
+    assert "dropped 1 queued session(s): queued over COGSCRIBE_AUTO_MAX_AGE_S ago" in log
 
 
 def test_log_is_trimmed(env, monkeypatch):
@@ -362,7 +362,7 @@ def test_log_is_trimmed(env, monkeypatch):
 
 def test_cli_without_a_store_is_rc_2(env, monkeypatch):
     assert main(["curate", "auto", "--dir", str(env.tmp / "nope")]) == 2
-    monkeypatch.setattr("engram.cli.default_memory_dir", lambda: None)
+    monkeypatch.setattr("cogscribe.cli.default_memory_dir", lambda: None)
     assert main(["curate", "auto"]) == 2
 
 
@@ -379,13 +379,13 @@ def test_stop_spawns_one_detached_run_when_all_conditions_hold(env, monkeypatch,
     queue(env, "s1")
     assert stop(monkeypatch, env.mem) == 0
     [(argv, kw)] = spawns
-    assert argv == [sys.executable, "-P", "-m", "engram.cli", "curate", "auto", "--dir", str(env.mem.resolve())]
+    assert argv == [sys.executable, "-P", "-m", "cogscribe.cli", "curate", "auto", "--dir", str(env.mem.resolve())]
     assert kw["start_new_session"] and kw["stdin"] == kw["stdout"] == kw["stderr"] == subprocess.DEVNULL
 
 
 def test_python_dash_m_runs_the_cli():
-    r = subprocess.run([sys.executable, "-m", "engram.cli", "curate", "auto", "--help"], capture_output=True, text=True)
-    assert r.returncode == 0 and "ENGRAM_AUTO_IDLE_S" in r.stdout
+    r = subprocess.run([sys.executable, "-m", "cogscribe.cli", "curate", "auto", "--help"], capture_output=True, text=True)
+    assert r.returncode == 0 and "COGSCRIBE_AUTO_IDLE_S" in r.stdout
 
 
 def test_stop_does_not_spawn_for_dropped_entries(env, monkeypatch, spawns):
@@ -417,21 +417,21 @@ def test_stop_does_not_spawn_while_a_run_holds_a_lock(env, monkeypatch, spawns):
 
 def test_curator_session_neither_enqueues_nor_spawns(env, monkeypatch, spawns):
     queue(env, "s1")
-    monkeypatch.setenv("ENGRAM_CURATOR", "1")
+    monkeypatch.setenv("COGSCRIBE_CURATOR", "1")
     stop(monkeypatch, env.mem, "curator-session")
     assert spawns == [] and "curator-session" not in pending.load(env.mem)
 
 
-def test_engram_auto_0_enqueues_but_never_spawns(env, monkeypatch, spawns):
+def test_cogscribe_auto_0_enqueues_but_never_spawns(env, monkeypatch, spawns):
     queue(env, "s1")
-    monkeypatch.setenv("ENGRAM_AUTO", "0")
+    monkeypatch.setenv("COGSCRIBE_AUTO", "0")
     stop(monkeypatch, env.mem)
     assert spawns == [] and "current" in pending.load(env.mem)
 
 
-def test_engram_disable_never_spawns(env, monkeypatch, spawns):
+def test_cogscribe_disable_never_spawns(env, monkeypatch, spawns):
     queue(env, "s1")
-    monkeypatch.setenv("ENGRAM_DISABLE", "1")
+    monkeypatch.setenv("COGSCRIBE_DISABLE", "1")
     stop(monkeypatch, env.mem)
     assert spawns == []
 
@@ -448,20 +448,20 @@ def test_spawn_failure_writes_auto_error(env, monkeypatch, capsys):
     queue(env, "s1")
     assert stop(monkeypatch, env.mem) == 0
     assert re.fullmatch(r"\S+ spawn: OSError: no fork today\n", err(env))
-    assert "engram auto: " in capsys.readouterr().err
-    assert hook_out(monkeypatch, capsys, env.mem).startswith("engram: auto-curation is OFF - ")
+    assert "cogscribe auto: " in capsys.readouterr().err
+    assert hook_out(monkeypatch, capsys, env.mem).startswith("cogscribe: auto-curation is OFF - ")
 
 
 # --- the packaged skill --------------------------------------------------------------------------------------------
 
 def test_repo_skill_is_the_packaged_one():
-    repo = Path(__file__).parent.parent / ".claude" / "skills" / "engram-curate" / "SKILL.md"
+    repo = Path(__file__).parent.parent / ".claude" / "skills" / "cogscribe-curate" / "SKILL.md"
     assert repo.is_symlink() and repo.read_text() == auto.skill_text()
 
 
-def test_every_command_the_skill_gives_starts_with_engram():
+def test_every_command_the_skill_gives_starts_with_cogscribe():
     spans = re.findall(r"`([^`\n]+)`", auto.skill_text())
-    commands = [s for s in spans if re.match(r"(uv|uvx|python3?|grep|rg|git|find|sed|cat|ls|engram)\b", s)]
+    commands = [s for s in spans if re.match(r"(uv|uvx|python3?|grep|rg|git|find|sed|cat|ls|cogscribe)\b", s)]
     assert len(commands) > 10
-    undo = [c for c in commands if not c.startswith("engram ")]
+    undo = [c for c in commands if not c.startswith("cogscribe ")]
     assert undo == ["git -C <store> revert <sha>"]  # the person's undo text, never a step
