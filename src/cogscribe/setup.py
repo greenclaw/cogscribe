@@ -101,8 +101,8 @@ def _whose(word: str, before: str) -> str | None:
         if "/" in word:
             return "unknown"
         p = Path(shutil.which("engram") or Path.home() / ".local" / "bin" / "engram")
-    if not p.exists():
-        return "gone"
+    if not p.exists():  # what a shell would still expand names no file here
+        return "unknown" if re.search(r"[$`()\\*?\[{]", str(p)) else "gone"
     p = p.resolve()
     if p.name == "cogscribe":
         return "engram"
@@ -120,7 +120,7 @@ def _entries(settings: dict, command: str):
                     args = h.get("args") if isinstance(h.get("args"), list) else []
                     text = " ".join(map(str, [h.get("command") or "", *args]))
                     for m in HOOK_CALLS[command].finditer(text):
-                        word = re.sub("[\"']", "", m[1])
+                        word = re.sub(r""""[^"]*"|'[^']*'""", lambda q: q[0][1:-1], m[1])
                         if word.rpartition("/")[2] in ("cogscribe", "engram"):
                             yield word, text[:m.start()]
 
@@ -130,14 +130,18 @@ def _calls(settings: dict, command: str = "hook") -> set[str]:
     return {_whose(*e) for e in _entries(settings, command)} - {None, "unknown"}
 
 
-def _old_name(sources) -> str:
-    """The end of the step's line when hooks call us by the old name ('' when none do). Fails the step where that makes
-    everything run twice (the version from before the rename still there, or a command registered under both names) and
-    where a hook's engram is not there; names the hooks it cannot judge."""
+def _note_unresolved(sources) -> None:
+    """Name the hooks whose engram cannot be judged from here; they do not count as registered."""
     for p, s in sources:
         for word in sorted({e[0] for c in HOOK_CALLS for e in _entries(s, c) if _whose(*e) == "unknown"}):
             print(f"note: {p} calls {word}, which cannot be checked from here; if it is this tool's old name, every recall "
                   "and commit may run twice: write cogscribe there instead")
+
+
+def _old_name(sources) -> str:
+    """The end of the step's line when hooks call us by the old name ('' when none do). Fails the step where that makes
+    everything run twice (the version from before the rename still there, or a command registered under both names) and
+    where a hook's engram is not there."""
     calls = {c: {name: p for p, s in sources for name in _calls(s, c)} for c in HOOK_CALLS}
     for c, by in calls.items():
         if "old" in by:
@@ -255,6 +259,7 @@ def _hooks(check: bool) -> str:
         raise StepFailed(f"{off} turns every hook off (disableAllHooks); an administrator must remove that line")
     calling = [p for p, s in managed if _calls(s)]
     if only := _managed_on(managed, "allowManagedHooksOnly"):  # no plugin: its hooks would not run
+        _note_unresolved(managed)
         if calling:
             return f"ok (managed hooks in {calling[0]})" + _old_name(managed) + _missing(managed)
         raise StepFailed(f"{only} allows only managed hooks (allowManagedHooksOnly), so the plugin's hooks would not "
@@ -263,6 +268,7 @@ def _hooks(check: bool) -> str:
     for p, s in own:
         if s.get("disableAllHooks") is True:
             raise StepFailed(f"{p} turns every hook off (disableAllHooks); remove that line, then run cogscribe setup again")
+    _note_unresolved([*own, *managed])
     _old_plugin([*own, *managed])
     old = _old_name([*own, *managed])
     calling += [p for p, s in own if _calls(s)]

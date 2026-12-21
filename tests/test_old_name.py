@@ -197,7 +197,31 @@ def test_hooks_of_an_old_checkout_fail_the_step(box, capsys, form, on_path):  # 
     assert rc == 1 and "still runs this tool's old version" in line["hooks"] and box.calls() == []
 
 
-@pytest.mark.parametrize("form", ["$NOT_SET_HERE/bin/engram hook", "$(brew --prefix)/bin/engram hook", ".venv/bin/engram hook"])
+UNRESOLVED = ["$NOT_SET_HERE/bin/engram hook", "$(brew --prefix)/bin/engram hook", ".venv/bin/engram hook",
+              "$HOME/$NOT_SET_HERE/bin/engram hook", "/opt/$(uname)/bin/engram hook", "/opt/`uname`/bin/engram hook",
+              "$(dirname /a/b)/bin/engram hook", '"/opt/${NOT_SET_HERE:-x y}/bin/engram" hook', "/opt/*/bin/engram hook"]
+
+
+@pytest.mark.parametrize("form", UNRESOLVED)
+def test_a_managed_hook_that_cannot_be_resolved_is_named_where_only_managed_hooks_run(box, capsys, form):  # noqa: F811
+    box.managed.write_text(json.dumps({"allowManagedHooksOnly": True, **json.loads(_hook_settings(form))}))
+    rc, line, out = _setup(capsys)
+    assert rc == 1 and "an administrator must register Cogscribe" in line["hooks"]
+    assert out.count("cannot be checked") == 1 and re.search(rf"note: {re.escape(str(box.managed))} calls \S.*/engram", out)
+
+
+@pytest.mark.parametrize("folder", ["Bob's tools", 'the "new" one', "costs $5"])
+def test_a_quoted_path_is_taken_as_the_shell_does(box, capsys, folder):  # noqa: F811
+    exe = box.root / folder / "engram"
+    exe.parent.mkdir()
+    exe.symlink_to(box.root / "bin" / "cogscribe")
+    q = "'" if '"' in folder or "$" in folder else '"'
+    box.user.write_text(_hook_settings(f"{q}{exe}{q} hook"))
+    rc, line, out = _setup(capsys)
+    assert rc == 0 and "works through the link" in line["hooks"] and "cannot be checked" not in out
+
+
+@pytest.mark.parametrize("form", UNRESOLVED)
 def test_a_hook_that_cannot_be_resolved_is_named_not_judged(box, capsys, form):  # noqa: F811
     link(box)  # PATH's engram is ours, and says nothing about the one in the hook
     box.user.write_text(_hook_settings(form))
