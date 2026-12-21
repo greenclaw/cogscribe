@@ -1,5 +1,7 @@
 # Does engram help Claude Code learn a database?
 
+engram is Cogscribe, called engram until 2026-12-21. The measured version, the rows and this code keep the old name.
+
 **No result yet.** This folder holds the harness. It has run from start to finish only against a stub of the model API, and the scored
 runs come later.
 

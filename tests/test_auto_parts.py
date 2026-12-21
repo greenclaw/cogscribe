@@ -1,4 +1,4 @@
-"""engram curate auto reads a long session in parts: each record once, in order, whatever Stops and failures do."""
+"""cogscribe curate auto reads a long session in parts: each record once, in order, whatever Stops and failures do."""
 import json
 import os
 import re
@@ -8,7 +8,8 @@ import time
 import pytest
 from autokit import err, queue, rec, stop, write
 
-from engram import auto, pending, transcript
+from cogscribe import auto, pending, transcript
+from cogscribe.state import state_dir
 
 
 def given(env):
@@ -28,7 +29,7 @@ def size(t):
 @pytest.fixture
 def three(env, monkeypatch):
     """A session of nine records, three of which fit one run."""
-    monkeypatch.setenv("ENGRAM_AUTO_MAX_CHARS", "1200")
+    monkeypatch.setenv("COGSCRIBE_AUTO_MAX_CHARS", "1200")
     return queue(env, "s1", records=words(9))
 
 
@@ -72,20 +73,20 @@ def test_the_failures_of_one_part_do_not_count_for_the_next(env, three, monkeypa
 
 
 def test_a_failed_part_is_repeated_as_it_was_though_more_text_settled(env, monkeypatch):
-    monkeypatch.setenv("ENGRAM_AUTO_MIN_CHARS", "500")
+    monkeypatch.setenv("COGSCRIBE_AUTO_MIN_CHARS", "500")
     t = queue(env, "s1", idle_s=5, records=[*words(3), rec("w3 fresh", 5)])
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "noclear")
     assert auto.run(env.mem) == 1
     write(t, [*words(5), rec("w5 fresh", 5)])
     assert auto.run(env.mem) == 1
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "ok")
-    monkeypatch.setenv("ENGRAM_AUTO_MIN_CHARS", "100")
+    monkeypatch.setenv("COGSCRIBE_AUTO_MIN_CHARS", "100")
     assert auto.run(env.mem) == 0  # w3 and w4 were never given, so they do not count as given up
     assert given(env) == [["w0", "w1", "w2"], ["w0", "w1", "w2"], ["w3", "w4"]]
 
 
 def test_young_records_wait_until_they_settle(env, monkeypatch):
-    monkeypatch.setenv("ENGRAM_AUTO_MIN_CHARS", "500")
+    monkeypatch.setenv("COGSCRIBE_AUTO_MIN_CHARS", "500")
     t = queue(env, "s1", idle_s=5, records=[*words(3), rec("w3 fresh", 5)])
     assert auto.run(env.mem) == 0
     assert given(env) == [["w0", "w1", "w2"]] and "s1" in pending.load(env.mem)  # still in use: it stays queued
@@ -173,7 +174,7 @@ def test_an_idle_session_without_text_leaves_the_queue_without_claude(env):
 
 
 def test_the_char_limit_is_shared_and_the_oldest_unread_text_goes_first(env, monkeypatch):
-    monkeypatch.setenv("ENGRAM_AUTO_MAX_CHARS", "1200")
+    monkeypatch.setenv("COGSCRIBE_AUTO_MAX_CHARS", "1200")
     queue(env, "z-long", idle_s=2000, records=words(4, age_s=50000) + words(2, start=4, age_s=20000))
     queue(env, "a-short", idle_s=7200, records=words(2, start=10, age_s=30000))
     for _ in range(3):
@@ -207,7 +208,7 @@ def test_half_a_surrogate_pair_does_not_fail_the_run(env):
 
 def test_a_corrupt_progress_file_starts_over(env):
     queue(env, "s1")
-    (env.mem / ".engram" / "curated.json").write_text("{half")
+    (env.mem / ".cogscribe" / "curated.json").write_text("{half")
     assert auto.run(env.mem) == 0 and pending.load(env.mem) == {}
 
 
@@ -225,7 +226,7 @@ def test_triage_of_a_huge_transcript_is_quick(env):
 
 
 def test_a_resumed_session_with_a_small_failed_part_does_not_stall(env, monkeypatch):
-    t = queue(env, "s1", records=words(2))  # idle, far under ENGRAM_AUTO_MIN_CHARS
+    t = queue(env, "s1", records=words(2))  # idle, far under COGSCRIBE_AUTO_MIN_CHARS
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "noclear")
     assert auto.run(env.mem) == 1
     write(t, [*words(82), rec("fresh", 5)], idle_s=0)  # in use again, for good
@@ -250,7 +251,7 @@ def test_an_outage_never_costs_text(env, three, monkeypatch, outage):
         assert auto.run(env.mem) == (mode != "ok")
         assert ("gave up on s1" in (err(env) or "")) == (len(env.calls()) == 8)  # the second real failure of part 2
     assert given(env) == [["w0", "w1", "w2"]] * 5 + [["w3", "w4", "w5"]] * 3 + [["w6", "w7", "w8"]]
-    assert "not counted against the part" in (env.mem / auto.LOG_FILE).read_text()
+    assert "not counted against the part" in (state_dir(env.mem) / auto.LOG_FILE).read_text()
 
 
 def test_a_dropped_over_age_session_names_what_was_not_read(env, three):
@@ -261,7 +262,7 @@ def test_a_dropped_over_age_session_names_what_was_not_read(env, three):
     pending._save(env.mem, q)
     queue(env, "s2", queued_s=3 * 86400).unlink()
     assert auto.run(env.mem) == 0 and pending.load(env.mem) == {}
-    log = (env.mem / auto.LOG_FILE).read_text()
+    log = (state_dir(env.mem) / auto.LOG_FILE).read_text()
     assert f"s1: bytes {at}-{size(three)} not read" in log and "s2: transcript not readable" in log
 
 
@@ -271,12 +272,12 @@ def test_a_dropped_over_age_session_that_shrank_was_not_read(env):
     write(t, words(1), idle_s=7200)  # a new transcript, smaller than the stored offset
     pending._save(env.mem, {"s1": {"transcript_path": str(t), "ts": time.time() - 3 * 86400}})
     assert auto.run(env.mem) == 0
-    assert f"s1: bytes 0-{size(t)} not read" in (env.mem / auto.LOG_FILE).read_text()
+    assert f"s1: bytes 0-{size(t)} not read" in (state_dir(env.mem) / auto.LOG_FILE).read_text()
 
 
 @pytest.mark.parametrize("failure", ["uncleared", "claude", "fix-links", "missing"])
 def test_lines_that_are_no_json_are_named_whatever_else_fails(env, monkeypatch, failure):
-    from engram import curate
+    from cogscribe import curate
 
     # s1 holds only such lines (or, for the first two, text as well) and is passed; s2 is not cleared
     t = queue(env, "s1", records=words(1) if failure in ("uncleared", "claude") else [rec("meta", isMeta=True)])
@@ -304,7 +305,7 @@ def test_lines_that_are_no_json_are_named_whatever_else_fails(env, monkeypatch, 
     reason = {"uncleared": "uncleared: ", "claude": "timeout: ", "fix-links": "CurateError: store busy",
               "missing": "FileNotFoundError: "}[failure]
     assert f" {reason}" in err(env) and f"; passed unread: {line}" in err(env) and len(err(env)) <= 301
-    assert line in (env.mem / auto.LOG_FILE).read_text()
+    assert line in (state_dir(env.mem) / auto.LOG_FILE).read_text()
 
 
 def test_a_given_up_range_stays_on_record(env, three, monkeypatch):
@@ -332,4 +333,4 @@ def test_lines_that_are_no_json_reach_auto_error_once_passed(env, monkeypatch, t
     [s] = pending.progress(env.mem)["s1"]["skipped"]
     assert (s["from"], s["to"], s["why"]) == (0, size(t), "3 line(s) are no JSON")
     assert pending.load(env.mem) == {} and len(env.calls()) == 2 * text
-    assert "3 line(s) are no JSON" in (env.mem / auto.LOG_FILE).read_text()
+    assert "3 line(s) are no JSON" in (state_dir(env.mem) / auto.LOG_FILE).read_text()

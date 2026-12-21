@@ -10,19 +10,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from engram import auto, pending
-from engram.cli import main
+from cogscribe import auto, pending
+from cogscribe.cli import main
+from cogscribe.state import state_dir
 
 NOTE = "---\nname: n\ndescription: d\ntype: project\n---\nbody\n"
 
-# A stand-in for `claude` on PATH: records argv, cwd and ENGRAM_CURATOR, then acts by FAKE_CLAUDE_MODE.
+# A stand-in for `claude` on PATH: records argv, cwd and COGSCRIBE_CURATOR, then acts by FAKE_CLAUDE_MODE.
 FAKE = """#!{python}
 import json, os, re, shlex, sys, time
 prompt = sys.stdin.read()
 with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
     f.write(json.dumps({{"argv": sys.argv[1:], "prompt": prompt, "cwd": os.getcwd(), "env": sorted(os.environ),
                         "extracts": [open(x).read() for x in sorted(os.listdir(".")) if x.endswith(".txt")],
-                        "curator": os.environ.get("ENGRAM_CURATOR")}}) + "\\n")
+                        "curator": os.environ.get("COGSCRIBE_CURATOR")}}) + "\\n")
 mode = os.environ.get("FAKE_CLAUDE_MODE", "ok")
 if mode in ("sleep", "orphan"):
     import subprocess
@@ -35,25 +36,25 @@ if mode == "exit":
     print(os.environ.get("FAKE_CLAUDE_ERR", "boom"), file=sys.stderr)
     sys.exit(3)
 if mode == "applyfail":  # an apply the curator cannot fix: per the prompt, nothing is cleared
-    from engram.cli import main
+    from cogscribe.cli import main
     store = re.findall(r"--dir (\\S+)`", prompt)[-1]
     open("cs.json", "w").write('{{"changes": [{{"op": "BOGUS"}}]}}')  # the cwd: the run's temp dir
     assert main(["curate", "apply", "cs.json", "--dir", store]) != 0
 if mode.startswith("requeue"):  # the owner resumes s1 mid-run (a new Stop) before the curator clears it, or fails
-    from engram import pending
+    from cogscribe import pending
     store = re.findall(r"--dir (\\S+)`", prompt)[-1]
     pending.add(store, "s1", pending.load(store)["s1"]["transcript_path"])
     mode = "ok" if mode == "requeue" else "noclear"
-if mode == "firstnote":  # the curator writes its first note with bare `engram`, as its Bash calls do
+if mode == "firstnote":  # the curator writes its first note with bare `cogscribe`, as its Bash calls do
     import subprocess
     store = re.findall(r"--dir (\\S+)`", prompt)[-1]
     open("cs.json", "w").write(json.dumps({{"changes": [{{"op": "ADD", "path": "first.md", "name": "first",
         "description": "d", "type": "project", "body": "b", "confidence": 0.9, "reason": "r"}}]}}))
-    subprocess.run(["engram", "curate", "apply", "cs.json", "--dir", store], check=True)
+    subprocess.run(["cogscribe", "curate", "apply", "cs.json", "--dir", store], check=True)
     mode = "ok"
 if mode == "ok":  # the run's own clear command: the last one in the prompt (the skill text names a generic one)
-    from engram.cli import main
-    main(shlex.split(re.findall(r"`(engram pending clear [^`]*)`", prompt)[-1])[1:])
+    from cogscribe.cli import main
+    main(shlex.split(re.findall(r"`(cogscribe pending clear [^`]*)`", prompt)[-1])[1:])
 # the failure shapes of claude 2.1.353 (probed): an outage, and parts that do not fit the context
 reasons = {{"api_error": "api_error", "too_long": "prompt_too_long", "is_error": "max_turns"}}
 print("a warning line before the JSON")
@@ -76,7 +77,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))  # the machine-wide lock lives under ~/.cache
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "calls.jsonl"))
-    for k in [*auto.KNOBS, "ENGRAM_AUTO", "ENGRAM_CURATOR", "ENGRAM_DISABLE", "FAKE_CLAUDE_MODE"]:
+    for k in [*auto.KNOBS, "COGSCRIBE_AUTO", "COGSCRIBE_CURATOR", "COGSCRIBE_DISABLE", "FAKE_CLAUDE_MODE"]:
         monkeypatch.delenv(k, raising=False)
     calls = lambda: [json.loads(ln) for ln in (tmp_path / "calls.jsonl").read_text().splitlines()] \
         if (tmp_path / "calls.jsonl").exists() else []
@@ -111,7 +112,7 @@ def queue(env, sid, idle_s=7200, queued_s=60, text=None, records=None):
 
 
 def err(env):
-    f = env.mem / auto.ERROR_FILE
+    f = state_dir(env.mem) / auto.ERROR_FILE
     return f.read_text() if f.exists() else None
 
 

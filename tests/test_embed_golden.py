@@ -9,8 +9,8 @@ import json
 import numpy as np
 import pytest
 
-from engram import embed
-from engram.embed import Embedder, model_available
+from cogscribe import embed
+from cogscribe.embed import Embedder, model_available
 
 fp32 = pytest.mark.skipif(not model_available() or embed.active().name != "fp32", reason="fp32 bge-m3 not in local HF cache")
 
@@ -57,7 +57,7 @@ IDS_SHA = "2dd8a99ab3075c56a405a73e52eee944ad83232d28c3a9deff274b7cc0e428e1"  # 
 
 @pytest.mark.skipif(not embed._cached(embed.INT8), reason="int8 bge-m3 not in local HF cache")
 def test_int8_embeds_each_text_alone_and_matches_golden(monkeypatch):
-    monkeypatch.delenv("ENGRAM_EMBED_REPO", raising=False)
+    monkeypatch.delenv("COGSCRIBE_EMBED_REPO", raising=False)
     monkeypatch.setattr(embed, "MODELS", (embed.INT8,))  # in use even where fp32 is cached too
     monkeypatch.setattr(embed, "_chosen", {})
     monkeypatch.setattr(Embedder, "_instance", None)

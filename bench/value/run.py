@@ -50,7 +50,11 @@ def ok(*cmd, **kw):
 
 
 def commit(ref):
-    return ok("git", "-C", REPO, "rev-parse", "--short=7", ref)
+    sha = ok("git", "-C", REPO, "rev-parse", "--verify", "--short=7", f"{ref}^{{commit}}")
+    if not ok("git", "-C", REPO, "ls-tree", sha, "src/engram/cli.py"):
+        sys.exit(f"{ref} holds no src/engram: this benchmark measures engram, the tool before its rename to Cogscribe "
+                 "(2026-12-21); pass --engram with an earlier commit")
+    return sha
 
 
 def build(ref):

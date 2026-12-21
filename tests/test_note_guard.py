@@ -1,12 +1,12 @@
-"""Note frontmatter guard: `engram check-note` (PreToolUse on Write/Edit) refuses a memory note whose
-frontmatter engram can't read, and `engram hook` says so in context when a bad note slipped in anyway
+"""Note frontmatter guard: `cogscribe check-note` (PreToolUse on Write/Edit) refuses a memory note whose
+frontmatter cogscribe can't read, and `cogscribe hook` says so in context when a bad note slipped in anyway
 (Bash/python writes bypass PreToolUse)."""
 import io
 import json
 
 import pytest
 
-from engram.cli import main
+from cogscribe.cli import main
 
 GOOD = "---\nname: pg-pool\ndescription: postgres pool size is 20\ntype: project\n---\nbody\n"
 BAD_COLON = "---\nname: clone-api\ndescription: lists are wrapped as [{uuid: data}] objects\ntype: project\n---\nb\n"
@@ -105,7 +105,7 @@ def test_check_note_help_prints_usage(monkeypatch, capsys, flag):
     with pytest.raises(SystemExit) as e:
         main(["check-note", flag])
     out = capsys.readouterr()
-    assert e.value.code == 0 and "usage: engram check-note" in out.out and "stdin" in out.out and out.err == ""
+    assert e.value.code == 0 and "usage: cogscribe check-note" in out.out and "stdin" in out.out and out.err == ""
 
 
 def test_check_note_with_other_args_stays_on_the_hook_path(monkeypatch, capsys):
@@ -121,7 +121,7 @@ def _check_argv(monkeypatch, capsys, payload, argv):
 
 
 def test_kill_switch_silences_the_guard(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("ENGRAM_DISABLE", "1")
+    monkeypatch.setenv("COGSCRIBE_DISABLE", "1")
     assert _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", BAD_COLON)) == (0, "", "")
 
 
@@ -154,7 +154,7 @@ def test_explicit_commands_fail_cleanly_on_a_bad_note(tmp_path, capsys, argv):
 # --- review round 1 -------------------------------------------------------------------------------
 
 def _store_path(tmp_path, rel="x.md"):
-    """A path inside a real engram store: a memory dir holding a MEMORY.md index."""
+    """A path inside a real cogscribe store: a memory dir holding a MEMORY.md index."""
     mem = tmp_path / "memory"
     mem.mkdir(exist_ok=True)
     (mem / "MEMORY.md").write_text("# index\n")
@@ -296,7 +296,7 @@ def test_index_with_a_secret_is_refused_and_a_plain_index_passes(tmp_path, monke
 # --- SWEEP-3: retires required only when a retirement line names something identifier-shaped -----
 
 TIME_MACHINE = ("The owner keeps Time Machine switched off on purpose (said 2026-12-17). Local-only data, such as the "
-                "engram git journals in ~/.claude/projects/*/memory, has no backup off this disk.")
+                "cogscribe git journals in ~/.claude/projects/*/memory, has no backup off this disk.")
 ACCEPT = [  # feature toggles and deprecations: nothing concrete retired
     "выключить флаг X", "отключение слоя кеша", "the v1 API is deprecated", "Time Machine is switched off",
     TIME_MACHINE, "Node.js 18 is deprecated, e.g. in CI", "Фича-флаг new_checkout выключен по умолчанию",
@@ -427,34 +427,34 @@ def test_bad_files_elsewhere_do_not_turn_the_link_rule_off(tmp_path, monkeypatch
 # --- REF-1: bare #N ticket/PR references ----------------------------------------------------------------
 
 BARE = ["v2-#3", "fixed in ` #3 `", "PR #3", "(#191)", "issue #2", "#1 priority", "PR#46", "issue#2", "ранг#3", "xpr:#3", "foo:#3", "fixed in `#3`"]
-NOT_BARE = ["t:#12", "pr:#46", "greenclaw/engram#3", "file.md#3", "[[note#2]]", "[[my-note#2]]", "[[Some Note#2]]", "[[Some Note#2|the fix]]", "https://x.io/p#3",
+NOT_BARE = ["t:#12", "pr:#46", "greenclaw/cogscribe#3", "file.md#3", "[[note#2]]", "[[my-note#2]]", "[[Some Note#2]]", "[[Some Note#2|the fix]]", "https://x.io/p#3",
             "&#123;", "##3", "slug-#3", "# 1. Step", "`gh pr view 3`", "`foo#3`", "```\nPR #9\n```"]
 
 
 @pytest.mark.parametrize("s", BARE)
 def test_bare_refs_found(s):
-    from engram.core import bare_refs
+    from cogscribe.core import bare_refs
     assert bare_refs(s) == ["#" + s.rsplit("#", 1)[1].split(" ")[0].strip("()`")]
 
 
 @pytest.mark.parametrize("s", NOT_BARE)
 def test_qualified_refs_and_code_are_not_bare(s):
-    from engram.core import bare_refs
+    from cogscribe.core import bare_refs
     assert bare_refs(s) == []
 
 
 def test_bare_refs_distinct_in_order_and_range_counts_twice():
-    from engram.core import bare_refs
+    from cogscribe.core import bare_refs
     assert bare_refs("#60-#67 then PR #3 and #60 again") == ["#60", "#67", "#3"]
 
 
 def test_bare_refs_skip_other_frontmatter_but_read_description():
-    from engram.core import bare_refs
+    from cogscribe.core import bare_refs
     assert bare_refs("---\nname: x\ndescription: see #4\ntype: project\nsource: '#5'\n---\nb\n") == ["#4"]
 
 
 def test_list_note_item_id_is_exempt_rest_of_line_checked():
-    from engram.core import bare_refs
+    from cogscribe.core import bare_refs
     note = "---\nname: x\ndescription: d\ntype: project\nlist: true\n---\n- #42: fix PR #5 due: 2027-01-01\n"
     assert bare_refs(note) == ["#5"]
     assert bare_refs(note.replace("list: true\n", "")) == ["#42", "#5"]  # not a list note: no exemption
@@ -463,10 +463,10 @@ def test_list_note_item_id_is_exempt_rest_of_line_checked():
 @pytest.mark.parametrize("body", ["fixed in PR #3", "fixed in `#3`", "fixed in PR#3"])
 def test_write_with_a_bare_ref_is_refused(tmp_path, monkeypatch, capsys, body):
     rc, _, err = _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", GOOD.replace("body", body)))
-    assert rc == 2 and err.startswith("engram: x.md: bare #N reference(s) #3; write t:#N") and err.count("\n") == 1
+    assert rc == 2 and err.startswith("cogscribe: x.md: bare #N reference(s) #3; write t:#N") and err.count("\n") == 1
 
 
-@pytest.mark.parametrize("body", ["fixed in pr:#3", "fixed in greenclaw/engram#3", "fixed in `gh pr view 3`",
+@pytest.mark.parametrize("body", ["fixed in pr:#3", "fixed in greenclaw/cogscribe#3", "fixed in `gh pr view 3`",
                                   "```\nPR #3\n```"])
 def test_write_with_qualified_ref_or_code_passes(tmp_path, monkeypatch, capsys, body):
     assert _check(monkeypatch, capsys, _write(tmp_path / "memory" / "x.md", GOOD.replace("body", body))) == (0, "", "")
@@ -504,12 +504,12 @@ def test_frontmatter_error_wins_over_bare_ref(tmp_path, monkeypatch, capsys):
 
 
 def test_link_alias_is_checked_target_is_not():
-    from engram.core import bare_refs
+    from cogscribe.core import bare_refs
     assert bare_refs("see [[Some Note#2|PR #5]] and [[x|#6]]") == ["#5", "#6"]
 
 
 def test_invalidated_by_is_scanned():
-    from engram.core import bare_refs
+    from cogscribe.core import bare_refs
     assert bare_refs(GOOD.replace("type: project", "type: project\ninvalidated_by: superseded by PR #3")) == ["#3"]
     assert bare_refs("no frontmatter\ninvalidated_by: #4\n") == ["#4"]  # MEMORY.md-like text: an ordinary line
 
@@ -545,7 +545,7 @@ def test_list_note_item_id_passes_through_the_hook(tmp_path, monkeypatch, capsys
 
 
 def test_wrapped_invalidated_by_is_scanned_up_to_the_next_key():
-    from engram.core import bare_refs
+    from cogscribe.core import bare_refs
     note = GOOD.replace("type: project", "invalidated_by: 'superseded by the consolidation of the pool notes\n"
                                          "  after the review in PR #3\n  and #4'\ntype: project\nsource: '#5'")
     assert bare_refs(note) == ["#3", "#4"]

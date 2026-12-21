@@ -1,13 +1,13 @@
 {
-  "name": "engram",
+  "name": "cogscribe",
   "owner": {
     "name": "greenclaw"
   },
-  "description": "engram: curated, git-native, plain-text memory for Claude Code",
+  "description": "Cogscribe: curated, git-native, plain-text memory for Claude Code",
   "plugins": [
     {
-      "name": "engram",
-      "source": "./src/engram",
+      "name": "cogscribe",
+      "source": "./src/cogscribe",
       "description": "Semantic recall on every prompt, a write guard for memory notes, a git journal and automatic curation"
     }
   ]

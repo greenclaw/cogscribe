@@ -7,9 +7,9 @@ import subprocess
 
 import pytest
 
-from engram import pending
-from engram.cli import _main_root, _slug, _store_of, default_memory_dir, main
-from engram.store import Hit
+from cogscribe import pending
+from cogscribe.cli import _main_root, _slug, _store_of, default_memory_dir, main
+from cogscribe.store import Hit
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
        "-c", "core.hooksPath=/dev/null", "-c", "protocol.file.allow=always"]
@@ -49,7 +49,7 @@ def trees(tmp_path_factory):
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("ENGRAM_AUTO", "0")
+    monkeypatch.setenv("COGSCRIBE_AUTO", "0")
     return tmp_path / "home"
 
 
@@ -139,8 +139,8 @@ def test_config_dir_and_project_dir_name(trees, home, tmp_path, monkeypatch):
 # --- the hooks ---------------------------------------------------------------------------------------------------
 
 def stores_hit(monkeypatch, capsys, cwd, project_dir=None):
-    """(the store engram hook recalls from, the store pending add queues in), run in and with JSON cwd = cwd."""
-    from engram import store
+    """(the store cogscribe hook recalls from, the store pending add queues in), run in and with JSON cwd = cwd."""
+    from cogscribe import store
 
     monkeypatch.chdir(cwd)
     if project_dir:

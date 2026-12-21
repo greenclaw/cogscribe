@@ -6,7 +6,7 @@ import os
 import numpy as np
 import pytest
 
-from engram import store
+from cogscribe import store
 
 
 class RecordingEmbedder:
@@ -49,7 +49,7 @@ def _assert_rows_aligned(mem):
     for row, m in zip(mat, meta):
         from pathlib import Path
 
-        from engram.core import parse_note
+        from cogscribe.core import parse_note
 
         assert np.allclose(row, _vec(store._embed_text(parse_note(Path(m["path"])))))
 
@@ -106,7 +106,7 @@ def test_explicit_index_is_a_full_rebuild(tmp_path):
     store.build_index(mem)
     RecordingEmbedder.seen = []
 
-    store.build_index(mem)  # `engram index`: the escape hatch (e.g. after an embedder change)
+    store.build_index(mem)  # `cogscribe index`: the escape hatch (e.g. after an embedder change)
 
     assert len(RecordingEmbedder.seen) == 2
 
@@ -118,7 +118,7 @@ def test_embedder_repo_change_invalidates_reuse(tmp_path, monkeypatch):
     store.build_index(mem)
     RecordingEmbedder.seen = []
 
-    monkeypatch.setenv("ENGRAM_EMBED_REPO", "other/model")
+    monkeypatch.setenv("COGSCRIBE_EMBED_REPO", "other/model")
     _note(mem, "c")
     store._ensure_fresh(mem)
 
@@ -155,7 +155,7 @@ def test_empty_index_file_falls_back_to_full_rebuild(tmp_path):
     for n in ("a", "b"):
         _note(mem, n)
     store.build_index(mem)
-    (mem / ".engram" / "index.npy").write_bytes(b"")  # power loss after rename, before data hit disk
+    (mem / ".cogscribe" / "index.npy").write_bytes(b"")  # power loss after rename, before data hit disk
     _note(mem, "c")
 
     store._ensure_fresh(mem)

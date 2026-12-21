@@ -27,7 +27,7 @@ jobs:
 
   test-model:
     # Full suite including semantic tests, on fp32 (its vectors are pinned exactly), then what a new user gets: the newest
-    # allowed dependencies and int8, in a Hugging Face home of its own. src/engram/embed.py names the models, so the cache
+    # allowed dependencies and int8, in a Hugging Face home of its own. src/cogscribe/embed.py names the models, so the cache
     # key is that file's hash (a changed file restores the old cache and downloads only what is missing).
     runs-on: ubuntu-latest
     steps:
@@ -40,20 +40,20 @@ jobs:
           path: |
             ~/.cache/huggingface
             ~/.cache/hf-int8
-          key: hf-models-${{ hashFiles('src/engram/embed.py') }}
+          key: hf-models-${{ hashFiles('src/cogscribe/embed.py') }}
           restore-keys: hf-models-
       - run: uv sync --locked
-      - run: uv run python -c "from engram import embed; embed.download(embed.FP32)"
+      - run: uv run python -c "from cogscribe import embed; embed.download(embed.FP32)"
       # Fail here, not by skipping: every semantic test skips when the model can't be resolved.
-      - run: uv run python -c "from engram import embed; embed._resolve(); assert embed.active() is embed.FP32"
+      - run: uv run python -c "from cogscribe import embed; embed._resolve(); assert embed.active() is embed.FP32"
       - run: uv run pytest -q
       - run: uv tool install .
-      - run: PATH="$(uv tool dir --bin):$PATH" HF_HOME=~/.cache/hf-int8 engram setup --no-plugin
+      - run: PATH="$(uv tool dir --bin):$PATH" HF_HOME=~/.cache/hf-int8 cogscribe setup --no-plugin
       - run: HF_HOME=~/.cache/hf-int8 uv run pytest -q tests/test_embed_golden.py tests/test_hook.py tests/test_recall.py tests/test_relevance.py
 
   install-macos:
     # The two-command install on macOS with the marketplace of this checkout (added first, so setup refreshes it instead
-    # of adding greenclaw/engram), then the plugin wrapper's cases. No session runs here: hooks firing is not covered.
+    # of adding greenclaw/cogscribe), then the plugin wrapper's cases. No session runs here: hooks firing is not covered.
     runs-on: macos-15
     steps:
       - run: echo "CLAUDE_CONFIG_DIR=$RUNNER_TEMP/claude" >> "$GITHUB_ENV"
@@ -64,13 +64,13 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/huggingface
-          key: hf-model-${{ hashFiles('src/engram/embed.py') }}
+          key: hf-model-${{ hashFiles('src/cogscribe/embed.py') }}
           restore-keys: hf-model-
       - run: npm install -g @anthropic-ai/claude-code
       - run: uv tool install . && uv tool dir --bin >> "$GITHUB_PATH"
       - run: claude plugin validate .
       - run: claude plugin marketplace add "$GITHUB_WORKSPACE"
-      - run: engram setup
-      - run: engram setup --check
-      - run: claude plugin list --json | grep -F '"engram@engram"'
+      - run: cogscribe setup
+      - run: cogscribe setup --check
+      - run: claude plugin list --json | grep -F '"cogscribe@cogscribe"'
       - run: uv run pytest -q tests/test_plugin.py tests/test_setup.py tests/test_download.py

@@ -1,4 +1,4 @@
-"""Which recalled notes `engram hook` prints.
+"""Which recalled notes `cogscribe hook` prints.
 
 Claude Code puts the top of the store's MEMORY.md into every session. A note linked there is already visible, so
 repeating its index line only costs context: it prints on a strong match alone. A note beyond the cut (or never
@@ -19,8 +19,8 @@ from urllib.parse import unquote
 
 import numpy as np
 
-from engram import embed
-from engram.core import _FRONTMATTER, INDEX_FILE
+from cogscribe import embed
+from cogscribe.core import _FRONTMATTER, INDEX_FILE
 
 MAX_VISIBLE = 2  # lines for notes the session already sees in the index; the hook's -k caps both kinds together
 # What Claude Code 2.1.353 loads of MEMORY.md, read from its requests (the docs say "200 lines or 25KB"): frontmatter
@@ -46,7 +46,7 @@ CALIBRATION = {
 
 
 def calibration() -> tuple[str, Calibration] | None:
-    """The active embedder's name and numbers; None for a model nobody calibrated (ENGRAM_EMBED_REPO)."""
+    """The active embedder's name and numbers; None for a model nobody calibrated (COGSCRIBE_EMBED_REPO)."""
     name = embed.active().name
     return (name, CALIBRATION[name]) if name in CALIBRATION else None
 
@@ -92,7 +92,7 @@ def index_loaded(start: Path, root: Path, config: Path) -> bool:
 
 def visible_files(mem_dir: Path) -> set[tuple[int, int]]:
     """(device, inode) of every file linked by a line of the loaded index part."""
-    from engram.sweep import INDEX_LINK
+    from cogscribe.sweep import INDEX_LINK
 
     try:
         text = (Path(mem_dir) / INDEX_FILE).read_text(encoding="utf-8", errors="replace")
@@ -167,7 +167,7 @@ def select(mem_dir, prompt: str, found, k: int, loaded: bool = True):
     MAX_VISIBLE strong matches among the visible ones, k in all. Returns the same kind of list as `found`.
     The cosine is a gate, never the order: ranked by cosine alone, the first 3 held only 40 of the bench sets' 44
     expected notes, ranked as recall does (importance, recency) all 44."""
-    from engram.store import _env_floor
+    from cogscribe.store import _env_floor
 
     cal, q = calibration(), getattr(found, "query", None)
     if q is None or not found:  # nothing was searched (or a plain list)
@@ -176,7 +176,7 @@ def select(mem_dir, prompt: str, found, k: int, loaded: bool = True):
         tau = _env_floor()
         return found.only([h for h in found if h.relevance >= tau][:k])
     name, c = cal
-    floor = _env_floor() if os.environ.get("ENGRAM_RELEVANCE_FLOOR") else None  # an explicit one wins over `hidden`
+    floor = _env_floor() if os.environ.get("COGSCRIBE_RELEVANCE_FLOOR") else None  # an explicit one wins over `hidden`
     gate = c.hidden if floor is None else floor  # and is a minimum for visible notes, on top of `strict`
     seen = visible_files(mem_dir) if loaded else set()
     there = [(h, s) for h in found if (s := _file_id(h.path))]  # a note deleted since the search is no hit

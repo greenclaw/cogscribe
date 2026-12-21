@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from engram.eval import hit_rate_ab
+from cogscribe.eval import hit_rate_ab
 
 
 def main() -> None:

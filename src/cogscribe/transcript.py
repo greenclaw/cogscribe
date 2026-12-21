@@ -21,7 +21,7 @@ ERROR_CUT = 500  # chars kept of a failed tool result
 READ_CAP = 5_000_000  # bytes unread() reads at most: it runs in every Stop hook, over transcripts of 200 MB
 # ponytail: lines searched for the user record repeating a queued message (30 at most in 3849 real transcripts)
 COPY_LINES = 200
-CUT_MARK = "\n[... cut by engram: this record alone is over the run's size limit; the raw transcript holds all of it]\n\n"
+CUT_MARK = "\n[... cut by Cogscribe: this record alone is over the run's size limit; the raw transcript holds all of it]\n\n"
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 OUTPUT = ("<task-notification", "<local-command-stdout", "<local-command-stderr", "<local-command-caveat",
           "<bash-stdout", "<bash-stderr",  # user records Claude Code writes itself

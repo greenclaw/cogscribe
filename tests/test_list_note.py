@@ -1,4 +1,4 @@
-"""List notes (`list: true`): `engram check-note` refuses list-hygiene violations, and `engram hook` names a
+"""List notes (`list: true`): `cogscribe check-note` refuses list-hygiene violations, and `cogscribe hook` names a
 list note's overdue items on its recall hit line. Ordinary notes behave as before."""
 import io
 import json
@@ -7,10 +7,10 @@ from datetime import date, timedelta
 import pytest
 from test_note_guard import _check, _store_path
 
-from engram import listnote
-from engram.cli import main
-from engram.embed import model_available
-from engram.store import Hit, build_index
+from cogscribe import listnote
+from cogscribe.cli import main
+from cogscribe.embed import model_available
+from cogscribe.store import Hit, build_index
 
 PAST = (date.today() - timedelta(days=3)).isoformat()
 FUTURE = (date.today() + timedelta(days=30)).isoformat()
@@ -148,18 +148,18 @@ def test_an_exception_inside_listnote_is_a_visible_pass(tmp_path, monkeypatch, c
     monkeypatch.setattr(listnote, "violations", boom)
     rc, out, err = _check(monkeypatch, capsys, _w(tmp_path, HEAD + "- x DONE\n"))
     assert rc == 0 and out == ""
-    assert err == "engram check-note: internal error, not checked: RuntimeError: bad thing\n"
+    assert err == "cogscribe check-note: internal error, not checked: RuntimeError: bad thing\n"
 
 
 def test_kill_switch_silences_list_rules(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("ENGRAM_DISABLE", "1")
+    monkeypatch.setenv("COGSCRIBE_DISABLE", "1")
     assert _check(monkeypatch, capsys, _w(tmp_path, HEAD + "- x DONE\n")) == (0, "", "")
 
 
 # --- recall hook: overdue items on a list note's hit line ------------------------------------------
 
 def _hook(monkeypatch, capsys, mem, hits):
-    monkeypatch.setattr("engram.store.recall", lambda *a, **k: hits)
+    monkeypatch.setattr("cogscribe.store.recall", lambda *a, **k: hits)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": "what checks are open after the release?"})))
     rc = main(["hook", "--dir", str(mem)])
     return rc, capsys.readouterr().out.splitlines()

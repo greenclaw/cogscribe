@@ -4,10 +4,11 @@ import json
 
 import pytest
 
-from engram import embed
-from engram.cli import main
-from engram.embed import model_available
-from engram.store import build_index
+from cogscribe import embed
+from cogscribe.cli import main
+from cogscribe.embed import model_available
+from cogscribe.state import state_dir
+from cogscribe.store import build_index
 
 
 def _run(monkeypatch, capsys, payload, mem_dir, k=3):
@@ -28,7 +29,7 @@ def test_slash_command_is_skipped(tmp_path, monkeypatch, capsys):
 
 def test_invalid_stdin_never_blocks(tmp_path, monkeypatch, capsys):
     rc, out = _run(monkeypatch, capsys, "not json{", tmp_path / "m")
-    assert rc == 0 and out.startswith("engram: semantic recall is OFF - JSONDecodeError: ") and out.count("\n") == 1
+    assert rc == 0 and out.startswith("cogscribe: semantic recall is OFF - JSONDecodeError: ") and out.count("\n") == 1
 
 
 def test_missing_store_never_blocks(tmp_path, monkeypatch, capsys):
@@ -81,12 +82,12 @@ def test_tokenizer_load_failure_is_one_visible_line(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(tokenizers.Tokenizer, "from_file", boom)
     rc, out = _run(monkeypatch, capsys, {"prompt": "how is the app deployed to production?"}, _note_store(tmp_path))
     assert rc == 0
-    assert out == "engram: semantic recall is OFF - AttributeError: 'Tokenizer' object has no attribute 'enable_truncation'\n"
+    assert out == "cogscribe: semantic recall is OFF - AttributeError: 'Tokenizer' object has no attribute 'enable_truncation'\n"
 
 
 @pytest.mark.skipif(not model_available(), reason="bge-m3 not in local HF cache")
 def test_rejections_failure_keeps_hits_and_adds_one_line(tmp_path, monkeypatch, capsys):
-    from engram import rejections
+    from cogscribe import rejections
 
     def boom(found):
         raise RuntimeError("injected\nsecond line")
@@ -97,12 +98,12 @@ def test_rejections_failure_keeps_hits_and_adds_one_line(tmp_path, monkeypatch, 
     rc, out = _run(monkeypatch, capsys, {"prompt": "how is the app deployed to production?"}, mem)
     lines = out.splitlines()
     assert rc == 0 and "hosting" in out and "Coolify" in out
-    assert [ln for ln in lines if "is OFF" in ln] == ["engram: rejection recall is OFF - RuntimeError: injected second line"]
-    assert lines[-1].startswith("engram: rejection recall is OFF")
+    assert [ln for ln in lines if "is OFF" in ln] == ["cogscribe: rejection recall is OFF - RuntimeError: injected second line"]
+    assert lines[-1].startswith("cogscribe: rejection recall is OFF")
 
 
 def test_rejections_failure_without_hits_prints_only_the_off_line(tmp_path, monkeypatch, capsys):
-    from engram import rejections, store
+    from cogscribe import rejections, store
 
     def boom(found):
         raise RuntimeError("injected")
@@ -112,7 +113,7 @@ def test_rejections_failure_without_hits_prints_only_the_off_line(tmp_path, monk
     monkeypatch.setattr(store, "recall", lambda *a, **k: [])  # an off-topic prompt: no hits
     monkeypatch.setattr(rejections, "surface", boom)
     rc, out = _run(monkeypatch, capsys, {"prompt": "what is the capital city of France called?"}, mem)
-    assert rc == 0 and out == "engram: rejection recall is OFF - RuntimeError: injected\n"
+    assert rc == 0 and out == "cogscribe: rejection recall is OFF - RuntimeError: injected\n"
 
 
 def test_rust_panic_is_one_visible_line(tmp_path, monkeypatch, capsys):
@@ -128,7 +129,7 @@ def test_rust_panic_is_one_visible_line(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(embed, "_resolve", lambda: ("model.onnx", "tokenizer.json"))
     monkeypatch.setattr(tokenizers.Tokenizer, "from_file", boom)
     rc, out = _run(monkeypatch, capsys, {"prompt": "how is the app deployed to production?"}, _note_store(tmp_path))
-    assert rc == 0 and out == "engram: semantic recall is OFF - PanicException: tokenizer panicked\n"
+    assert rc == 0 and out == "cogscribe: semantic recall is OFF - PanicException: tokenizer panicked\n"
 
 @pytest.mark.skipif(not model_available(), reason="bge-m3 not in local HF cache")
 def test_hit_naming_a_retired_identifier_gets_a_suffix(tmp_path, monkeypatch, capsys):
@@ -152,27 +153,27 @@ def test_hit_naming_a_retired_identifier_gets_a_suffix(tmp_path, monkeypatch, ca
 
 
 def test_auto_and_journal_off_lines_both_print(tmp_path, monkeypatch, capsys):
-    from engram import auto, journal
+    from cogscribe import auto, journal
 
-    (tmp_path / ".engram").mkdir()
-    (tmp_path / journal.ERROR_FILE).write_text("RuntimeError: git add failed\n")
-    (tmp_path / auto.ERROR_FILE).write_text("2026-12-17T10:00:00Z exit 1:\n  boom\n")
+    (tmp_path / ".cogscribe").mkdir()
+    (state_dir(tmp_path) / journal.ERROR_FILE).write_text("RuntimeError: git add failed\n")
+    (state_dir(tmp_path) / auto.ERROR_FILE).write_text("2026-12-17T10:00:00Z exit 1:\n  boom\n")
     rc, out = _run(monkeypatch, capsys, {"prompt": "/retro"}, tmp_path)  # a skipped prompt shows them too
-    assert rc == 0 and out == ("engram: journal is OFF - RuntimeError: git add failed\n"
-                               "engram: auto-curation is OFF - 2026-12-17T10:00:00Z exit 1: boom\n")
+    assert rc == 0 and out == ("cogscribe: journal is OFF - RuntimeError: git add failed\n"
+                               "cogscribe: auto-curation is OFF - 2026-12-17T10:00:00Z exit 1: boom\n")
 
 
 def test_retired_suffix_failure_shows_on_stderr(tmp_path, monkeypatch, capsys):
-    from engram.store import Hit, Hits
+    from cogscribe.store import Hit, Hits
 
     p = tmp_path / "n.md"
     p.write_text("---\nname: n\ndescription: d\ntype: project\n---\nb\n")
     hits = Hits([Hit(name="n", description="d", type="project", path=str(p), score=1.0, relevance=1.0)], None,
                 [{"path": "other", "retires": ["old-host.internal"]}])
-    monkeypatch.setattr("engram.store.recall", lambda *a, **k: hits)
-    monkeypatch.setattr("engram.sweep.scan_lines", lambda t: 1 / 0)
+    monkeypatch.setattr("cogscribe.store.recall", lambda *a, **k: hits)
+    monkeypatch.setattr("cogscribe.sweep.scan_lines", lambda t: 1 / 0)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": "a long enough prompt to recall"})))
     assert main(["hook", "--dir", str(tmp_path)]) == 0
     cap = capsys.readouterr()
     assert "- [project] n — d" in cap.out and "mentions retired" not in cap.out
-    assert "engram hook: retired:" in cap.err
+    assert "cogscribe hook: retired:" in cap.err

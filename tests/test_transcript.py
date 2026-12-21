@@ -4,7 +4,7 @@ import json
 import pytest
 from autokit import rec, write
 
-from engram import transcript
+from cogscribe import transcript
 
 REFUSAL = ("The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the "
            "new_string was NOT written to the file). ")

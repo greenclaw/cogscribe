@@ -102,7 +102,7 @@ gated by human review.
   (compatible/contradictory/subsumes absent) and **NO semantic recall over the store** (the whole
   capped file is injected; FTS5 only over transcripts).
   → **Steal for increment 2:** candidate-triggers (repeated correction / 5+-tool workflow / dead-end→fix),
-  cheap-aux-model review, replayable-staged-payload gate, drift-guard. → **Our edge:** engram adds
+  cheap-aux-model review, replayable-staged-payload gate, drift-guard. → **Our edge:** Cogscribe adds
   *semantic recall over the store* + *contradiction-aware reconciliation* + *gate-on-by-default*
   (Hermes ships the gate OFF → the exact MINJA poisoning surface RESEARCH §2 warns about).
 
@@ -161,7 +161,7 @@ method's viability = *does a signal feed it*, not how sophisticated it is. Three
 | (whole policy) | full RL / neuroevolution | ❌ decision is single-step not sequential → temporal credit-assignment wasted; data-starved |
 
 **Machine-assisted, not machine-decided:** learned models rank/propose to the human gate; they don't
-auto-decide until bench-validated (engram is human-in-the-loop by thesis). Climb only to the tier that pays:
+auto-decide until bench-validated (Cogscribe is human-in-the-loop by thesis). Climb only to the tier that pays:
 - **L0 — heuristic (v1, build).** score = recency×importance×relevance (Generative Agents) + Ebbinghaus
   decay (MemoryBank) + reinforcement-on-hit + `MEMORY.md` size-pressure eviction (MemGPT) + LLM
   op-adjudication for contradictions. A *fixed-weight dynamic* policy — adaptive per-note, hand-tuned.

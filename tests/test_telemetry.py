@@ -1,4 +1,4 @@
-"""No library engram loads may report to its vendor: each opt-out is in the environment before the library is imported."""
+"""No library cogscribe loads may report to its vendor: each opt-out is in the environment before the library is imported."""
 import ast
 import os
 import subprocess
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-SRC = Path(__file__).parent.parent / "src" / "engram"
+SRC = Path(__file__).parent.parent / "src" / "cogscribe"
 OPT_OUT = {"onnxruntime": "ORT_DISABLE_TELEMETRY", "huggingface_hub": "HF_HUB_DISABLE_TELEMETRY"}
 # Loads both libraries the way every command does. No model is needed: the load stops at ModelMissing.
 PROBE = f"""
@@ -17,7 +17,7 @@ class Watch:
         if name in {OPT_OUT}:
             print(name, os.environ.get({OPT_OUT}[name]))
 sys.meta_path.insert(0, Watch)
-from engram import embed
+from cogscribe import embed
 try:
     embed.Embedder()
 except embed.ModelMissing:
@@ -60,7 +60,7 @@ def _imports(nodes) -> set[str]:
         if isinstance(n, ast.Import):
             out |= {a.name for a in n.names}
         elif isinstance(n, ast.ImportFrom):
-            base = ".".join(p for p in ("engram" if n.level else "", n.module) if p)  # engram is one flat package
+            base = ".".join(p for p in ("cogscribe" if n.level else "", n.module) if p)  # cogscribe is one flat package
             out |= {base} | {f"{base}.{a.name}" for a in n.names}
     return out
 
@@ -77,22 +77,22 @@ def test_only_embed_or_a_module_that_imports_it_first_loads_them(path):
 def _loads_them_after_embed(source) -> bool:
     tree = ast.parse(source)
     return not _libraries(_imports(ast.walk(tree))) or (
-        "engram.embed" in _imports(tree.body) and not _libraries(_imports(_run_at_import(tree))))
+        "cogscribe.embed" in _imports(tree.body) and not _libraries(_imports(_run_at_import(tree))))
 
 
 @pytest.mark.parametrize("source, ok", [
-    ("from engram import embed\ndef f():\n    import onnxruntime", True),
+    ("from cogscribe import embed\ndef f():\n    import onnxruntime", True),
     ("def f():\n    import onnxruntime", False),
-    ("import onnxruntime\nfrom engram import embed", False),
-    ("try:\n    import onnxruntime\nexcept ImportError:\n    pass\nfrom engram import embed", False),
-    ("if True:\n    from huggingface_hub import constants\nfrom engram import embed", False),
-    ("class A:\n    import onnxruntime\nfrom engram import embed", False),
+    ("import onnxruntime\nfrom cogscribe import embed", False),
+    ("try:\n    import onnxruntime\nexcept ImportError:\n    pass\nfrom cogscribe import embed", False),
+    ("if True:\n    from huggingface_hub import constants\nfrom cogscribe import embed", False),
+    ("class A:\n    import onnxruntime\nfrom cogscribe import embed", False),
 ])
 def test_the_rule_sees_every_import_that_runs_at_load(source, ok):
     assert _loads_them_after_embed(source) is ok
 
 
-@pytest.mark.parametrize("line", ["from engram import embed", "from engram.embed import active", "import engram.embed",
+@pytest.mark.parametrize("line", ["from cogscribe import embed", "from cogscribe.embed import active", "import cogscribe.embed",
                                   "from . import embed", "from .embed import active"])
 def test_every_way_to_import_embed_is_recognised(line):
-    assert "engram.embed" in _imports(ast.parse(line).body)
+    assert "cogscribe.embed" in _imports(ast.parse(line).body)

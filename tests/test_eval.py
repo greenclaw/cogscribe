@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from engram.embed import model_available
-from engram.eval import hit_rate_ab
+from cogscribe.embed import model_available
+from cogscribe.eval import hit_rate_ab
 
 DATASET = json.loads((Path(__file__).parent / "fixtures" / "recall_dataset.json").read_text())
 

@@ -7,8 +7,8 @@ import json
 import numpy as np
 import pytest
 
-from engram import embed, rejections, store
-from engram.cli import main
+from cogscribe import embed, rejections, store
+from cogscribe.cli import main
 
 FP32_KEY, INT8_KEY = "BAAI/bge-m3", "Xenova/bge-m3/onnx/sentence_transformers_int8.onnx"
 
@@ -24,8 +24,8 @@ class _Fake:
 @pytest.fixture
 def cache(monkeypatch):
     """Set which models the local cache holds, as a new process finds it."""
-    monkeypatch.delenv("ENGRAM_EMBED_REPO", raising=False)
-    monkeypatch.delenv("ENGRAM_REJECT_SURFACE_FLOOR", raising=False)
+    monkeypatch.delenv("COGSCRIBE_EMBED_REPO", raising=False)
+    monkeypatch.delenv("COGSCRIBE_REJECT_SURFACE_FLOOR", raising=False)
 
     def _set(*names):
         monkeypatch.setattr(embed, "_chosen", {})
@@ -46,7 +46,7 @@ def test_key_of_existing_installs_is_unchanged(cache, monkeypatch):
     assert store._text_key("x") == hashlib.sha256(b"BAAI/bge-m3\0x").hexdigest()
     cache("int8")
     assert store._text_key("x") != hashlib.sha256(b"BAAI/bge-m3\0x").hexdigest()
-    monkeypatch.setenv("ENGRAM_EMBED_REPO", "someone/fp32-export")
+    monkeypatch.setenv("COGSCRIBE_EMBED_REPO", "someone/fp32-export")
     assert store._text_key("x") == hashlib.sha256(b"someone/fp32-export\0x").hexdigest()
 
 
@@ -58,14 +58,14 @@ def test_one_process_keeps_its_model(cache, monkeypatch):
 
 
 @pytest.mark.parametrize(("before", "after"), [
-    (["fp32"], ["int8"]), (["int8"], ["int8", "fp32"]), (["fp32"], "ENGRAM_EMBED_REPO")])
+    (["fp32"], ["int8"]), (["int8"], ["int8", "fp32"]), (["fp32"], "COGSCRIBE_EMBED_REPO")])
 def test_a_model_switch_re_embeds_an_unchanged_store(tmp_path, monkeypatch, cache, before, after):
     monkeypatch.setattr(store, "Embedder", _Fake)
     for n in "ab":
         (tmp_path / f"{n}.md").write_text(f"---\nname: {n}\ndescription: note {n * 3}\ntype: project\n---\nbody\n")
     cache(*before)
     store.build_index(tmp_path)
-    old = np.load(tmp_path / ".engram" / "index.npy")
+    old = np.load(tmp_path / ".cogscribe" / "index.npy")
     assert not store._is_stale(tmp_path)
     if isinstance(after, str):
         monkeypatch.setenv(after, "someone/other")
@@ -73,7 +73,7 @@ def test_a_model_switch_re_embeds_an_unchanged_store(tmp_path, monkeypatch, cach
         cache(*after)
     assert store._is_stale(tmp_path)
     store._ensure_fresh(tmp_path)
-    new = np.load(tmp_path / ".engram" / "index.npy")
+    new = np.load(tmp_path / ".cogscribe" / "index.npy")
     assert not (old == new).all(axis=1).any()  # no row of the old model is left
     assert not store._is_stale(tmp_path)
 
@@ -83,21 +83,21 @@ def test_reject_floor_is_the_models_unless_set(cache, monkeypatch):
     assert rejections.floor() == 0.525
     cache("int8")
     assert rejections.floor() == embed.INT8.reject_floor != 0.525
-    monkeypatch.setenv("ENGRAM_REJECT_SURFACE_FLOOR", "0.3")
+    monkeypatch.setenv("COGSCRIBE_REJECT_SURFACE_FLOOR", "0.3")
     assert rejections.floor() == 0.3
 
 
-def test_missing_model_names_engram_setup(tmp_path, monkeypatch, capsys):
+def test_missing_model_names_cogscribe_setup(tmp_path, monkeypatch, capsys):
     (tmp_path / "a.md").write_text("---\nname: a\ndescription: the a note\ntype: project\n---\nbody\n")
     monkeypatch.setattr(embed.Embedder, "_instance", None)
-    monkeypatch.setenv("ENGRAM_EMBED_REPO", "engram-test/absent")  # in no cache
+    monkeypatch.setenv("COGSCRIBE_EMBED_REPO", "cogscribe-test/absent")  # in no cache
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": "where is the application deployed to?"})))
     assert main(["hook", "--dir", str(tmp_path)]) == 0
     out = capsys.readouterr().out
-    assert out.startswith("engram: semantic recall is OFF - ModelMissing: ") and "engram setup" in out
+    assert out.startswith("cogscribe: semantic recall is OFF - ModelMissing: ") and "cogscribe setup" in out
     assert out.count("\n") == 1
     assert main(["recall", "where is it deployed", "--dir", str(tmp_path)]) == 1  # a clean error, not a traceback
-    assert "engram setup" in capsys.readouterr().err
+    assert "cogscribe setup" in capsys.readouterr().err
 
 
 def test_a_switch_never_scores_old_rows_while_another_process_builds(tmp_path, monkeypatch, cache):
