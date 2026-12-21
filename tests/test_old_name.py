@@ -141,6 +141,9 @@ def link(box, target="cogscribe"):  # noqa: F811
                                   "ENGRAM_DISABLE=0 engram hook -k 5", 'sh -c "engram hook"'])
 def test_hooks_through_our_link_count_as_registered(box, capsys, form):  # noqa: F811
     link(box)
+    home_bin = Path.home() / ".local" / "bin"
+    home_bin.mkdir(parents=True, exist_ok=True)
+    (home_bin / "engram").symlink_to(box.root / "bin" / "cogscribe")
     box.user.write_text(_hook_settings(form.format(bin=box.root / "bin")))
     rc, line, _ = _setup(capsys)
     assert rc == 0 and box.calls() == [] and line["hooks"].startswith(
