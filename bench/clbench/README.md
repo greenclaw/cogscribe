@@ -2,9 +2,13 @@
 
 engram is Cogscribe, called engram until 2026-12-21. The measured version, the rows and this code keep the old name.
 
-**No result yet.** This folder holds the harness. It has run from start to finish against a stub of the model API, and once with the real
-model: 3 questions in each arm with memory, to check the harness. Nine questions say nothing about which arm is better. The scored runs
-come later.
+**One pass so far, no comparison yet.** In task CLB-2 (2026-12-22) the engram arm answered all 40 questions of `database_exploration`
+once: claude-sonnet-5-5 at effort `low`, curation right after each question. The curator changed something after 2 of the 20 questions
+before the schema change (3 note updates and 2 index lines) and after none of the 20 that follow. engram's hook showed no note that the
+memory index did not already list. Mean reward was 0.79 on questions 1-20 and 0.73 on questions 21-40. There is one void attempt: the
+runner was started with a Python older than 3.11, and the same pass was resumed. There is no baseline pass, so this says nothing about
+whether engram is better or worse. Rows: [results/engram-pass-1.jsonl](results/engram-pass-1.jsonl). The other check of the harness, 3
+questions in each arm with memory, is too small to compare them.
 
 **The question.** Claude answers 40 questions about an unknown database, each in a fresh conversation. After question 20 the schema
 changes, so earlier notes go stale. Does engram on top of Claude Code's built-in memory raise the score, above all after the change?
