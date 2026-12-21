@@ -207,6 +207,7 @@ class Fake:
                      "claude-mem": {"status": {}, "faults": [], "drops": [], "calls": {"haiku": [3, 1, 1, 1, 1]}, "observations": 1, "summaries": 1,
                                     "idle": True, "session": {"prompts": 2, "calls": 3}}}.get(arm, {})
         self.curate_code = self.code = 0
+        self.log, self.unread = (0, "its log", ""), None
         self.curator = {"uuid": "u", "is_error": False, "num_turns": 3, "modelUsage": {}}
         self.__dict__.update(change)
 
@@ -222,10 +223,12 @@ class Fake:
         elif command.startswith("engram curate"):
             self.tool, code = {**self.tool, "curator": self.curator, "pending": []}, self.curate_code
         elif command.startswith("cat ~/.claude-mem"):
-            out = "its log"
+            code, out, err = self.log
         elif command.startswith("cat"):
             hook = [{"attachment": {"type": "hook_additional_context", "hookEvent": EVENT[self.arm], "content": HOOK[self.arm]}}] if self.arm in HOOK else []
             out = "\n".join(json.dumps(x) for x in [*hook, {"type": "user", "message": {"content": self.feedback}}])
+            if self.unread:
+                code, out, err = self.unread
         return {"code": code, "stdout": out, "stderr": err}
 
     def probe(self, session=None):
@@ -288,6 +291,10 @@ def test_cost_of_a_void_attempt():
     with tempfile.TemporaryDirectory() as d:  # void before the grade
         p, _ = question(d, "claude-mem", tool={**tool, "faults": ["an observation met an API error"]})
         assert (Path(d) / "raw" / "q01" / "x" / "claude-mem.log").exists()
+    with tempfile.TemporaryDirectory() as d:  # what could not be read says so, instead of looking like a tool or a session that said nothing
+        p, reason = question(d, "claude-mem", log=(None, "half", "timeout"), unread=(1, "", "No such container"))
+        kept = {f: (Path(d) / "raw" / "q01" / "x" / f).read_text() for f in ("claude-mem.log", "transcript.jsonl")}
+        assert reason and kept["claude-mem.log"].startswith("half\n") and "None: timeout" in kept["claude-mem.log"] and "1: No such container" in kept["transcript.jsonl"], kept
     for late, turn in (({}, {"fresh": -8, "cache_read": -6, "cache_write": -5, "output": -7}), ({"verdict": stream(is_error=True)}, dict.fromkeys(rows.KINDS, 0))):
         with tempfile.TemporaryDirectory() as d:  # a good turn that reports less than the question did must be seen, a refused one is no surprise
             big = stream(modelUsage={"m": {"inputTokens": 9, "outputTokens": 9, "cacheReadInputTokens": 9, "cacheCreationInputTokens": 9}})

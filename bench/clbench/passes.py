@@ -130,7 +130,7 @@ class Pass:
     def failed(self, e):
         """Keep what explains a void attempt, before its container goes."""
         if self.arm == "claude-mem":
-            self.raw("claude-mem.log", self.agent.exec("cat ~/.claude-mem/logs/*.log", 60)["stdout"])
+            self.raw("claude-mem.log", self.read("~/.claude-mem/logs/*.log"))
         e.cost = self.cost()
 
     def cost(self):
@@ -260,8 +260,13 @@ class Pass:
 
     def look(self, session):
         """The session's transcript, read in the container."""
-        text = self.agent.exec(f"cat /workspace/.claude/projects/-workspace/{session}.jsonl", 60)["stdout"]
+        text = self.read(f"/workspace/.claude/projects/-workspace/{session}.jsonl")
         return text, rows.transcript(text)
+
+    def read(self, path):
+        """Files of the container for raw/. When they could not be read in full, a last line says so."""
+        r = self.agent.exec(f"cat {path}", 60)
+        return r["stdout"] + ("" if r["code"] == 0 else f"\nNOT READ IN FULL, exit {r['code']}: {r['stderr']}\n")
 
     def settle(self):
         """Claude has answered and nobody has graded it yet: the last moment at which this question may still be asked again."""
