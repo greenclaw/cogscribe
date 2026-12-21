@@ -360,6 +360,7 @@ ALLOWED = {  # file -> what a line holding the word must match
     "README.md": r"installed engram|engram evolve|\.engram|ENGRAM_DISABLE",
     "CLAUDE.md": r"engram evolve|until 2026-12-21",
     "PLAN.md": r"engram evolve",
+    "bench/longmemeval/README.md": r"called engram until 2026-12-21",
 }
 
 

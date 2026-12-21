@@ -1,9 +1,24 @@
 # LongMemEval-S: does bge-m3 find the right session?
 
-**bge-m3 on raw sessions, not engram's shipped path.** engram embeds the name, description and first 500 body characters of
+**bge-m3 on raw sessions, not Cogscribe's shipped path.** Cogscribe embeds the name, description and first 500 body characters of
 curated notes and then filters the hits. This test says nothing about either. No language model is called.
 
-RESULT_PLACEHOLDER
+The tool is Cogscribe, called engram until 2026-12-21.
+
+**Result.** On the best-chunk rows bge-m3 is on par with the published figures: any-hit@5 is 97.4% with user turns and with all
+turns (int8), where the published ones lie between 95.2% and 96.6%. None of those systems was run here, and their definitions and
+inputs differ (below).
+
+Against the one baseline that was run here, plain BM25:
+
+- **Finding at least one right session** (any-hit@5): 97.0% for BM25, 97.4% to 97.7% for bge-m3 on user turns or best chunks.
+  The intervals overlap.
+- **Finding all of them** (strict@5): 83.0% for BM25, 87.7% to 89.6% for those bge-m3 rows.
+- **One vector for a whole session with all turns** does worse: any-hit@5 94.5%. The embedder reads only the first 512 tokens;
+  with best chunk the same input gives 97.4%.
+- **int8 against fp32** (user turns, one vector): any-hit@5 97.7% and 97.4%, strict@5 88.5% and 89.6%; the intervals overlap.
+
+fp32 was not run on all turns. The rule was to run it there only if one vector beat best chunk, and best chunk won.
 
 ## Our results
 
@@ -59,14 +74,14 @@ against 84.7%). The two differ in tokenizer, stemming and dates, so they need no
   revision `98d7416c24c778c2fee6e6f3006e7a073259d48f`, sha256 `d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442`. Not in
   this repository.
 - **Documents:** the turns of one session joined by newlines, without dates or role tags. "User turns" keeps only the user's.
-- **One vector:** engram's embedder cuts the text at 512 tokens, so the rest of a long session is not seen.
+- **One vector:** Cogscribe's embedder cuts the text at 512 tokens, so the rest of a long session is not seen.
 - **Best chunk:** pieces of up to 500 tokens (whole words, no overlap); the session scores as its best piece. The size was fixed
   before the first scored run and not tuned.
 - **BM25:** Okapi, k1 = 1.2, b = 0.75, lowercased runs of letters and digits; no stemming, no stop words.
 - A session id listed twice in one question counts once, at its best score.
 - **fp32:** run only for the better int8 row of each input, judged by any-hit@5 (470 questions). For user turns that is one
-  vector (97.7% against 97.4% for best chunk; strict@5 agrees).
-- **Vectors:** `engram.embed`, CPU, 8 threads. int8 embeds every text alone; fp32 in batches of 32.
+  vector (97.7% against 97.4% for best chunk; strict@5 agrees). For all turns it is best chunk, so fp32 was not run there.
+- **Vectors:** `cogscribe.embed`, CPU, 8 threads. int8 embeds every text alone; fp32 in batches of 32.
 
 ## Run it
 
@@ -76,6 +91,8 @@ uv run python bench/longmemeval/run.py selftest   # the metrics on made-up cases
 # measure again: results/<name>.json is rewritten; vectors are cached, so a stopped run continues
 uv run python bench/longmemeval/run.py run bm25 int8-user-one int8-user-chunks int8-all-one int8-all-chunks \
   --data longmemeval_s_cleaned.json --cache vectors.sqlite
+# fp32 needs its own process: one embedding model per process
+uv run python bench/longmemeval/run.py run fp32-user-one --data longmemeval_s_cleaned.json --cache vectors.sqlite
 ```
 
 `results/<configuration>.json` holds, per question, its id, type and the rank of each of its sessions; no session text.
@@ -83,5 +100,5 @@ uv run python bench/longmemeval/run.py run bm25 int8-user-one int8-user-chunks i
 ## Limits
 
 - Retrieval only: whether an answer comes out right is not measured.
-- Public chat data in English. engram's notes are short curated files, often in two languages.
+- Public chat data in English. Cogscribe's notes are short curated files, often in two languages.
 - No paired test between configurations is computed; the intervals are per row.

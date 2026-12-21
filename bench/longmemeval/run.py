@@ -1,11 +1,11 @@
-"""LongMemEval-S session retrieval with the embedding model engram uses, next to a plain BM25.
+"""LongMemEval-S session retrieval with the embedding model Cogscribe uses, next to a plain BM25.
 
     uv run python bench/longmemeval/run.py selftest
     uv run python bench/longmemeval/run.py tables                                    # README tables from results/
     uv run python bench/longmemeval/run.py speed --data D.json --cache C.sqlite      # projected hours
     uv run python bench/longmemeval/run.py run bm25 int8-user-one --data D.json --cache C.sqlite
 
-bge-m3 on raw sessions, not engram's shipped path. No language model is called.
+bge-m3 on raw sessions, not Cogscribe's shipped path. No language model is called.
 """
 from __future__ import annotations
 
@@ -153,10 +153,10 @@ def documents(q: dict, turns: str) -> tuple[list[str], list[str]]:
 
 
 class Vectors:
-    """One model per process, read-only use of engram.embed; every distinct text is embedded once and kept in SQLite."""
+    """One model per process, read-only use of cogscribe.embed; every distinct text is embedded once and kept in SQLite."""
 
     def __init__(self, model: str, cache: Path):
-        from engram import embed  # first: it sets the telemetry opt-outs
+        from cogscribe import embed  # first: it sets the telemetry opt-outs
 
         chosen = next(m for m in embed.MODELS if m.name == model)
         import onnxruntime as ort
@@ -165,7 +165,7 @@ class Vectors:
         # ponytail: private hook - active() prefers a cached fp32 and has no public switch to int8
         embed._chosen[""] = chosen
         if embed.active() != chosen or not embed._cached(chosen):
-            sys.exit(f"{model} is not the active, cached model (is ENGRAM_EMBED_REPO set?)")
+            sys.exit(f"{model} is not the active, cached model (is COGSCRIBE_EMBED_REPO set?)")
         session = ort.InferenceSession
 
         def capped(path, **kw):
@@ -257,6 +257,7 @@ def run(name: str, data: list[dict], cache: Path) -> None:
     v = Vectors(model, cache) if model else None
     if v:
         texts = [t for q in data for t in (q["question"], *units(v, q, turns, chunked)[1])]
+        print(f"{name}: {len(v.missing(texts))} texts not in the cache", flush=True)
         v.embed(texts, name)
     rows = []
     for q in data:
@@ -316,9 +317,9 @@ def main() -> None:
         if len(models) != 1 or None in models:
             ap.error("speed measures the configurations of one embedding model per process")
         return speed(data, a.cache, models.pop(), a.configs)
+    if len({CONFIGS[c][1] for c in a.configs} - {None}) > 1:
+        ap.error("one embedding model per process")
     for name in a.configs:
-        if len({CONFIGS[c][1] for c in a.configs} - {None}) > 1:
-            ap.error("one embedding model per process")
         run(name, data, a.cache)
 
 
