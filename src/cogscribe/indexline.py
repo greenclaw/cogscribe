@@ -14,6 +14,7 @@ from urllib.parse import unquote
 
 from cogscribe import core, journal
 from cogscribe.curate import STORE_LOCK_WAIT_S, CurateError, _note_path
+from cogscribe.state import state_dir
 from cogscribe.sweep import INDEX_LINK
 
 
@@ -82,7 +83,7 @@ def index_line(d, rel: str, line: str | None = None) -> str:
             raise IndexLineError(why)
     with journal.store_lock(d, STORE_LOCK_WAIT_S) as held:  # never interleaves with a journal or curate commit
         if not held:
-            raise TimeoutError(f"the store lock {d / journal.STORE_LOCK} is held (a journal or curate commit) "
+            raise TimeoutError(f"the store lock {state_dir(d) / journal.STORE_LOCK} is held (a journal or curate commit) "
                                f"after {STORE_LOCK_WAIT_S:g} s — nothing written, re-run")
         try:
             text = index.read_bytes().decode("utf-8") if index.exists() else ""  # no newline translation

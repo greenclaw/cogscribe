@@ -133,10 +133,11 @@ def _near_miss_links(path: Path, text: str, store: Path, before: str | None = No
         note_header,
         read_header,
     )
+    from cogscribe.state import DIRS
 
     me = path.resolve()
     notes = [(p, *read_header(p)) for p in store.rglob("*.md")
-             if p.name != INDEX_FILE and ".cogscribe" not in p.relative_to(store).parts and p.resolve() != me]
+             if p.name != INDEX_FILE and DIRS.isdisjoint(p.relative_to(store).parts) and p.resolve() != me]
     idx = link_index([*notes, (path, *note_header(text, path))])
     found = link_near_misses(text, idx)
     old = {t for t, _ in link_near_misses(before.replace("\r\n", "\n"), idx)} if before else set()
@@ -195,8 +196,9 @@ def _auto_off(mem_dir) -> None:
     try:
         from cogscribe.auto import ERROR_FILE
         from cogscribe.journal import read_error
+        from cogscribe.state import state_dir
 
-        if why := read_error(Path(mem_dir) / ERROR_FILE):
+        if why := read_error(state_dir(mem_dir) / ERROR_FILE):
             print(f"cogscribe: auto-curation is OFF - {why}")
     except Exception:  # noqa: BLE001 — an extra line, never the hook's failure
         pass
@@ -208,8 +210,9 @@ def _index_error(mem_dir) -> str | None:
     failure must show once. The paths are store.ERROR_FILE and BUILD_FILE (not imported: numpy). Never raises."""
     try:
         from cogscribe.journal import read_error
+        from cogscribe.state import state_dir
 
-        d = Path(mem_dir) / ".cogscribe"
+        d = state_dir(mem_dir)
         if why := read_error(d / "index-error"):
             return why
         pid = int((d / "index-build").read_text())
@@ -228,10 +231,11 @@ def check_note() -> int:
     Claude rewrites it). Never blocks on its own failure. Registered with an `if` path filter, so it
     only spawns for memory/ files."""
     import json
-    import os
     import sys
 
-    if os.environ.get("COGSCRIBE_DISABLE", "") not in ("", "0"):
+    from cogscribe.state import switched_on
+
+    if switched_on("DISABLE"):
         return 0
     try:
         data = json.load(sys.stdin)
@@ -327,7 +331,7 @@ def main(argv=None) -> int:
                     help="path to a memory/ dir of *.md notes (default: this project's Claude auto-memory store)")
     pi.add_argument("--resume", action="store_true",
                     help="embed only what is missing or changed (what the prompt hook starts detached when a build "
-                         "outlasts COGSCRIBE_HOOK_BUDGET_S, default 10); a failure is recorded in .cogscribe/index-error")
+                         "outlasts COGSCRIBE_HOOK_BUDGET_S, default 10); a failure is recorded in the store's .cogscribe/index-error")
 
     pr = sub.add_parser("recall", help="semantic recall over a memory dir")
     pr.add_argument("query")
@@ -389,7 +393,7 @@ def main(argv=None) -> int:
                          description="One automatic curation run: fix-links, then one headless `claude -p` with the "
                                      "cogscribe-curate skill over the settled unread text of the queued sessions, "
                                      "a long one in parts, one per run; a failure is recorded in "
-                                     ".cogscribe/auto-error, which `cogscribe hook` shows. Busy (another run holds a lock): "
+                                     "the store's .cogscribe/auto-error, which `cogscribe hook` shows. Busy (another run holds a lock): "
                                      "exit 0. COGSCRIBE_AUTO=0 stops only the Stop hook's spawn.",
                          epilog=knobs_help(), formatter_class=argparse.RawDescriptionHelpFormatter)
     pcu.add_argument("--dir", default=None, help="the memory/ dir to curate (default: auto-memory store)")
@@ -415,7 +419,9 @@ def main(argv=None) -> int:
     ambient = args.cmd == "hook" or (args.cmd == "pending" and args.pending_cmd == "add")
     payload, bad_payload = {}, None
     if ambient:
-        if os.environ.get("COGSCRIBE_DISABLE", "") not in ("", "0"):
+        from cogscribe.state import switched_on
+
+        if switched_on("DISABLE"):
             return 0
         import json
 
@@ -438,6 +444,7 @@ def main(argv=None) -> int:
         import sys
 
         from cogscribe.core import MemoryNoteError
+        from cogscribe.state import state_dir
         from cogscribe.store import build_index, resume_index
 
         if args.resume:
@@ -447,7 +454,7 @@ def main(argv=None) -> int:
         except (FileNotFoundError, ValueError, MemoryNoteError) as e:  # missing dir / bad env knob → clean error, not traceback
             print(f"cogscribe index: {e}", file=sys.stderr)
             return 1
-        print(f"indexed {n} notes → {Path(args.dir) / '.cogscribe'}")
+        print(f"indexed {n} notes → {state_dir(args.dir)}")
     elif args.cmd == "recall":
         import sys
 
@@ -547,7 +554,7 @@ def main(argv=None) -> int:
         if args.pending_cmd == "add":
             # Stop-hook semantics (like `hook`): any failure → warn on stderr, exit 0, never block
             # the auto curator's own session: no enqueue, no trigger ("0" is off, as for COGSCRIBE_DISABLE)
-            curator = os.environ.get("COGSCRIBE_CURATOR", "") not in ("", "0")
+            curator = switched_on("CURATOR")
             data = payload
             try:
                 if bad_payload:

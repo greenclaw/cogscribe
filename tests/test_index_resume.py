@@ -15,6 +15,7 @@ import pytest
 
 from cogscribe import store
 from cogscribe.cli import main
+from cogscribe.state import state_dir
 
 PROMPT = "a long enough prompt here"
 
@@ -219,7 +220,7 @@ def test_the_detached_process_really_finishes_the_index(tmp_path):
     while store._is_stale(mem) and time.monotonic() < end:
         time.sleep(0.05)
     assert_complete(mem, 2)
-    assert not os.path.exists(mem / store.ERROR_FILE)
+    assert not os.path.exists(state_dir(mem) / store.ERROR_FILE)
 
 
 def test_a_model_that_loads_past_the_budget_still_hands_over_and_exits_zero(tmp_path):
@@ -252,9 +253,9 @@ def test_a_killed_background_build_shows_on_the_next_prompt(tmp_path, monkeypatc
     assert line not in hook(monkeypatch, capsys, mem, "hi")  # its pid (here: ours) is alive
     dead = subprocess.Popen(["true"])
     dead.wait()
-    (mem / store.BUILD_FILE).write_text(str(dead.pid))
+    (state_dir(mem) / store.BUILD_FILE).write_text(str(dead.pid))
     assert line in hook(monkeypatch, capsys, mem, "hi") and line not in hook(monkeypatch, capsys, mem, "hi")
-    (mem / store.BUILD_FILE).write_text(str(dead.pid))
+    (state_dir(mem) / store.BUILD_FILE).write_text(str(dead.pid))
     assert store.resume_index(mem) == 0 and line not in hook(monkeypatch, capsys, mem, "hi")
 
 
@@ -336,7 +337,7 @@ def test_an_error_that_cannot_be_written_leaves_the_pid_to_tell(tmp_path, monkey
     dead = subprocess.Popen(["true"])
     dead.wait()
     (mem / ".cogscribe").mkdir()
-    (mem / store.BUILD_FILE).write_text(str(dead.pid))
+    (state_dir(mem) / store.BUILD_FILE).write_text(str(dead.pid))
     Fake.fail_after = 0
     monkeypatch.setattr(store.journal, "record_error", lambda f, *a: f.write_text(""))  # what ENOSPC leaves
     assert main(["index", "--resume", "--dir", str(mem)]) == 1

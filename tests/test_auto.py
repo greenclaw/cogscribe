@@ -13,6 +13,7 @@ from autokit import NOTE, err, hook_out, queue, stop
 
 from cogscribe import auto, journal, pending
 from cogscribe.cli import main
+from cogscribe.state import state_dir
 
 # --- the run -------------------------------------------------------------------------------------------------------
 
@@ -54,8 +55,8 @@ def test_idle_sessions_one_call_oldest_first_within_the_batch_cap(env, monkeypat
     # a decision drafted elsewhere and pasted as the whole message has no words around it
     assert "A message that is only a paste is the owner's own message, unless" in prompt
     assert set(pending.load(env.mem)) == {"s-new", "s-live"}
-    assert err(env) is None and (env.mem / auto.LAST_FILE).exists()
-    log = (env.mem / auto.LOG_FILE).read_text()
+    assert err(env) is None and (state_dir(env.mem) / auto.LAST_FILE).exists()
+    log = (state_dir(env.mem) / auto.LOG_FILE).read_text()
     assert "selected 2: s-old s-mid" in log and "a warning line before the JSON" in log
     assert "curated 2 session(s)" in capsys.readouterr().out
 
@@ -97,7 +98,7 @@ def test_a_held_lock_is_busy_exit_zero_and_no_error(env, which, capsys):
         assert held
         assert auto.run(env.mem) == 0
     assert capsys.readouterr().out == "busy\n"
-    assert env.calls() == [] and err(env) is None and not (env.mem / auto.LAST_FILE).exists()
+    assert env.calls() == [] and err(env) is None and not (state_dir(env.mem) / auto.LAST_FILE).exists()
 
 
 @pytest.mark.parametrize("mode,reason,counted", [
@@ -129,7 +130,7 @@ def test_a_relative_dir_reaches_the_curator_absolute(env, monkeypatch, spawns):
     assert auto.run(Path("mem")) == 0  # the curator runs in a temp dir: a relative --dir would point nowhere
     assert pending.load(env.mem) == {} and f"--dir {env.mem.resolve()}" in env.calls()[0]["prompt"]
     queue(env, "s2")
-    (env.mem / auto.LAST_FILE).unlink()
+    (state_dir(env.mem) / auto.LAST_FILE).unlink()
     stop(monkeypatch, Path("mem"))
     assert spawns[0][0][-1] == str(env.mem.resolve())
 
@@ -199,7 +200,7 @@ def test_the_cause_survives_the_cut_with_five_uuid_ids(env, monkeypatch):
     assert auto.run(env.mem) == 1
     e = err(env)  # parts given up are lost text: each is named, with its range
     assert len(e) <= 301 and "E" * 60 in e and all(re.search(rf"{i[:8]}\S* bytes 0-\d+", e) for i in ids), e
-    log = (env.mem / auto.LOG_FILE).read_text()
+    log = (state_dir(env.mem) / auto.LOG_FILE).read_text()
     assert f"not cleared: {' '.join(ids)}" in log
     assert re.search("gave up on " + " ".join(rf"{i} bytes 0-\d+" for i in ids), log)
 
@@ -259,7 +260,7 @@ def test_an_unreadable_transcript_is_kept_named_and_the_rest_curated(env, unread
     assert "s-ok" not in pending.load(env.mem) and "s-locked" in pending.load(env.mem)
     assert " unreadable: s-locked: PermissionError" in err(env)
     assert len(env.calls()) == 1
-    (env.mem / auto.LAST_FILE).unlink()
+    (state_dir(env.mem) / auto.LAST_FILE).unlink()
     queue(env, "s-ok2")
     assert stop(monkeypatch, env.mem) == 0 and len(spawns) == 1  # the trigger skips the entry, never fails on it
 
@@ -310,7 +311,7 @@ def test_fix_links_runs_before_claude(env):
     queue(env, "s1")
     assert auto.run(env.mem) == 0
     assert "[[a]]" in (env.mem / "b.md").read_text()
-    assert "fix-links: fixed 1 link(s) in 1 note(s)" in (env.mem / auto.LOG_FILE).read_text()
+    assert "fix-links: fixed 1 link(s) in 1 note(s)" in (state_dir(env.mem) / auto.LOG_FILE).read_text()
 
 
 def test_claude_missing_from_path_is_recorded(env, monkeypatch, capsys):
@@ -345,7 +346,7 @@ def test_missing_transcript_and_over_age_entries_are_dropped(env):
     queue(env, "fresh", idle_s=5)
     assert auto.run(env.mem) == 0
     assert set(pending.load(env.mem)) == {"fresh"} and env.calls() == []
-    log = (env.mem / auto.LOG_FILE).read_text()
+    log = (state_dir(env.mem) / auto.LOG_FILE).read_text()
     assert "dropped 1 queued session(s): a missing transcript" in log
     assert "dropped 1 queued session(s): queued over COGSCRIBE_AUTO_MAX_AGE_S ago" in log
 
@@ -354,7 +355,7 @@ def test_log_is_trimmed(env, monkeypatch):
     monkeypatch.setattr(auto, "LOG_MAX", 300)
     for _ in range(5):
         auto.run(env.mem)
-    log = (env.mem / auto.LOG_FILE).read_text()
+    log = (state_dir(env.mem) / auto.LOG_FILE).read_text()
     assert len(log) <= 300 and log.startswith("== ")
 
 
@@ -396,7 +397,7 @@ def test_stop_does_not_spawn_for_dropped_entries(env, monkeypatch, spawns):
 
 def test_stop_respects_the_interval(env, monkeypatch, spawns):
     queue(env, "s1")
-    last = env.mem / auto.LAST_FILE
+    last = state_dir(env.mem) / auto.LAST_FILE
     last.parent.mkdir(exist_ok=True)
     last.write_text("x")
     stop(monkeypatch, env.mem)

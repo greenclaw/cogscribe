@@ -50,6 +50,9 @@ def ok(*cmd, **kw):
 
 
 def commit(ref):
+    if sh("git", "-C", REPO, "cat-file", "-e", f"{ref}:src/engram/cli.py").returncode:
+        sys.exit(f"{ref} holds no src/engram: this benchmark measures engram, the tool before its rename to Cogscribe "
+                 "(2026-12-21); pass --engram with an earlier commit")
     return ok("git", "-C", REPO, "rev-parse", "--short=7", ref)
 
 

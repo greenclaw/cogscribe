@@ -7,6 +7,7 @@ import pytest
 from cogscribe import embed
 from cogscribe.cli import main
 from cogscribe.embed import model_available
+from cogscribe.state import state_dir
 from cogscribe.store import build_index
 
 
@@ -155,8 +156,8 @@ def test_auto_and_journal_off_lines_both_print(tmp_path, monkeypatch, capsys):
     from cogscribe import auto, journal
 
     (tmp_path / ".cogscribe").mkdir()
-    (tmp_path / journal.ERROR_FILE).write_text("RuntimeError: git add failed\n")
-    (tmp_path / auto.ERROR_FILE).write_text("2026-12-17T10:00:00Z exit 1:\n  boom\n")
+    (state_dir(tmp_path) / journal.ERROR_FILE).write_text("RuntimeError: git add failed\n")
+    (state_dir(tmp_path) / auto.ERROR_FILE).write_text("2026-12-17T10:00:00Z exit 1:\n  boom\n")
     rc, out = _run(monkeypatch, capsys, {"prompt": "/retro"}, tmp_path)  # a skipped prompt shows them too
     assert rc == 0 and out == ("cogscribe: journal is OFF - RuntimeError: git add failed\n"
                                "cogscribe: auto-curation is OFF - 2026-12-17T10:00:00Z exit 1: boom\n")

@@ -12,6 +12,7 @@ import pytest
 
 from cogscribe import auto, pending
 from cogscribe.cli import main
+from cogscribe.state import state_dir
 
 NOTE = "---\nname: n\ndescription: d\ntype: project\n---\nbody\n"
 
@@ -111,7 +112,7 @@ def queue(env, sid, idle_s=7200, queued_s=60, text=None, records=None):
 
 
 def err(env):
-    f = env.mem / auto.ERROR_FILE
+    f = state_dir(env.mem) / auto.ERROR_FILE
     return f.read_text() if f.exists() else None
 
 

@@ -391,7 +391,7 @@ html:not(.js) .step{padding-block:22px}
             <div class="kind">[gotcha]</div>
             <div class="face">
               <div class="txt"><b class="ttl">tests-run-on-real-postgres</b><p>Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...</p></div>
-              <span class="stamp s-com">COMMITTED<br>f634084</span><i class="hole"></i>
+              <span class="stamp s-com">COMMITTED<br>fb35083</span><i class="hole"></i>
             </div>
           </div>
           <svg viewBox="0 0 800 560" data-draw="drawerFront"></svg>
@@ -463,7 +463,7 @@ html:not(.js) .step{padding-block:22px}
                 <p class="txt raw">No, not SQLite. We tried it: SQLite ignores SELECT ... FOR UPDATE, so the tests stayed green while two checkouts sold the same last item. Tests run on real Postgres.</p>
                 <div class="txt note"><b class="ttl">tests-run-on-real-postgres</b><p>Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...</p><p class="rej">Rejected (2026-12-18): switching the test settings to in-memory SQLite - SQLite ignores `SELECT ... FOR UPDATE`, ...</p></div>
                 <i class="hole"></i>
-                <span class="stamp s-com">COMMITTED<br>f634084</span><span class="stamp s-add">ADD</span><span class="stamp s-inv">INVALIDATED</span>
+                <span class="stamp s-com">COMMITTED<br>fb35083</span><span class="stamp s-add">ADD</span><span class="stamp s-inv">INVALIDATED</span>
               </div>
             </div>
             <div class="card newcard">
@@ -495,7 +495,7 @@ html:not(.js) .step{padding-block:22px}
             <p class="say">The Stop hook queues the transcript for later and commits the notes that changed. This step uses no model.</p>
             <div class="out"><pre><span class="cmd">$ cogscribe pending list</span>
 <mark>"7d3f0b1e-52c4-4a8e-9b60-2f1c8ad4e713"</mark>: { "transcript_path": ".../7d3f0b1e-52c4-4a8e-9b60-2f1c8ad4e713.jsonl" }</pre><pre><span class="cmd">$ git log -1 --oneline --stat</span>
-6737498 cogscribe: journal 7d3f0b1e (1 files)
+1117444 cogscribe: journal 7d3f0b1e (1 files)
  payment-webhooks-replay.md | 2 +-</pre></div>
           </div></article>
           <article class="step"><div class="body">
@@ -510,7 +510,7 @@ html:not(.js) .step{padding-block:22px}
 +++ b/tests-run-on-real-postgres.md
 <mark>+description: Tests need real Postgres (make <span class="nb">test-db</span>, port 5433), not SQLite; ...
 +Rejected (2026-12-18): switching the test settings to in-memory SQLite - SQLite ignores `SELECT ... FOR UPDATE`, ...</mark>
-committed f634084 in .../memory (undo: git -C .../memory revert f634084)</pre><p class="cap2">A change-set with a key in it is refused:</p><pre>cogscribe curate: ADD backup-bucket-access: backup-bucket-access.md: holds what looks like a secret (aws access key id); ...</pre></div>
+committed fb35083 in .../memory (undo: git -C .../memory revert fb35083)</pre><p class="cap2">A change-set with a key in it is refused:</p><pre>cogscribe curate: ADD backup-bucket-access: backup-bucket-access.md: holds what looks like a secret (aws access key id); ...</pre></div>
           </div></article>
           <article class="step"><div class="body">
             <h3>Weeks later, you ask</h3>
@@ -521,7 +521,7 @@ committed f634084 in .../memory (undo: git -C .../memory revert f634084)</pre><p
           <article class="step"><div class="body">
             <h3>The fact changes</h3>
             <p class="say">Checkout no longer takes row locks, so you move the tests to SQLite. The curator adds a new note and marks the old one invalidated. The old file stays in git, and recall stops showing it.</p>
-            <div class="out"><pre>ad6171c cogscribe: curate (ADD, INVALIDATE)
+            <div class="out"><pre>48399a5 cogscribe: curate (ADD, INVALIDATE)
 <mark>--- a/tests-run-on-real-postgres.md
 +invalidated_by: tests-run-on-in-memory-sqlite</mark></pre><pre><span class="cmd">same prompt: old note gone. MEMORY.md now has:</span>
 - [Tests run on in-memory SQLite](tests-run-on-in-memory-sqlite.md): `uv run pytest`, no server; no more Postgres</pre></div>
@@ -536,7 +536,7 @@ committed f634084 in .../memory (undo: git -C .../memory revert f634084)</pre><p
   <div class="wrap">
     <div class="disk-intro">
       <h2 id="disk-t">A folder you can open</h2>
-      <p>Each note is a markdown file with a short header. You can read, edit and grep it without Cogscribe. The search index is rebuilt from these files.</p>
+      <p>Each note is a markdown file with a short header. You can read, edit and grep it without Cogscribe. The index is rebuilt from these files.</p>
     </div>
     <div class="disk-grid">
       <div class="files"><span class="root">memory/</span>
@@ -630,7 +630,7 @@ const catalogue = [
   () => [enamel(201, 60, 196, 'Stop hook', 'queue, journal commit') + sheet(112, 138, 3, 'card-3') + sheet(84, 156, -4, 'card-2'),
     plate(44, 384, 512, 134) + R(44, 384, 512, 13, 'br') + rivets(62, 538, 410, 9) + rivets(62, 538, 505, 9)
     + R(88, 432, 176, 48, 'br', O()) + R(94, 438, 164, 36, 'dial', O(2)) + T(176, 463, 'pending', 23) + G(330, 428, R(4, 5, 176, 62, 'deep', N, 4) + R(0, 0, 176, 62, 'card', O(2.5), 4) + T(12, 18, 'journal', 14, 'ink', 'start'))
-    + '<g class="journal">' + inked(392, 458, 104, '6737498', -2).replace('font-size="21"', 'font-size="18"').replace('height="36"', 'height="30"').replace('y="26"', 'y="21"') + '</g>' + bench()],
+    + '<g class="journal">' + inked(392, 458, 104, '1117444', -2).replace('font-size="21"', 'font-size="18"').replace('height="36"', 'height="30"').replace('y="26"', 'y="21"') + '</g>' + bench()],
   /* 3 the curator writes the note; UPDATE and NOOP cards lie behind */
   () => [enamel(206, 34, 190, 'curator', 'headless Claude run') + mini(98, 116, -2, 204, 170, 'order-export-', 'is-streamed', inked(58, 55, 112, 'UPDATE', 3)) + mini(300, 110, 2, 204, 170, 'money-in-', 'integer-cents', inked(52, 54, 86, 'NOOP', 3)) + plate(40, 496, 520, 24),
     plate(40, 508, 520, 44) + ['ADD', 'UPDATE', 'INVALIDATE', 'NOOP'].map((s, i) => { const x = [62, 156, 270, 416][i], w = [82, 102, 134, 88][i]; return R(x, 517, w, 26, i ? 'iron-lo' : 'acc', O(2.5), 5) + T(x + w / 2, 536, s, 16, i ? 'lit' : 'on'); }).join('')],

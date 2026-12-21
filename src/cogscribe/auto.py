@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from cogscribe import journal, pending, transcript
+from cogscribe.state import state_dir
 
 # The knobs (env, read at use): name -> (default, meaning). The one place the defaults live; --help lists them.
 KNOBS = {
@@ -45,12 +46,13 @@ KNOBS = {
     "COGSCRIBE_CURATOR_MODEL": ("sonnet", "claude --model of the curator"),
 }
 GIVE_UP = 2  # a part the curator failed to clear this many times is skipped
-ERROR_FILE = ".cogscribe/auto-error"  # the last run's failure; removed by a later successful run
-LAST_FILE = ".cogscribe/auto-last"  # UTC start time of the last run; its mtime paces the trigger
-LOG_FILE = ".cogscribe/auto.log"
+# in the state directory (state.py):
+ERROR_FILE = "auto-error"  # the last run's failure; removed by a later successful run
+LAST_FILE = "auto-last"  # UTC start time of the last run; its mtime paces the trigger
+LOG_FILE = "auto.log"
 LOG_TAIL = 20_000  # bytes of Claude's output kept per run
 LOG_MAX = 200_000  # the log is trimmed to its last this many bytes
-STORE_LOCK = ".cogscribe/auto.lock"
+STORE_LOCK = "auto.lock"  # in the state directory
 MACHINE_LOCK = "~/.cache/cogscribe/auto.lock"
 DRAIN_S = 10  # after a kill, read the curator's pipes this long at most (an orphan in its own session keeps them open)
 # the owner's session identity must not reach the curator: agent-deck's hook-handler would report the curator's
@@ -191,13 +193,13 @@ def maybe_spawn(mem_dir, session_id) -> str:
     stopped included, by the same rule: `session_id` changes nothing) is ready to read or is unreadable (the run
     records it), the last run is older than COGSCRIBE_AUTO_INTERVAL_S and no run holds a lock.
     Returns what it did. Never raises; a failure is recorded in ERROR_FILE (and stderr)."""
-    if os.environ.get("COGSCRIBE_AUTO", "") == "0":
+    if "0" in (os.environ.get("COGSCRIBE_AUTO"), os.environ.get("ENGRAM_AUTO")):  # the old name still switches it off
         return "off"
     d = Path(mem_dir)
     try:
         d = d.resolve()  # the run's cwd is this one, but keep the command self-contained
         try:
-            if time.time() - (d / LAST_FILE).stat().st_mtime < knob("COGSCRIBE_AUTO_INTERVAL_S"):
+            if time.time() - (state_dir(d) / LAST_FILE).stat().st_mtime < knob("COGSCRIBE_AUTO_INTERVAL_S"):
                 return "recent"
         except FileNotFoundError:
             pass
@@ -212,7 +214,7 @@ def maybe_spawn(mem_dir, session_id) -> str:
                          stderr=subprocess.DEVNULL, close_fds=True)
         return "spawned"
     except Exception as e:  # noqa: BLE001 — a Stop hook never raises; the failure shows on the next prompt
-        journal.record_error(d / ERROR_FILE, f"{journal.utc_now()} spawn: {_one_line(e)}"[:300], "auto")
+        journal.record_error(state_dir(d) / ERROR_FILE, f"{journal.utc_now()} spawn: {_one_line(e)}"[:300], "auto")
         return "error"
 
 
@@ -333,7 +335,7 @@ def run(mem_dir) -> int:
             if not (mine and machine):
                 print("busy")
                 return 0
-            (d / LAST_FILE).write_text(started + "\n", encoding="utf-8")
+            (state_dir(d) / LAST_FILE).write_text(started + "\n", encoding="utf-8")
             try:
                 ok = _run_locked(d, log, bad)
             finally:
@@ -343,7 +345,7 @@ def run(mem_dir) -> int:
         if bad and reason != NOT_JSON:
             lists.append(("passed unread:", bad))
         line = f"{journal.utc_now()} {reason}: {_message(reason, ' '.join(str(e).split()), lists)}"
-        journal.record_error(d / ERROR_FILE, line, "curate auto")
+        journal.record_error(state_dir(d) / ERROR_FILE, line, "curate auto")
         if isinstance(e, (KeyboardInterrupt, SystemExit)):
             raise
         return 1
@@ -351,7 +353,7 @@ def run(mem_dir) -> int:
         for s, h in old.items():
             signal.signal(s, h)
     if ok:
-        (d / ERROR_FILE).unlink(missing_ok=True)
+        (state_dir(d) / ERROR_FILE).unlink(missing_ok=True)
     return 0
 
 
@@ -581,7 +583,7 @@ def _ids(ids: list[str], shown: int, short: bool) -> str:
 
 
 def _log(d: Path, started: str, lines: list[str]) -> None:
-    f = d / LOG_FILE
+    f = state_dir(d) / LOG_FILE
     with f.open("a", encoding="utf-8") as fh:
         fh.write(f"== {started} " + "\n".join(lines) + "\n")
     if f.stat().st_size > LOG_MAX:

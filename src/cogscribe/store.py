@@ -25,8 +25,8 @@ import numpy as np
 from cogscribe import journal, rejections
 from cogscribe.core import INDEX_FILE, note_importance, parse_note, recency_decay, score
 from cogscribe.embed import Embedder, model_key
+from cogscribe.state import DIRS, state_dir
 
-INDEX_DIR = ".cogscribe"
 BODY_HEAD = 500  # chars of body embedded alongside the description
 # Index layout version + the rejection-marker regex digest, stamped on every meta.json row: an index from
 # older code or another regex is stale, so it rebuilds once (vector reuse embeds only the new rows).
@@ -35,8 +35,8 @@ INDEX_STAMP = f"4:{rejections.REGEX_SHA}"  # 4: note rows carry `retires`
 PARTIAL = f"{INDEX_STAMP}:partial"  # the stamp of an unfinished build's rows: reusable, and always stale
 BATCH = 4  # texts embedded between two saves: what a killed build loses, and how far a budget can overrun
 # (4 texts of the maximum length take ~1.7 s on a loaded laptop; batches of 8 are only ~5% faster per note)
-ERROR_FILE = ".cogscribe/index-error"  # the last detached build's failure; removed by the next complete build
-BUILD_FILE = ".cogscribe/index-build"  # the detached build's pid, until it ends by itself; a dead pid = it was killed
+ERROR_FILE = "index-error"  # in the state directory: the last detached build's failure; removed by the next complete build
+BUILD_FILE = "index-build"  # in the state directory: the detached build's pid, until it ends by itself; a dead pid = it was killed
 HOOK_BUDGET = "10"  # seconds; Claude Code cancels a UserPromptSubmit hook at 30 s and discards its output
 
 # Abstention floor on RAW cosine: drop hits below it so an unrelated query returns nothing rather than
@@ -75,16 +75,16 @@ class Hit:
 
 
 def _paths(mem_dir: Path) -> tuple[Path, Path, Path]:
-    d = Path(mem_dir) / INDEX_DIR
+    d = state_dir(mem_dir)
     return d, d / "index.npy", d / "meta.json"
 
 
 def _iter_notes(mem_dir: Path):
     """Recursive: real stores nest notes (e.g. learnings/). Skip the MEMORY.md index at any level and
-    anything under the rebuildable `.cogscribe/` index dir."""
+    anything under the state directory."""
     mem_dir = Path(mem_dir)
     for p in sorted(mem_dir.rglob("*.md")):
-        if p.name == INDEX_FILE or INDEX_DIR in p.relative_to(mem_dir).parts:
+        if p.name == INDEX_FILE or not DIRS.isdisjoint(p.relative_to(mem_dir).parts):
             continue
         yield p
 
@@ -106,7 +106,7 @@ def _lock(mem_dir: Path, deadline: float | None = None):
     """Exclusive flock serializing rebuilds — two concurrent first-recall rebuilds would otherwise
     each load the (heavy) model and race their writes. Yields True once held; with a `deadline`
     (time.monotonic), False when another process still holds it then. POSIX-only (fcntl); Windows isn't a target."""
-    d = Path(mem_dir) / INDEX_DIR
+    d = state_dir(mem_dir)
     d.mkdir(parents=True, exist_ok=True)
     with open(d / ".lock", "w") as f:  # closing it releases the flock
         while True:
@@ -139,7 +139,7 @@ def _ensure_fresh(mem_dir: Path, deadline: float | None = None) -> bool:
     if not _is_stale(mem_dir):
         _clear_error(mem_dir)
         return True
-    if not mem_dir.is_dir():  # before _lock — it mkdirs .cogscribe (would ghost-create the store)
+    if not mem_dir.is_dir():  # before _lock — it makes the state directory (would ghost-create the store)
         raise FileNotFoundError(f"memory dir does not exist: {mem_dir}")
     with _lock(mem_dir, deadline) as held:
         if not held:
@@ -154,7 +154,7 @@ def _ensure_fresh(mem_dir: Path, deadline: float | None = None) -> bool:
 def _clear_error(mem_dir: Path) -> None:
     """The index matches the store: whatever failed before is over (the hook reads the error before recall)."""
     with contextlib.suppress(OSError):
-        (Path(mem_dir) / ERROR_FILE).unlink(missing_ok=True)
+        (state_dir(mem_dir) / ERROR_FILE).unlink(missing_ok=True)
 
 
 def _spawn_finish(mem_dir: Path) -> None:
@@ -165,14 +165,14 @@ def _spawn_finish(mem_dir: Path) -> None:
         p = subprocess.Popen([sys.executable, "-P", "-m", "cogscribe.cli", "index", "--resume", "--dir", d],
                              start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, close_fds=True)
-        (Path(mem_dir) / BUILD_FILE).write_text(str(p.pid), encoding="utf-8")
+        (state_dir(mem_dir) / BUILD_FILE).write_text(str(p.pid), encoding="utf-8")
     except Exception as e:  # noqa: BLE001 — the hook still prints its hits; the failure shows on the next prompt
         _record_failure(mem_dir, "spawn: ", e)
 
 
 def _record_failure(mem_dir: Path, what: str, e: BaseException) -> None:
     line = f"{journal.utc_now()} {what}{type(e).__name__}: {' '.join(str(e).split())}"[:300]
-    journal.record_error(Path(mem_dir) / ERROR_FILE, line, "index")
+    journal.record_error(state_dir(mem_dir) / ERROR_FILE, line, "index")
 
 
 def resume_index(mem_dir) -> int:
@@ -182,13 +182,13 @@ def resume_index(mem_dir) -> int:
     mem_dir = Path(mem_dir)
     try:
         _ensure_fresh(mem_dir)
-        (mem_dir / BUILD_FILE).unlink(missing_ok=True)
+        (state_dir(mem_dir) / BUILD_FILE).unlink(missing_ok=True)
         return 0
     except BaseException as e:  # a Rust panic from the embedder is a BaseException
-        if mem_dir.is_dir():  # a missing store gets no ghost .cogscribe/
+        if mem_dir.is_dir():  # a missing store gets no ghost state directory
             _record_failure(mem_dir, "", e)
-            if journal.read_error(mem_dir / ERROR_FILE):  # not written (a full disk): the dead pid still tells
-                (mem_dir / BUILD_FILE).unlink(missing_ok=True)
+            if journal.read_error(state_dir(mem_dir) / ERROR_FILE):  # not written (a full disk): the dead pid still tells
+                (state_dir(mem_dir) / BUILD_FILE).unlink(missing_ok=True)
         else:
             print(f"cogscribe index: {e}", file=sys.stderr)
         if isinstance(e, (KeyboardInterrupt, SystemExit)):
@@ -230,7 +230,7 @@ def _build(mem_dir: Path, reuse: bool = True, deadline: float | None = None) -> 
         rows_src.append((st, n, _embed_text(n), None))
         rows_src += [(st, n, f"{n.name}: {line}", line) for line in rejections.lines(n)]
     keys = [_text_key(t) for _, _, t, _ in rows_src]
-    (Path(mem_dir) / INDEX_DIR).mkdir(parents=True, exist_ok=True)
+    state_dir(mem_dir).mkdir(parents=True, exist_ok=True)
 
     # Incremental: embed only new/changed notes (a full ~300-note embed takes ~40 s).
     old = _old_vectors(mem_dir)

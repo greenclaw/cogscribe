@@ -20,6 +20,7 @@ from pathlib import Path
 import yaml
 
 from cogscribe import core, journal
+from cogscribe.state import state_dir
 
 
 class CurateError(Exception):
@@ -336,11 +337,11 @@ def _land(d: Path, edits, message: str, show, read=_read) -> bool:
         if not path.resolve().is_relative_to(d):
             raise CurateError(f"{path.name} resolves outside the memory dir — nothing written")
     rel = [str(p.resolve().relative_to(d)) for p, _, _ in edits]
-    _refuse_nested(d)  # read-only refusals first: a refused store gets no .cogscribe/git.lock either
+    _refuse_nested(d)  # read-only refusals first: a refused store gets no lock file either
     try:
         with journal.store_lock(d, STORE_LOCK_WAIT_S) as held:  # no journal commit interleaves from here to the end
             if not held:
-                raise CurateError(f"store busy: {journal.STORE_LOCK} held by another cogscribe git write for "
+                raise CurateError(f"store busy: {state_dir(d) / journal.STORE_LOCK} held by another cogscribe git write for "
                                   f"{STORE_LOCK_WAIT_S:g} s — nothing written, re-run curate")
             return _apply_locked(d, edits, rel, message, show, read)
     except journal.StoreLockError as e:  # raised on entry only: nothing ran

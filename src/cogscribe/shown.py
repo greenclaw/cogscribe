@@ -5,7 +5,7 @@ hook's output as an attachment, and a cancelled prompt, a rewind or a compaction
 counts as shown when its attachment is on the parentUuid chain of the last record, below the last compaction, and an
 assistant record follows it on that chain (a prompt cancelled before its answer still ends the chain on disk).
 
-`.cogscribe/shown/<session id>.json` carries that over to the next prompt, so only the new part is scanned:
+`shown/<session id>.json` in the state directory carries that over to the next prompt, so only the new part is scanned:
 {offset: the first byte to scan, head: the uuid of the record the chain must reach from there, lines: [sha256]}. The
 chain reaching another record means a rewind, and the lines are forgotten. Every doubt prints: a repeat is better than
 a lost note.
@@ -25,10 +25,12 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
+from cogscribe.state import state_dir
 from cogscribe.transcript import PASTED, READ_CAP
 
 HEADER = ("cogscribe semantic recall (background context; verify before asserting — read the full note at its path if it "
           "matters):")
+OLD_HEADER = HEADER.replace("cogscribe", "engram", 1)  # what a session from before the rename has in its context
 # how a prompt starts that no person or agent wrote as a request; COGSCRIBE_SKIP_PREFIXES (one per line) adds more
 NOTICES = ("<task-notification>", "[SYSTEM NOTIFICATION", "[INBOX]", "[horde watch]", "<bash-input>", "<bash-stdout>",
            "<local-command-stdout>")
@@ -63,7 +65,7 @@ def _warn(what: str, e: Exception) -> None:
 def _file(mem_dir, payload: dict) -> Path | None:
     sid = payload.get("session_id")
     ok = isinstance(sid, str) and SESSION.fullmatch(sid) and isinstance(payload.get("transcript_path"), str)
-    return Path(mem_dir) / ".cogscribe/shown" / f"{sid}.json" if ok else None
+    return state_dir(mem_dir) / "shown" / f"{sid}.json" if ok else None
 
 
 def _load(f: Path) -> State | None:
@@ -150,7 +152,7 @@ def _scan(path: str, old: State | None) -> State:
             commit = State(end, uuid, frozenset())
         if compacted:
             break
-        if commit and b"cogscribe semantic recall (" in line:
+        if commit and b" semantic recall (" in line:
             lines.update(_printed(_record(line)))
         uuid = parent
     if leaf is None:  # nothing new
@@ -194,4 +196,4 @@ def _printed(r: dict) -> set[str]:
     a = r.get("attachment")
     if not isinstance(a, dict) or a.get("hookEvent") != "UserPromptSubmit" or not isinstance(a.get("content"), str):
         return set()
-    return {digest(ln) for ln in a["content"].partition(HEADER)[2].split("\n") if ln.startswith("- ")}
+    return {digest(ln) for ln in a["content"].replace(OLD_HEADER, HEADER).partition(HEADER)[2].split("\n") if ln.startswith("- ")}

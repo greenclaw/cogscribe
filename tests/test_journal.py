@@ -9,6 +9,7 @@ import pytest
 
 from cogscribe import journal
 from cogscribe.cli import main
+from cogscribe.state import state_dir
 
 NOTE = "---\nname: n\ndescription: d\ntype: project\n---\nbody\n"
 
@@ -211,7 +212,7 @@ def test_unwritable_git_raises_not_busy(mem, readonly_git):
 def test_failure_is_recorded_shown_once_and_cleared_by_a_good_commit(mem, monkeypatch, capsys, readonly_git):
     (mem / "b.md").write_text(NOTE)
     assert stop(monkeypatch, mem) == 0
-    err = mem / journal.ERROR_FILE
+    err = state_dir(mem) / journal.ERROR_FILE
     assert err.read_text().startswith("RuntimeError: git add failed: ") and err.read_text().count("\n") == 1
     for prompt in ("hi", "/retro now", "where do we deploy the application?"):  # every run, skipped ones too
         out = hook_out(monkeypatch, capsys, mem, prompt)
@@ -225,8 +226,8 @@ def test_failure_is_recorded_shown_once_and_cleared_by_a_good_commit(mem, monkey
 
 def test_clean_store_clears_a_recorded_failure(mem, monkeypatch):
     stop(monkeypatch, mem)
-    (mem / journal.ERROR_FILE).write_text("RuntimeError: old (2026-01-01T00:00:00Z)\n")
-    assert journal.stop(mem, "x") == "clean" and not (mem / journal.ERROR_FILE).exists()
+    (state_dir(mem) / journal.ERROR_FILE).write_text("RuntimeError: old (2026-01-01T00:00:00Z)\n")
+    assert journal.stop(mem, "x") == "clean" and not (state_dir(mem) / journal.ERROR_FILE).exists()
 
 
 def test_nested_line_wins_over_a_recorded_failure(tmp_path, monkeypatch, capsys):
@@ -234,7 +235,7 @@ def test_nested_line_wins_over_a_recorded_failure(tmp_path, monkeypatch, capsys)
     d = tmp_path / "memory"
     (d / ".cogscribe").mkdir(parents=True)
     (d / "a.md").write_text(NOTE)
-    (d / journal.ERROR_FILE).write_text("RuntimeError: x\n")
+    (state_dir(d) / journal.ERROR_FILE).write_text("RuntimeError: x\n")
     assert hook_out(monkeypatch, capsys, d) == f"cogscribe: journal is OFF - {d.resolve()} is inside repo {tmp_path.resolve()}\n"
 
 
@@ -267,8 +268,8 @@ def test_files_staged_by_someone_else_are_not_committed(mem, monkeypatch):
 def test_empty_store_clears_a_recorded_failure(tmp_path):
     d = tmp_path / "mem"
     (d / ".cogscribe").mkdir(parents=True)
-    (d / journal.ERROR_FILE).write_text("RuntimeError: old\n")
-    assert journal.stop(d, "x") == "empty" and not (d / journal.ERROR_FILE).exists()
+    (state_dir(d) / journal.ERROR_FILE).write_text("RuntimeError: old\n")
+    assert journal.stop(d, "x") == "empty" and not (state_dir(d) / journal.ERROR_FILE).exists()
 
 
 def test_identity_env_does_not_change_the_author(mem, monkeypatch):
@@ -294,7 +295,7 @@ def test_cogscribe_path_that_is_a_file_still_commits_and_reports_on_stderr(mem, 
 
 def test_unopenable_lock_file_still_commits_and_records_journal_error(mem, monkeypatch):
     (mem / ".cogscribe").mkdir()
-    lock = mem / journal.STORE_LOCK
+    lock = state_dir(mem) / journal.STORE_LOCK
     lock.write_text("")
     lock.chmod(0o000)
     try:
@@ -302,5 +303,5 @@ def test_unopenable_lock_file_still_commits_and_records_journal_error(mem, monke
     finally:
         lock.chmod(0o600)
     assert "cogscribe: journal abcdef12" in git(mem, "log", "-1", "--format=%s")
-    recorded = (mem / journal.ERROR_FILE).read_text()
+    recorded = (state_dir(mem) / journal.ERROR_FILE).read_text()
     assert "StoreLockError" in recorded and "ran without the store lock (result: committed):" in recorded

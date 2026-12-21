@@ -1,0 +1,258 @@
+"""The tool was called engram until 2026-12-21: what of the old name still works, and where the word may still stand."""
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from test_plugin import call  # noqa: F401 - the wrapper fixture
+from test_setup import _hook_settings, _setup, box  # noqa: F401 - the setup fixture
+from test_shown import Session, notes  # noqa: F401 - the transcript fixture
+
+from cogscribe import auto, journal, pending, shown, store, sweep
+from cogscribe.cli import main
+from cogscribe.state import state_dir
+
+ROOT = Path(__file__).parent.parent
+NOTE = "---\nname: a\ndescription: a note\ntype: project\n---\nbody\n"
+
+
+def stop(monkeypatch, mem, sid="s1"):
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"session_id": sid, "transcript_path": str(mem / "t.jsonl")})))
+    return main(["pending", "add", "--dir", str(mem)])
+
+
+# --- the state directory --------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("have, want", [((), ".cogscribe"), ((".engram",), ".engram"), ((".cogscribe",), ".cogscribe"),
+                                        ((".engram", ".cogscribe"), ".cogscribe")])
+def test_a_store_keeps_the_directory_it_has(tmp_path, have, want):
+    for d in have:
+        (tmp_path / d).mkdir()
+    assert state_dir(tmp_path) == tmp_path / want
+
+
+def test_an_engram_file_is_no_state_directory(tmp_path):
+    (tmp_path / ".engram").write_text("x")
+    assert state_dir(tmp_path).name == ".cogscribe"
+
+
+@pytest.mark.parametrize("old", [True, False])
+def test_every_writer_uses_the_one_directory(env, monkeypatch, capsys, old):  # noqa: F811
+    if old:
+        (env.mem / ".engram").mkdir()
+    monkeypatch.setattr(store, "Embedder", lambda: pytest.fail("no model here"))
+    t = env.tmp / "s1.jsonl"
+    t.write_text('{"type": "user", "timestamp": "2026-01-01T00:00:00Z", "message": {"role": "user", "content": "x"}}\n')
+    pending.add(env.mem, "s1", str(t))
+    assert journal.commit(env.mem, "s1") == "committed"
+    with pending.progress_update(env.mem) as at:
+        at["s1"] = {"offset": 1}
+    sweep.ack(env.mem, ["a" * 64])
+    shown.save(env.mem, {"session_id": "s1", "transcript_path": str(t)}, shown.State(0, None, frozenset()))
+    store.resume_index(env.mem / "missing")
+    with store._lock(env.mem):
+        pass
+    assert auto.maybe_spawn(env.mem, "s1") in ("nothing", "spawned", "busy", "recent")
+    journal.record_error(state_dir(env.mem) / journal.ERROR_FILE, "boom", "journal")
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"prompt": "hi"}'))
+    assert main(["hook", "--dir", str(env.mem)]) == 0 and "journal is OFF - boom" in capsys.readouterr().out
+    name, other = (".engram", ".cogscribe") if old else (".cogscribe", ".engram")
+    have = {p.name for p in (env.mem / name).iterdir()}
+    assert have >= {"pending.json", "pending.lock", "curated.json", "git.lock", "sweep-acks.json", "shown", ".lock"}
+    assert not (env.mem / other).exists()
+    assert (env.mem / ".gitignore").read_text() == name + "/\n"
+    assert ".engram" not in {Path(p).parts[0] for p in subprocess.run(
+        ["git", "-C", str(env.mem), "ls-files"], capture_output=True, text=True).stdout.splitlines()}
+
+
+def test_notes_are_never_read_from_either_state_directory(tmp_path):
+    for d in (".engram", ".cogscribe"):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / "x.md").write_text(NOTE)
+    assert list(store._iter_notes(tmp_path)) == [] and not journal._has_notes(tmp_path)
+
+
+# --- the variables --------------------------------------------------------------------------------------------------
+
+def test_the_old_kill_switch_still_stops_every_hook(env, monkeypatch, capsys, call):  # noqa: F811
+    monkeypatch.setenv("ENGRAM_DISABLE", "1")
+    assert stop(monkeypatch, env.mem) == 0 and pending.load(env.mem) == {} and not (env.mem / ".git").exists()
+    monkeypatch.setattr("sys.stdin", io.StringIO("not json"))
+    assert main(["hook", "--dir", str(env.mem)]) == 0 and capsys.readouterr() == ("", "")
+    bad = {"tool_name": "Write", "tool_input": {"file_path": str(env.tmp / "memory" / "x.md"), "content": "no header"}}
+    (env.tmp / "memory").mkdir()
+    (env.tmp / "memory" / "MEMORY.md").write_text("")
+    for value, rc in (("1", 0), ("0", 2)):
+        monkeypatch.setenv("ENGRAM_DISABLE", value)
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(bad)))
+        assert main(["check-note"]) == rc
+    assert call(["hook"], "exit 2", env={"ENGRAM_DISABLE": "1"}) == (0, "", "")
+    assert call(["hook"], "echo on", env={"ENGRAM_DISABLE": "0"}) == (0, "on\n", "")
+
+
+def test_engram_auto_0_still_stops_the_trigger(env, monkeypatch):
+    monkeypatch.setenv("ENGRAM_AUTO", "0")
+    assert auto.maybe_spawn(env.mem, "s1") == "off"
+    monkeypatch.setenv("ENGRAM_AUTO", "1")
+    assert auto.maybe_spawn(env.mem, "s1") == "nothing"
+
+
+def test_a_session_of_an_old_curator_is_not_queued(env, monkeypatch):
+    monkeypatch.setenv("ENGRAM_CURATOR", "1")
+    assert stop(monkeypatch, env.mem) == 0 and pending.load(env.mem) == {}
+
+
+def test_other_old_variables_are_not_read_and_setup_names_them(box, capsys, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("ENGRAM_AUTO_IDLE_S", "7")
+    assert auto.knob("COGSCRIBE_AUTO_IDLE_S") == 1800
+    monkeypatch.setenv("ENGRAM_AUTO", "0")
+    box.user.write_text(json.dumps({"env": {"ENGRAM_RELEVANCE_FLOOR": "0.4", "ENGRAM_DISABLE": "0", "X": "1"}}))
+    rc, _, out = _setup(capsys, "--no-plugin")
+    assert rc == 0 and re.findall(r"note: (ENGRAM_\w+) .* (COGSCRIBE_\w+)", out) == [
+        ("ENGRAM_AUTO_IDLE_S", "COGSCRIBE_AUTO_IDLE_S"), ("ENGRAM_RELEVANCE_FLOOR", "COGSCRIBE_RELEVANCE_FLOOR")]
+
+
+# --- recall already in a session --------------------------------------------------------------------------------------
+
+def test_lines_printed_under_the_old_header_are_not_repeated(tmp_path, monkeypatch, capsys, notes):  # noqa: F811
+    s = Session(tmp_path, monkeypatch, capsys)
+    s.answer()
+    first = s.hook()  # leaves the state the next prompt starts from, as the old version did
+    assert first.startswith("cogscribe semantic recall (")
+    s.prompt(first.replace("cogscribe semantic", "engram semantic"))
+    s.answer()
+    assert s.hook() == ""
+
+
+# --- setup ------------------------------------------------------------------------------------------------------------
+
+def link(box, target="cogscribe"):  # noqa: F811
+    (box.root / "bin" / "engram").symlink_to(target)
+
+
+@pytest.mark.parametrize("form", ["engram hook", "{bin}/engram hook", '"{bin}/engram" hook', "~/.local/bin/engram hook",
+                                  "ENGRAM_DISABLE=0 engram hook -k 5", 'sh -c "engram hook"'])
+def test_hooks_through_our_link_count_as_registered(box, capsys, form):  # noqa: F811
+    link(box)
+    box.user.write_text(_hook_settings(form.format(bin=box.root / "bin")))
+    rc, line, _ = _setup(capsys)
+    assert rc == 0 and box.calls() == [] and line["hooks"].startswith(
+        f"skipped: hooks already registered in {box.user} - old name engram in {box.user}, works through the link; "
+        "replace it by cogscribe")
+
+
+@pytest.mark.parametrize("path", [True, False])
+def test_another_tool_called_engram_is_not_ours(box, capsys, path):  # noqa: F811
+    other = box.root / ("elsewhere" if path else "bin") / "engram"
+    other.parent.mkdir(exist_ok=True)
+    other.write_text("#!/bin/sh\n")
+    other.chmod(0o755)
+    if path:  # our link is on PATH, but the entry names the other one
+        link(box)
+    box.user.write_text(_hook_settings(f"{other} hook" if path else "engram hook"))
+    rc, line, _ = _setup(capsys)
+    assert rc == 0 and line["hooks"] == "ok (plugin cogscribe@cogscribe)"
+
+
+def test_hooks_of_the_old_version_fail_the_step(box, capsys):  # noqa: F811
+    exe = box.root / "uv" / "tools" / "engram" / "bin" / "engram"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    exe.chmod(0o755)
+    link(box, exe)
+    box.user.write_text(_hook_settings("engram hook"))
+    rc, line, _ = _setup(capsys)
+    assert rc == 1 and "uv tool uninstall engram" in line["hooks"] and box.calls() == []
+
+
+def test_a_hook_under_both_names_fails_the_step(box, capsys):  # noqa: F811
+    link(box)
+    box.managed.write_text(_hook_settings("cogscribe hook"))
+    box.user.write_text(_hook_settings("engram hook"))
+    rc, line, _ = _setup(capsys, "--check")
+    assert rc == 1 and "`hook` is registered twice" in line["hooks"] and str(box.user) in line["hooks"]
+
+
+@pytest.mark.parametrize("owner, rc", [("greenclaw", 1), ("Gentleman Programming", 0), (None, 0)])
+def test_the_old_plugin_fails_the_step_only_when_it_is_ours(box, capsys, monkeypatch, owner, rc):  # noqa: F811
+    market = box.root / "market" / ".claude-plugin" / "marketplace.json"
+    market.parent.mkdir(parents=True)
+    if owner:
+        market.write_text(json.dumps({"name": "engram", "owner": {"name": owner}}))
+    f = box.root / "bin" / "claude"
+    f.write_text(f.read_text().replace('print(json.dumps([{"name": "cogscribe"}]', "print(json.dumps([" + json.dumps(
+        {"name": "engram", "installLocation": str(market.parent.parent)}) + '] + [{"name": "cogscribe"}]'))
+    box.user.write_text(json.dumps({"enabledPlugins": {"engram@engram": True}}))
+    got, line, out = _setup(capsys)
+    assert got == rc
+    if rc:
+        assert "claude plugin uninstall engram@engram" in line["hooks"] and box.calls() == []
+        assert "claude plugin marketplace remove engram" in line["hooks"]
+    else:
+        assert "uninstall engram" not in out and line["hooks"] == "ok (plugin cogscribe@cogscribe)"
+        assert (str(market) in out and "runs twice" in out) == (owner is None)
+
+
+# --- the maintainer's script and the benchmark ----------------------------------------------------------------------
+
+@pytest.mark.skipif(not shutil.which("zsh"), reason="needs zsh")
+def test_reinstall_refuses_a_foreign_engram_before_any_change(tmp_path):
+    for d in ("bin", "path"):
+        (tmp_path / d).mkdir()
+    uv = tmp_path / "path" / "uv"
+    uv.write_text(f'#!/bin/sh\necho "$*" >>{tmp_path}/calls\n[ "$3" = --bin ] && echo {tmp_path}/bin || echo {tmp_path}/tools\n')
+    uv.chmod(0o755)
+    (tmp_path / "path" / "git").symlink_to("/usr/bin/false")
+    (tmp_path / "bin" / "engram").write_text("theirs")
+    r = subprocess.run(["zsh", str(ROOT / "scripts" / "reinstall.sh")], capture_output=True, text=True,
+                       env={"HOME": str(tmp_path), "PATH": f"{tmp_path / 'path'}:/usr/bin:/bin"})
+    assert r.returncode == 1 and "another program; nothing was changed" in r.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == ["tool dir --bin", "tool dir"]
+    assert (tmp_path / "bin" / "engram").read_text() == "theirs"
+
+
+def test_the_benchmark_refuses_a_commit_after_the_rename():
+    r = subprocess.run([sys.executable, str(ROOT / "bench" / "value" / "run.py"), "build"], capture_output=True, text=True)
+    assert r.returncode == 1 and r.stderr.count("\n") == 1 and "HEAD holds no src/engram" in r.stderr
+
+
+# --- where the word may still stand ----------------------------------------------------------------------------------
+
+HISTORY = ("bench/value/", "docs/research/", "tests/test_old_name.py")  # measured, or about the old name
+ALLOWED = {  # file -> what a line holding the word must match
+    "src/cogscribe/state.py": r"called engram|\.engram|ENGRAM_",
+    "src/cogscribe/shown.py": r"OLD_HEADER",
+    "src/cogscribe/auto.py": r'get\("ENGRAM_AUTO"\)',
+    "src/cogscribe/hooks/run.sh": r"ENGRAM_DISABLE",
+    "src/cogscribe/setup.py": None,  # finds and names the old hooks, plugin, tool and variables
+    "scripts/reinstall.sh": None,  # replaces the old tool
+    "tests/conftest.py": r"ENGRAM_(DISABLE|AUTO|CURATOR)",
+    ".gitignore": r"\.engram",
+    "README.md": r"engram evolve|\.engram|ENGRAM_DISABLE",
+    "CLAUDE.md": r"engram evolve|until 2026-12-21",
+    "PLAN.md": r"engram evolve",
+}
+
+
+def test_the_old_name_stands_only_where_it_must():
+    files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True, check=True).stdout
+    wrong, used = [], set()
+    for f in filter(None, files.split("\0")):
+        if f.startswith(HISTORY):
+            continue
+        if "engram" in f.lower():
+            wrong.append(f)
+        p = ROOT / f
+        if p.is_symlink() or not p.is_file():
+            continue
+        for n, ln in enumerate(p.read_bytes().decode("utf-8", "replace").splitlines(), 1):
+            if "engram" in ln.lower():
+                used.add(f)
+                if f not in ALLOWED or not re.search(ALLOWED[f] or "", ln):
+                    wrong.append(f"{f}:{n}: {ln.strip()[:120]}")
+    assert not wrong, "\n".join(wrong)
+    assert used == set(ALLOWED)

@@ -19,14 +19,19 @@ import time
 from pathlib import Path
 
 from cogscribe import embed
+from cogscribe.state import OLD_SWITCHES
 
 REPO = "greenclaw/cogscribe"
 MARKETPLACE = "cogscribe"
 PLUGIN = f"cogscribe@{MARKETPLACE}"
+OLD_PLUGIN = "engram@engram"  # before the rename; also the id of another vendor's plugin
 CLAUDE_TIMEOUT_S = 300  # one `claude plugin` call; its own git clone gives up after 120 s
 SELFTEST_TIMEOUT_S = 120  # a cold load of the model from a slow disk; also the hook's own time budget in the self-test
-# a cogscribe command in a hook entry: bare, an absolute or ~ path (quoted or not), `uv run --project <path> cogscribe hook ...`
-HOOK_CALLS = {c: re.compile(r"""(?:^|[\s/"'])cogscribe["']?\s+""" + c.replace(" ", r"\s+") + r"""(?=$|[\s;&|"'])""")
+# our command in a hook entry: bare, an absolute or ~ path (quoted or not), `uv run --project <path> cogscribe hook ...`,
+# under this name or the old one, engram
+_CALL = r"""(?:"((?:[^"]*/)?NAME)"|'((?:[^']*/)?NAME)'|(?:^|(?<=[\s"']))((?:[^\s"']*/)?NAME))\s+""".replace(
+    "NAME", "(?:cogscribe|engram)")
+HOOK_CALLS = {c: re.compile(_CALL + c.replace(" ", r"\s+") + r"""(?=$|[\s;&|"'])""")
               for c in ("hook", "pending add", "check-note")}
 
 
@@ -84,18 +89,68 @@ def _user_files() -> list[Path]:
     return list(dict.fromkeys(files))
 
 
-def _calls_cogscribe(settings: dict, command: str = "hook") -> bool:
-    """True when a hook entry of these settings runs `cogscribe <command>`."""
-    hooks = settings.get("hooks")
+def _whose(word: str) -> str | None:
+    """Whose command a hook starts by this word: "cogscribe"; "engram", the old name as our link (scripts/reinstall.sh);
+    "old", this tool from before the rename; None, another tool called engram."""
+    if Path(word).name == "cogscribe":
+        return "cogscribe"
+    p = Path(os.path.expandvars(word)).expanduser()
+    if not (p.is_absolute() and p.exists()):
+        p = Path(shutil.which("engram") or Path.home() / ".local" / "bin" / "engram")
+    p = p.resolve()
+    if p.name == "cogscribe":
+        return "engram"
+    return "old" if p.parts[-3:] == ("engram", "bin", "engram") else None  # where uv installs a tool
+
+
+def _calls(settings: dict, command: str = "hook") -> set[str]:
+    """How the hook entries of these settings call `cogscribe <command>` (_whose); empty: they do not."""
+    hooks, found = settings.get("hooks"), set()
     for groups in hooks.values() if isinstance(hooks, dict) else ():
         for g in groups if isinstance(groups, list) else ():
             for h in (g.get("hooks") if isinstance(g, dict) else None) or ():
                 if isinstance(h, dict):
                     args = h.get("args") if isinstance(h.get("args"), list) else []
-                    if HOOK_CALLS[command].search(" ".join(map(str, [h.get("command") or "", *args]))):
-                        return True
-    return False
+                    for m in HOOK_CALLS[command].finditer(" ".join(map(str, [h.get("command") or "", *args]))):
+                        found.add(_whose(next(filter(None, m.groups()))))
+    return found - {None}
 
+
+def _old_name(sources) -> str:
+    """The end of the step's line when hooks call us by the old name ('' when none do). Fails the step where that makes
+    everything run twice: the version from before the rename still there, or a command registered under both names."""
+    calls = {c: {name: p for p, s in sources for name in _calls(s, c)} for c in HOOK_CALLS}
+    for c, by in calls.items():
+        if "old" in by:
+            raise StepFailed(f"{by['old']} still runs this tool's old version, engram; write cogscribe instead of engram "
+                             "there, run: uv tool uninstall engram, then run cogscribe setup again")
+        if len(by) > 1:
+            raise StepFailed(f"`{c}` is registered twice, as cogscribe in {by['cogscribe']} and by its old name engram "
+                             f"in {by['engram']}, so it runs twice; remove the engram hooks")
+    if old := next((by["engram"] for by in calls.values() if by), None):
+        return f" - old name engram in {old}, works through the link; replace it by cogscribe"
+    return ""
+
+
+def _old_plugin(sources) -> None:
+    """Fail the step while our plugin from before the rename is on: its hooks and the new ones would both run. Another
+    vendor's plugin has the same id, so only its marketplace's owner tells; when that cannot be read, a note says so."""
+    if not _plugin_on(sources, OLD_PLUGIN):
+        return
+    what = "the plugin marketplace engram"
+    try:
+        where = next(m["installLocation"] for m in json.loads(_claude("marketplace", "list", "--json"))
+                     if m.get("name") == "engram")
+        what = Path(where) / ".claude-plugin" / "marketplace.json"
+        owner = json.loads(what.read_bytes())["owner"]["name"]
+    except (StepFailed, StopIteration, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+        print(f"note: the plugin {OLD_PLUGIN} is on, and whose it is could not be read from {what} ({_one_line(e)}); "
+              "if it is greenclaw's, this tool under its old name, every recall and commit runs twice")
+        return
+    if owner == "greenclaw":
+        raise StepFailed(f"the plugin {OLD_PLUGIN}, this tool under its old name, is on too, so every recall and commit "
+                         f"would run twice; run: claude plugin uninstall {OLD_PLUGIN}  and  claude plugin marketplace "
+                         "remove engram  then cogscribe setup again")
 
 def _missing(sources, here=()) -> str:
     """What hand-registered hooks leave out, as the end of the step's line ('' when nothing). `here`: this project's
@@ -103,7 +158,7 @@ def _missing(sources, here=()) -> str:
     does = {"pending add": "Stop: no queue, journal or background curation",
             "check-note": "PreToolUse: no check of written notes"}
     def found(where, c):
-        return any(_calls_cogscribe(s, c) for _, s in where)
+        return any(_calls(s, c) for _, s in where)
 
     out = [f"`cogscribe {c}` ({'in this project only; elsewhere ' if found(here, c) else ''}{why})"
            for c, why in does.items() if not found(sources, c)]
@@ -123,13 +178,13 @@ def _managed_on(managed, key: str) -> Path | None:
     return by
 
 
-def _plugin_on(sources) -> bool:
+def _plugin_on(sources, plugin: str = PLUGIN) -> bool:
     """Whether enabledPlugins turns the plugin on, in these settings (a later source wins)."""
     on = False
     for _, s in sources:
         plugins = s.get("enabledPlugins")
-        if isinstance(plugins, dict) and PLUGIN in plugins:
-            on = bool(plugins[PLUGIN])
+        if isinstance(plugins, dict) and plugin in plugins:
+            on = bool(plugins[plugin])
     return on
 
 
@@ -175,25 +230,27 @@ def _hooks(check: bool) -> str:
     managed = _read(_managed_files())
     if off := _managed_on(managed, "disableAllHooks"):  # managed hooks included
         raise StepFailed(f"{off} turns every hook off (disableAllHooks); an administrator must remove that line")
-    calling = [p for p, s in managed if _calls_cogscribe(s)]
+    calling = [p for p, s in managed if _calls(s)]
     if only := _managed_on(managed, "allowManagedHooksOnly"):  # no plugin: its hooks would not run
         if calling:
-            return f"ok (managed hooks in {calling[0]})" + _missing(managed)
+            return f"ok (managed hooks in {calling[0]})" + _old_name(managed) + _missing(managed)
         raise StepFailed(f"{only} allows only managed hooks (allowManagedHooksOnly), so the plugin's hooks would not "
                          "run; an administrator must register Cogscribe there (README, Manual setup)")
     own = _read(_user_files())
     for p, s in own:
         if s.get("disableAllHooks") is True:
             raise StepFailed(f"{p} turns every hook off (disableAllHooks); remove that line, then run cogscribe setup again")
-    calling += [p for p, s in own if _calls_cogscribe(s)]
+    _old_plugin([*own, *managed])
+    old = _old_name([*own, *managed])
+    calling += [p for p, s in own if _calls(s)]
     if calling:  # a second registration would double every recall and commit
         wide = [*((p, s) for p, s in own if p == _user_files()[0]), *managed]  # what every project sees
-        wide_calls, wide_on = any(_calls_cogscribe(s) for _, s in wide), _plugin_on(wide)
+        wide_calls, wide_on = any(_calls(s) for _, s in wide), _plugin_on(wide)
         if _plugin_on([*own, *managed]) or (wide_calls and wide_on):
             raise StepFailed(f"{calling[0]} registers Cogscribe's hooks and the plugin {PLUGIN} is on too, so every recall "
                              "and commit runs twice; keep one: remove the Cogscribe hooks from that file, or run: "
                              f"claude plugin uninstall {PLUGIN}")
-        line = f"skipped: hooks already registered in {calling[0]}" 
+        line = f"skipped: hooks already registered in {calling[0]}" + old
         line += _missing(wide, own) if wide_calls else _missing([*managed, *own])
         if not wide_calls and not wide_on:
             line += (" - this project only, every other project has no Cogscribe hooks; to cover them all, remove the "
@@ -239,7 +296,8 @@ def _selftest(check: bool) -> str:
         t0 = time.monotonic()
         r = subprocess.run([_binary(), "hook", "--dir", tmp, "-k", "1"], capture_output=True, text=True,
                            input=json.dumps({"prompt": "When does the boat to the island depart?"}),
-                           env={**os.environ, "COGSCRIBE_DISABLE": "0", "COGSCRIBE_HOOK_BUDGET_S": str(SELFTEST_TIMEOUT_S)},
+                           env={**os.environ, "COGSCRIBE_DISABLE": "0", "ENGRAM_DISABLE": "0",
+                                "COGSCRIBE_HOOK_BUDGET_S": str(SELFTEST_TIMEOUT_S)},
                            timeout=SELFTEST_TIMEOUT_S)
         took = time.monotonic() - t0
     if r.returncode or "] setup-probe-harbor " not in r.stdout:
@@ -259,6 +317,17 @@ def _auto_memory_note() -> str | None:
             return (f"note: {p} sets autoMemoryDirectory to {d}; Cogscribe does not read that directory yet, only "
                     "~/.claude/projects/<project>/memory")
     return None
+
+
+def _old_variables() -> list[str]:
+    """The ENGRAM_* variables, set here or by a settings file's env, that nothing reads any more."""
+    names = set(os.environ)
+    try:
+        for _, s in _read([*_managed_files(), *_user_files()]):
+            names |= set(s["env"]) if isinstance(s.get("env"), dict) else set()
+    except StepFailed:  # the hooks step reports it
+        pass
+    return sorted(n for n in names if n.startswith("ENGRAM_") and n not in OLD_SWITCHES)
 
 
 NEXT = f"""
@@ -289,6 +358,8 @@ def run(check: bool = False, plugin: bool = True) -> int:
         print(f"{name}: {line}", flush=True)
     if plugin and (note := _auto_memory_note()):
         print(note)
+    for v in _old_variables():
+        print(f"note: {v} is set and no longer read; its name is now COGSCRIBE_{v.removeprefix('ENGRAM_')}")
     if not ready:
         print("Cogscribe is not ready: fix the failed steps above, then run cogscribe setup again")
         return 1

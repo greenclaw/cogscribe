@@ -19,12 +19,13 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from cogscribe.state import DIRS, state_dir
+
 GIT = "git"
 STALE_LOCK_S = 600
-STORE_LOCK = ".cogscribe/git.lock"  # flock: cogscribe's own git writers (journal, curate apply) never interleave
+STORE_LOCK = "git.lock"  # in the state directory; flock: cogscribe's own git writers (journal, curate apply) never interleave
 JOURNAL_LOCK_WAIT_S = 5.0  # the journal waits this long for curate, then returns "busy" (the next Stop commits)
-IGNORE = ".cogscribe/"
-ERROR_FILE = ".cogscribe/journal-error"  # the last journal failure; removed by a later commit or a clean store
+ERROR_FILE = "journal-error"  # in the state directory: the last journal failure; removed by a later commit or a clean store
 NOTES = (":(glob)**/*.md", ".gitignore")  # the only paths the journal stages (deletions and renames too)
 # Every commit cogscribe makes in a store (journal and curate): fixed identity, no user hooks, no signing.
 GIT_CFG = ["-c", "user.name=cogscribe", "-c", "user.email=cogscribe@localhost",
@@ -47,16 +48,16 @@ def _git(d: Path, *args, check=True) -> subprocess.CompletedProcess:
 
 
 class StoreLockError(OSError):
-    """The store lock file cannot be created or opened (read-only store, .cogscribe/ a file or unwritable)."""
+    """The store lock file cannot be created or opened (read-only store, the state directory a file or unwritable)."""
 
 
 @contextmanager
 def store_lock(d: Path, timeout: float, lock=STORE_LOCK):
     """Store-level mutual exclusion for cogscribe's git writes: yields True once held (released on exit), False after
     `timeout` seconds of waiting (0: one try). Separate from git's index.lock, which a commit frees between add and
-    commit. `lock` names another lock file, relative to d or absolute (auto.py's run locks). Raises StoreLockError
+    commit. `lock` names another lock file, in the state directory or absolute (auto.py's run locks). Raises StoreLockError
     (on entry, before the body) when the lock file cannot be made or opened."""
-    p = Path(d) / lock
+    p = state_dir(d) / lock
     try:
         p.parent.mkdir(exist_ok=True)
         fd = os.open(p, os.O_RDWR | os.O_CREAT, 0o600)
@@ -80,7 +81,7 @@ def store_lock(d: Path, timeout: float, lock=STORE_LOCK):
 
 
 def _has_notes(d: Path) -> bool:
-    return any(p.name != "MEMORY.md" and ".cogscribe" not in p.relative_to(d).parts for p in d.rglob("*.md"))
+    return any(p.name != "MEMORY.md" and DIRS.isdisjoint(p.relative_to(d).parts) for p in d.rglob("*.md"))
 
 
 def _toplevel(d: Path) -> Path | None:
@@ -111,12 +112,12 @@ def nested(mem_dir) -> Path | None:
 
 
 def _ensure_ignore(d: Path) -> None:
-    f = d / ".gitignore"
+    f, ignore = d / ".gitignore", state_dir(d).name
     text = f.read_text(encoding="utf-8") if f.exists() else ""
-    if IGNORE not in text.splitlines():
-        f.write_text(text + ("" if not text or text.endswith("\n") else "\n") + IGNORE + "\n", encoding="utf-8")
-        # a repo that already tracked .cogscribe/ would re-commit the index at every Stop: untrack it once
-        _git(d, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", IGNORE.rstrip("/"))
+    if f"{ignore}/" not in text.splitlines():
+        f.write_text(text + ("" if not text or text.endswith("\n") else "\n") + ignore + "/\n", encoding="utf-8")
+        # a repo that already tracked the state directory would re-commit the index at every Stop: untrack it once
+        _git(d, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ignore)
 
 
 def commit(mem_dir, session_id) -> str:
@@ -130,7 +131,7 @@ def commit(mem_dir, session_id) -> str:
         with store_lock(d, JOURNAL_LOCK_WAIT_S) as held:
             return _commit_locked(d, session_id) if held else "busy"
     except StoreLockError as e:
-        # an unlockable .cogscribe/ would fail cogscribe's other writers the same way, so nothing to exclude: run the
+        # an unlockable state directory would fail cogscribe's other writers the same way, so nothing to exclude: run the
         # commit anyway, then raise so stop() records the lock error (ERROR_FILE when writable, else stderr)
         res = _commit_locked(d, session_id)
         raise StoreLockError(f"ran without the store lock (result: {res}): {e}") from e  # outcome first: logs cut at 300
@@ -194,7 +195,7 @@ def read_error(err: Path) -> str | None:
 def stop(mem_dir, session_id) -> str:
     """The Stop-hook entry: commit, keep ERROR_FILE in step (written on failure, removed by a commit or a clean
     store, or a store that is empty or nested — nothing left to fail). Never raises: a hook must not block, and a failure shows through the recall hook instead."""
-    err = Path(mem_dir) / ERROR_FILE
+    err = state_dir(mem_dir) / ERROR_FILE
     try:
         res = commit(mem_dir, session_id)
     except Exception as e:  # noqa: BLE001
@@ -217,6 +218,6 @@ def off_reason(mem_dir) -> str | None:
         top = nested(d)
         if top is not None:
             return f"{d} is inside repo {top}"
-        return read_error(d / ERROR_FILE)
+        return read_error(state_dir(d) / ERROR_FILE)
     except Exception:  # noqa: BLE001 — never the hook's failure
         return None

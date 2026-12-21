@@ -8,7 +8,7 @@ file holding the lines, with the recording note under `retired_by`; model-free, 
 for that note). Integrity kinds (model-free):
 `dangling-link` ([[target]] matching no note), `link-invalid` (a live note linking an invalidated one) and
 `index-invalid` (a MEMORY.md line pointing to a missing or invalidated note). The sweep only lists; the cogscribe-curate skill decides and
-emits change-set ops. Acked candidate keys live in `.cogscribe/sweep-acks.json` (derived state like the index).
+emits change-set ops. Acked candidate keys live in `sweep-acks.json` in the state directory (derived state like the index).
 """
 from __future__ import annotations
 
@@ -37,7 +37,8 @@ from cogscribe.core import (  # the [[link]] parser lives in core (check-note ho
     parse_note,
     scan_lines,
 )
-from cogscribe.store import INDEX_DIR, _atomic_write, _iter_notes, _lock, recall
+from cogscribe.state import state_dir
+from cogscribe.store import _atomic_write, _iter_notes, _lock, recall
 
 __all__ = ["LINK", "RETIREMENT", "scan_lines"]  # re-exported: they live in core (check-note hot path)
 
@@ -211,7 +212,7 @@ def _key(kind: str, notes) -> str:
 
 
 def _acks_file(mem_dir) -> Path:
-    return Path(mem_dir) / INDEX_DIR / "sweep-acks.json"
+    return state_dir(mem_dir) / "sweep-acks.json"
 
 
 def load_acks(mem_dir) -> set[str]:
