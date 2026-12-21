@@ -347,7 +347,7 @@ def test_the_benchmark_shows_gits_reason_for_an_unknown_commit(ref):
 
 # --- where the word may still stand ----------------------------------------------------------------------------------
 
-HISTORY = ("bench/value/", "docs/research/", "tests/test_old_name.py")  # measured, or about the old name
+HISTORY = ("bench/value/", "bench/clbench/", "docs/research/", "tests/test_old_name.py")  # measured, or about the old name
 ALLOWED = {  # file -> what a line holding the word must match
     "src/cogscribe/state.py": r"called engram|\.engram|ENGRAM_|\"ENGRAM\"",
     "src/cogscribe/shown.py": r"OLD_HEADER",
