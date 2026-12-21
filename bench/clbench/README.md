@@ -63,7 +63,8 @@ For these reasons no number from here belongs in one column with the published o
   by a hook therefore has no login, and stores nothing.
 - **Its Stop hook is fired by the runner after each call.** It runs in the background, and `claude -p` ends before it gets anywhere.
   In an open session it runs. Without it claude-mem writes no session summaries.
-- **Its search runtime and embedding model are fetched when the image is built**, since the closed container cannot fetch them at the first search.
+- **Its search runtime and embedding model are fetched when the image is built**, since the closed container cannot fetch them at the first
+  search. The build fails unless a search by meaning gave an answer, because claude-mem would otherwise fall back to keywords.
 - **Its usage analytics and its automatic update are off.**
 
 For engram the runner fires the Stop hook in one case only: after a call that ran out of time. Claude Code is killed there before it can
@@ -87,7 +88,14 @@ tries) do not void a row. They are its documented behaviour, like a prompt hook 
 number, and the number of questions for which claude-mem stored no session summary. Its observer may decline to write one, so that
 alone voids nothing.
 
-Every other outcome is a void row with its reason, and it stays in the file. **A pass counts only when each of its questions has one
+An input that is cut because claude-mem's own request to shorten it met an error voids the question. One it cuts by its own rules is
+counted with the drops.
+
+When engram's prompt hook has no time to load its model or its index, it prints one line that says so and no notes. The row counts, the
+line is not counted as text that the tool gave to Claude, and the table shows the number of such prompts.
+
+Every other outcome is a void row with its reason, and it stays in the file. The row keeps what is known: the reward if the question was
+graded, the tokens spent, the seconds. The table shows the tokens of void attempts apart from those of the counted questions. **A pass counts only when each of its questions has one
 counted row.** A full pass also ends with a row that holds the benchmark's own score, and it must equal the mean of the
 rows. The pass is the unit of the analysis, because its questions build on each other. Arms are compared by the 95% interval
 (Welch) of the difference in mean reward per pass: "better", "worse" or "cannot tell".
@@ -129,7 +137,9 @@ python bench/clbench/analyze.py --stub OUT/*/rows.jsonl
 python bench/clbench/clb.py run --clb DIR --out OUT --arm engram --pass 1
 ```
 
-`rows.jsonl` holds numbers and settings only. Everything with text lies in `raw/` and `state/` of the pass.
+`rows.jsonl` holds numbers, settings and fixed words only. A void reason names the kind of trouble; the full text, which can quote an answer
+or a note, lies in `raw/` and `state/` of the pass. Each row also holds a digest of the harness's own files. A pass started with other
+files is not continued, and passes with different digests do not go into one table.
 
 ## Limits
 
@@ -137,5 +147,5 @@ python bench/clbench/clb.py run --clb DIR --out OUT --arm engram --pass 1
 - claude-mem is judged as it runs under `claude -p` with the help listed above. Daily use in an open session may differ.
 - The tokens of a call that ran out of time are not known, or appear under the verdict turn.
 - After a resumed question, claude-mem's worker starts anew and its observer has lost its running conversation. Such rows are marked `restored`.
-- Hooks load a model on each prompt. On a busy machine engram's hook can miss its ten seconds and print nothing. The slowest hook
+- Hooks load a model on each prompt. On a busy machine engram's hook can miss its ten seconds and give no notes. The slowest hook
   and the machine's load are in each row.

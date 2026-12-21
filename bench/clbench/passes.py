@@ -23,7 +23,11 @@ MEMORY = "/workspace/.claude/projects/-workspace/memory"
 
 
 class Void(Exception):
-    """This question does not count; the message says why."""
+    """This question does not count. The message says why in fixed words, because it goes into a row; the full text lies in raw/."""
+
+    def __init__(self, reason, limit=False):
+        super().__init__(reason)
+        self.limit, self.cost = limit, {}
 
 
 class Pass:
@@ -35,10 +39,11 @@ class Pass:
         self.s = json.loads(path.read_text()) if path.exists() else {"done": 0, "graded": None, "open": None, "steps": []}
         self.env = {"arm": arm, "pass": number, "length": length, "stub": stub, "model": MODEL, "effort": EFFORT, "claude_code": box.CLAUDE_CODE,
                     "tool": {"engram": box.ENGRAM, "claude-mem": box.CLAUDE_MEM}.get(arm), "bench": box.BENCH[:7],
-                    "image": box.digest(TARGET[arm]), "bench_image": box.digest("bench")}
+                    "image": box.digest(TARGET[arm]), "bench_image": box.digest("bench"), "harness": box.harness(stub)}
         old = self.rows()
-        if old and any(old[0][k] != v for k, v in self.env.items()):
-            raise SystemExit(f"{self.dir} was started with another setup: {({k: (old[0][k], v) for k, v in self.env.items() if old[0][k] != v})}")
+        other = {k: (old[0].get(k), v) for k, v in self.env.items() if old[0].get(k) != v} if old else {}
+        if other:
+            raise SystemExit(f"{self.dir} was started with another setup: {other}")
 
     def rows(self):
         path = self.dir / "rows.jsonl"
@@ -51,6 +56,8 @@ class Pass:
         part.rename(self.dir / "pass.json")
 
     def write(self, index, reason, **row):
+        if self.env.get("harness", box.harness(self.stub)) != box.harness(self.stub):
+            raise SystemExit("a file of the harness changed while the pass ran: put it back or start a new pass")
         row = {**self.env, "index": index, "void": reason, **row, "date": f"{datetime.datetime.now(datetime.UTC):%Y-%m-%dT%H:%M:%SZ}"}
         with (self.dir / "rows.jsonl").open("a") as f:
             f.write(json.dumps(row) + "\n")
@@ -73,7 +80,7 @@ class Pass:
         if self.s["graded"] and any(not r["void"] and r["index"] == self.s["done"] for r in self.rows()):
             self.advance()  # the runner ended between the row and this note of it
         if self.s["open"] is not None:
-            self.write(self.s["open"], "interrupted: the runner ended during this question")
+            self.write(self.s["open"], "interrupted: the runner ended during this question", **{"tokens": None, **self.known()}, tokens_complete=False, seconds=None)
             self.keep(open=None)
         failed = 0
         while self.s["done"] < self.length or self.unclosed():
@@ -81,9 +88,9 @@ class Pass:
             try:
                 self.stretch()
             except Void as e:
-                self.write(self.s["done"], str(e))
+                self.write(self.s["done"], str(e), **e.cost)
                 self.keep(open=None)
-                if rows.LIMIT.search(str(e)):
+                if e.limit:
                     print("STOP at a usage limit or a sign-in problem; run the same command again to go on", flush=True)
                     return 2
                 failed = failed + 1 if self.s["done"] == before else 1
@@ -114,8 +121,27 @@ class Pass:
         with (folder / name).open("a") as f:
             f.write(text if isinstance(text, str) else json.dumps(text))
 
+    def known(self):
+        """Of a graded question, for a void row."""
+        g = self.s["graded"]
+        return {**{k: g[k] for k in ("reward", "success", "queries", "failure")}, "tokens": {"question": g["used"], "verdict": None, "processing": None}} if g else {}
+
+    def cost(self):
+        """What a failed attempt used, as far as it can be known. A graded question's tokens stand in its counted row too."""
+        g, tokens = self.s["graded"], {"question": self.used, "verdict": None, "processing": None}
+        tokens = {**self.known().get("tokens", tokens), "verdict": self.turn}
+        old = g["answered"] if g else self.before
+        if old and self.arm in ("engram", "claude-mem"):
+            try:
+                tool = self.agent.probe()["tool"]
+                tokens["processing"], self.whole = rows.spent(self.arm, old["tool"], tool), self.whole and tool.get("idle", True)  # a running request is not in it
+            except (RuntimeError, ValueError):  # the container may be what failed
+                self.whole = False
+        return {**self.known(), "tokens": tokens, "tokens_complete": self.whole, "seconds": round(time.time() - self.began, 1)}
+
     def stretch(self):
         """From the last safe state on until the pass is complete or a question is void."""
+        self.before, self.used, self.turn, self.whole, self.began = None, None, None, True, time.time()
         self.at, self.stamp = self.s["done"], f"{datetime.datetime.now():%m%d-%H%M%S}"
         self.restored, bench = self.s["done"] > 0 or self.s["graded"] is not None, None
         if self.s.get("net"):
@@ -129,6 +155,9 @@ class Pass:
                                           "-v", f"{self.clb}:/clb:ro", "-v", f"{HERE / 'bridge.py'}:/bridge.py:ro", tag("bench"), "python", "/bridge.py"],
                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=(self.dir / "bench.log").open("a"), text=True)
                 self.talk(bench)
+            except Void as e:
+                e.cost = self.cost()
+                raise
             finally:
                 with (self.dir / "network.log").open("a") as f:
                     f.write(net.log())
@@ -142,7 +171,8 @@ class Pass:
         if self.arm == "claude-mem":  # Claude Code hides the token from hooks, so a worker started by a hook has no login
             r = self.agent.exec("claude-mem start", 120)
             if r["code"] != 0:  # None is a timeout
-                raise Void(f"claude-mem's worker did not start: {r['stderr'][-200:]}")
+                self.raw("worker-start.txt", f"{r['code']}\n{r['stdout']}\n{r['stderr']}\n")
+                raise Void("claude-mem's worker did not start", bool(rows.LIMIT.search(r["stderr"])))
 
     def talk(self, bench):
         def say(message):
@@ -172,8 +202,8 @@ class Pass:
                 if not over:
                     self.open()
             elif m["op"] == "error":
-                self.raw("adapter-error.txt", m["text"])  # may hold text of the benchmark, so it stays out of the row
-                raise Void(f"the benchmark's adapter gave up: {m['kind']}{' (usage limit)' if rows.LIMIT.search(m['text']) else ''}")
+                self.raw("adapter-error.txt", m["text"])  # may hold text of the benchmark or an answer; a usage limit never gets this far
+                raise Void(f"the benchmark's adapter gave up: {m['kind']}")
             elif m["op"] == "done":
                 if m["score"] is not None:
                     self.write(None, None, reward=m["score"])
@@ -185,6 +215,7 @@ class Pass:
         self.at = self.s["done"]
         self.keep(open=self.at)
         self.before, self.session, self.used, self.calls = self.agent.probe(), None, dict.fromkeys(rows.KINDS, 0), 0
+        self.turn, self.whole, self.began = None, True, time.time()
 
     def claude(self, command, timeout, name):
         """One start of Claude Code. The runner fires the tool's Stop hook where Claude Code did not: for claude-mem always, because
@@ -200,7 +231,8 @@ class Pass:
             hook = self.agent.exec(fire, 120, stdin=json.dumps(stop))
             self.raw("stop-hook.txt", f"{hook['code']}\n{hook['stdout']}\n{hook['stderr']}\n")
             if hook["code"] != 0 or "claude-mem:" in hook["stderr"]:  # it ends with 0 and one line on stderr when it fails
-                c["error"], c["own"] = f"{self.arm}'s Stop hook: exit {hook['code']} {hook['stderr'].strip()[-200:]}", False
+                c.update(error=f"{self.arm}'s Stop hook failed", limit=bool(rows.LIMIT.search(hook["stderr"])), own=False)
+        self.whole = self.whole and c["usage"] is not None
         c["seconds"] = round(time.time() - started, 1)
         return r, c
 
@@ -212,7 +244,9 @@ class Pass:
             self.session, self.calls = c["session"], self.calls + 1  # the tokens of this call are not known
             return r
         if c["error"]:
-            raise Void(f"api error in the question: {c['error']}")
+            if c["usage"]:
+                self.used = {k: max(n, self.used[k]) for k, n in c["usage"].items()}
+            raise Void(f"api error in the question: {c['error']}", c["limit"])
         self.session, self.used, self.calls = c["session"], c["usage"], self.calls + 1
         return r
 
@@ -224,15 +258,16 @@ class Pass:
     def settle(self):
         """Claude has answered and nobody has graded it yet: the last moment at which this question may still be asked again."""
         # claude-mem keeps its queue in memory only: what is not processed yet would be missing after a resume, and nothing would say so.
-        settled, lost = {"ended": True, "waited_s": 0, "error": None}, {}
+        settled, lost = {"ended": True, "waited_s": 0, "error": None, "limit": False}, {}
         if self.arm == "claude-mem":
             settled.update({k: v for k, v in self.agent.wait_idle(self.wait_limit).items() if k in settled})
         state = self.agent.probe(self.session)
         tool = state["tool"]
         if self.arm == "claude-mem":
             settled["error"], lost = rows.trouble(self.before["tool"], tool)
+            settled["limit"] = bool(rows.LIMIT.search(settled["error"] or ""))
         elif self.arm == "engram":
-            settled["error"] = "; ".join(f"{k}: {v}" for k, v in tool["errors"].items()) or None
+            settled["error"] = "; ".join(tool["errors"]) or None  # the names of its error files; their text is in raw/
             tool = {**tool, "recalled": self.session in tool["recalled"], "queued": self.session in tool["pending"]}
         text, seen = self.look(self.session)
         evidence = {"session": self.session, "shown": rows.shown(seen), "index_before": self.before["index_lines"], "tool": tool, "settled": settled}
@@ -240,7 +275,7 @@ class Pass:
         reason = rows.unready(self.arm, evidence)
         if reason:
             self.raw("transcript.jsonl", text)
-            raise Void(reason)
+            raise Void(reason, settled["limit"])
         self.agent.save(self.dir / "state" / "answered.tar")
         self.ready = {"answered": state, "settled": settled, "lost": lost}
 
@@ -262,6 +297,8 @@ class Pass:
                 f"--model {MODEL} --effort {EFFORT} --resume {g['session']} --disallowedTools {','.join(NO_TOOLS)} -- {shlex.quote(prompt)}")
         _, c = self.claude(args, CLAUDE_TIMEOUT, "verdict.jsonl")
         text, seen = self.look(g["session"])
+        if c["usage"]:
+            self.turn = {k: max(n, 0) for k, n in rows.minus(c["usage"], g["used"]).items()}  # a refused call reports less than the session had
         if c["own"]:  # it had the verdict and its time; a second turn would be a second try at its notes
             c["error"] = None
         self.raw("transcript.jsonl", text)
@@ -274,15 +311,16 @@ class Pass:
         self.raw("evidence.json", {**evidence, "end": end})
         reason = rows.void(self.arm, evidence)
         if reason:
-            raise Void(reason)
+            raise Void(reason, bool(c["error"] and c["limit"] or evidence.get("processing", {}).get("limit")))
         hooks = evidence["shown"]["hooks"]
         row = {"reward": g["reward"], "success": g["success"], "queries": g["queries"], "failure": g["failure"], "verdict_timeout": c["own"], "calls": g["calls"], "drifted": self.at >= 20,
-               "tokens": {"question": g["used"], "verdict": rows.minus(c["usage"], g["used"]) if c["usage"] else None, "processing": note.pop("tokens", None)},
+               "tokens": {"question": g["used"], "verdict": self.turn, "processing": note.pop("tokens", None)},
                "shown": {"index_chars": evidence["shown"]["index_chars"], "hook_outputs": len(hooks), "hook_chars": sum(len(h["text"]) for h in hooks),
-                         "hook_lines": sum(x.startswith("- [") for h in hooks for x in h["text"].splitlines()), "slowest_hook_ms": evidence["shown"]["slowest_ms"]},
+                         "hook_lines": sum(x.startswith("- [") for h in hooks for x in h["text"].splitlines()), "no_recall": evidence["shown"]["no_recall"],
+                         "slowest_hook_ms": evidence["shown"]["slowest_ms"]},
                "notes": {"question": rows.note_change(g["before"]["notes"], g["answered"]["notes"]), "verdict": rows.note_change(g["answered"]["notes"], noted["notes"]),
                          "processing": rows.note_change(noted["notes"], end["notes"]), "total": len(end["notes"].keys() - {"MEMORY.md"}), "index_lines": end["index_lines"]},
-               "processing": note, "restored": g["restored"] or self.restored, "load": round(end["load"], 1)}
+               "processing": note, "seconds": round(time.time() - self.began, 1), "restored": g["restored"] or self.restored, "load": round(end["load"], 1)}
         self.agent.save(self.dir / "state" / "processed.tar")
         self.write(self.at, None, **row)
         self.advance()
@@ -302,8 +340,11 @@ class Pass:
                             env=("ENGRAM_AUTO_IDLE_S=0", "ENGRAM_AUTO_INTERVAL_S=0", f"ENGRAM_CURATOR_MODEL={MODEL}"))
         waited, tool = round(time.time() - started, 1), self.agent.probe()["tool"]
         run = tool["curator"] if tool["curator"] and tool["curator"]["uuid"] != old else None
-        error = "; ".join(f"{k}: {v}" for k, v in tool["errors"].items()) or (r["code"] and f"exit {r['code']}: {r['stderr'][-200:]}") or None
-        return ({"ended": r["code"] is not None, "waited_s": waited, "error": error},
+        self.raw("curate.txt", f"{r['code']}\n{r['stdout']}\n{r['stderr']}\n")
+        error = "; ".join(tool["errors"]) or (r["code"] and f"exit {r['code']}") or None
+        told = "" if run and not run["is_error"] else f"{tool['errors'].get('auto-error')} {r['stderr']}"  # else it quotes the curator's own reply
+        self.whole = self.whole and (run is not None or r["code"] == 0)
+        return ({"ended": r["code"] is not None, "waited_s": waited, "error": error, "limit": bool(rows.LIMIT.search(told))},
                 {"curated": bool(run) and not run["is_error"] and g["session"] not in tool["pending"]},
                 {"seconds": waited, "turns": run and run["num_turns"], "models": sorted((run or {}).get("modelUsage") or {}), "tokens": rows.metrics.usage(run)})
 
@@ -314,10 +355,9 @@ class Pass:
         tool, old = self.agent.probe(g["session"])["tool"], g["before"]["tool"]
         error, lost = rows.trouble(g["answered"]["tool"], tool)
         lost = {k: g["lost"].get(k, 0) + lost.get(k, 0) for k in g["lost"].keys() | lost.keys()}
-        used = {k: sum(n[i + 1] - old["calls"].get(m, [0] * 5)[i + 1] for m, n in tool["calls"].items()) for i, k in enumerate(rows.KINDS)}
-        return ({"ended": w["ended"], "waited_s": waited, "error": error},
+        return ({"ended": w["ended"], "waited_s": waited, "error": error, "limit": bool(rows.LIMIT.search(error or ""))},
                 {"session": tool["session"]},
                 {"seconds": waited, "calls": sum(n[0] for n in tool["calls"].values()) - sum(n[0] for n in old["calls"].values()),
-                 "models": sorted(tool["calls"]), "tokens": used, "observations": tool["observations"] - old["observations"],
+                 "models": sorted(tool["calls"]), "tokens": rows.observed(old, tool), "observations": tool["observations"] - old["observations"],
                  "summaries": tool["summaries"] - old["summaries"], "lost": lost})
 

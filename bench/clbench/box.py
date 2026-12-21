@@ -1,6 +1,7 @@
 """Containers of the harness. The benchmark (questions, answers, databases, grader) runs in one without network; Claude Code
 runs in another that holds none of it and reaches only peer.py. Nothing of the host is mounted into the agent's container
 except, for engram, the embedding model read-only, plus a resolv.conf and, with the stub, its test certificate."""
+import hashlib
 import json
 import os
 import shlex  # noqa: F401 - for clb.py
@@ -39,6 +40,13 @@ def tag(target):
 
 def digest(target):
     return ok("docker", "image", "inspect", tag(target), "--format", "{{.Id}}")
+
+
+def harness(stub):
+    """A digest of the runner's own files: a rule changed between two passes, or during one, makes them incomparable."""
+    files = [HERE / f"{n}.py" for n in ("clb", "passes", "rows", "box", "bridge", "probe", "peer", *(["stub"] if stub else []))]
+    files += [HERE.parent / "value" / f"{n}.py" for n in ("run", "metrics", "proxy")]
+    return hashlib.sha256(b"\0".join(f.read_bytes() for f in files)).hexdigest()[:12]
 
 
 def secret_env(stub):

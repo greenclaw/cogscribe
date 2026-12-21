@@ -58,6 +58,12 @@ def said(text):
             faults.append("a batch met an API error")
         elif "Batch parked: its paid-send budget is spent" in line or "no try left — dropping it" in line:
             drops.append("batch given up")
+        elif "Oversized field compression failed" in line:  # its own request for a shorter text of a long input; a cut one is stored instead
+            faults.append("a request to shorten an input failed")
+        elif re.search(r"Oversized field (compression unusable|too large to condense)", line):
+            drops.append("input cut")
+        elif "Conversation observations could not be stored" in line:
+            drops.append("observation not stored")
         elif "Dropping the buffered summarize" in line:
             drops.append("summary given up")
     return faults, drops

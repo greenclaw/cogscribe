@@ -3,7 +3,7 @@
   python bench/clbench/analyze.py OUT/*/rows.jsonl [--stub]
 
 The unit is a whole pass, because the questions inside a pass build on each other. A pass counts when each of its questions has
-exactly one counted row. Every void row is listed, the void ones of counted passes too. Rows of the stub are refused without
+exactly one counted row. Every void row is listed, the void ones of counted passes too, and what they cost has a table of its own. Rows of the stub are refused without
 --stub and then marked. Arms are compared by the 95% interval (Welch) of the difference in mean reward per pass."""
 import argparse
 import json
@@ -14,7 +14,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 ARMS = ("stateless", "builtin", "engram", "claude-mem")
-SAME = ("length", "stub", "model", "effort", "claude_code", "bench", "bench_image")  # equal in every pass of one table
+SAME = ("length", "stub", "model", "effort", "claude_code", "bench", "bench_image", "harness")  # equal in every pass of one table
 FULL = 40
 KINDS = ("fresh", "cache_read", "cache_write", "output")
 
@@ -57,7 +57,7 @@ def passes(rows):
         counted = [r for r in group if not r["void"] and r["index"] is not None]
         closing = [r["reward"] for r in group if r["index"] is None]
         have = Counter(r["index"] for r in counted)
-        if len({(r["image"], r["tool"], *(r[k] for k in SAME)) for r in group}) > 1:
+        if len({(r["image"], r["tool"], *(r.get(k) for k in SAME)) for r in group}) > 1:
             bad[key] = "rows of different setups"
         elif any(n > 1 for n in have.values()):
             bad[key] = "a question counted twice"
@@ -77,9 +77,30 @@ def tokens(rows, part):
     return "-" if not found else f"{sum(sum(t[k] for k in KINDS[:3]) for t in found) / len(rows):,.0f} / {sum(t['output'] for t in found) / len(rows):,.0f}"
 
 
+def wasted(rows):
+    """What the void attempts used, in total per arm. A graded question's own tokens count here only when no counted row has them."""
+    counted = {(r["arm"], r["pass"], r["index"]) for r in rows if not r["void"]}
+    out = ["", "| Void attempts, not in the figures above: tokens in total, input with cache / output | Attempts | Question | Verdict turn | The tool's processing | Attempts with an unknown part |",
+           "|---|---|---|---|---|---|"]
+    for arm in ARMS:
+        void, sums, seen = [r for r in rows if r["void"] and r["arm"] == arm], {p: Counter() for p in ("question", "verdict", "processing")}, set()
+        for r in void:
+            for part, total in sums.items():
+                key = (arm, r["pass"], r["index"])
+                if part == "question" and "reward" in r:  # each try after the grade names the same question
+                    if key in counted or key in seen:
+                        continue
+                    seen.add(key)
+                total.update((r["tokens"] or {}).get(part) or {})
+        if void:
+            out.append(f"| {arm} | {len(void)} | " + " | ".join(f"{sum(t[k] for k in KINDS[:3]):,} / {t['output']:,}" for t in sums.values())
+                       + f" | {sum(not r['tokens_complete'] for r in void)} |")
+    return out if len(out) > 3 else []
+
+
 def table(rows):
     good, bad = passes(rows)
-    setups = {tuple(r[k] for k in SAME) for g in good.values() for r in g}
+    setups = {tuple(r.get(k) for k in SAME) for g in good.values() for r in g}
     if len(setups) > 1:
         raise SystemExit(f"these passes differ in one of {', '.join(SAME)}: {setups}")
     for arm in ARMS:
@@ -89,8 +110,8 @@ def table(rows):
     out = []
     if any(r["stub"] for r in rows):
         out += ["**STUB: no model answered these questions. The numbers prove the harness and nothing else.**", ""]
-    for length, _, model, effort, claude_code, bench, _ in setups:
-        out += [f"{model} at effort {effort} (the benchmark's default) in every arm, Claude Code {claude_code}, benchmark {bench}, {length} questions per pass.", ""]
+    for length, _, model, effort, claude_code, bench, _, harness in setups:
+        out += [f"{model} at effort {effort} (the benchmark's default) in every arm, Claude Code {claude_code}, benchmark {bench}, harness {harness}, {length} questions per pass.", ""]
     out += ["| Arm | Passes | Mean reward per pass | Questions 1-20 | 21-40 | Exploratory queries | Hook text per question, characters |",
             "|---|---|---|---|---|---|---|"]
     reward = {}
@@ -112,16 +133,18 @@ def table(rows):
     for arm in reward:
         flat = [r for (a, _), g in good.items() if a == arm for r in g]
         out.append(f"| {arm} | " + " | ".join(tokens(flat, p) for p in ("question", "verdict", "processing")) + " |")
-    out += ["", "| Counted questions | Claude gave no readable answer, or none in time (wrong) | Verdict turns that ran out of time | Inputs or batches the tool dropped by its own rules | Questions without a session summary (claude-mem) |", "|---|---|---|---|---|"]
+    out += ["", "| Counted questions | Claude gave no readable answer, or none in time (wrong) | Verdict turns that ran out of time | Inputs or batches the tool dropped by its own rules | Questions without a session summary (claude-mem) "
+            "| Prompts without recall, model or index not ready (engram) |", "|---|---|---|---|---|---|"]
     for arm in reward:
         flat = [r for (a, _), g in good.items() if a == arm for r in g]
         out.append(f"| {arm}: {len(flat)} | {sum(bool(r['failure']) for r in flat)} | {sum(r['verdict_timeout'] for r in flat)} "
-                   f"| {sum(sum(r['processing'].get('lost', {}).values()) for r in flat)} | {sum(r['processing'].get('summaries') == 0 for r in flat)} |")
+                   f"| {sum(sum(r['processing'].get('lost', {}).values()) for r in flat)} | {sum(r['processing'].get('summaries') == 0 for r in flat)} | {sum(r['shown']['no_recall'] for r in flat)} |")
     out += ["", "| Difference in mean reward per pass | | 95% interval | Verdict |", "|---|---|---|---|"]
     for a, b in (("builtin", "stateless"), ("engram", "builtin"), ("claude-mem", "builtin"), ("engram", "claude-mem")):
         if a in reward and b in reward:
             d, interval, word = difference(reward[a], reward[b])
             out.append(f"| {a} against {b} | {d:+.3f} | {'-' if not interval else f'{interval[0]:+.3f} to {interval[1]:+.3f}'} | {word} |")
+    out += wasted(rows)
     voids = Counter((r["arm"], r["pass"], r["void"][:90]) for r in rows if r["void"])
     out += ["", f"Passes that do not count: {len(bad)}", *[f"- {a} {n}: {why}" for (a, n), why in sorted(bad.items())],
             "", f"Void rows: {sum(voids.values())}", *[f"- {a} {n}: {why} ({k} times)" for (a, n, why), k in sorted(voids.items())]]

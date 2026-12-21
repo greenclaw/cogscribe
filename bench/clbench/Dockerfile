@@ -44,11 +44,13 @@ ENV CLAUDE_MEM_TELEMETRY=0 CLAUDE_MEM_AUTO_UPDATE=false
 RUN npx -y "claude-mem@$CLAUDE_MEM_VERSION" install --ide claude-code --provider claude --no-auto-start \
     && npx -y "claude-mem@$CLAUDE_MEM_VERSION" telemetry disable && claude plugin list && rm -rf /home/u/.npm
 # On a normal computer it fetches its search runtime and embedding model at the first search. The closed container cannot, so
-# one search with a made-up prompt fetches them here; the store of that search is removed again.
+# one search with a made-up prompt fetches them here; the store of that search is removed again. The build fails unless a search by
+# meaning answered over that one record: without it claude-mem falls back to keywords, and only a line in its answer says so.
 RUN claude-mem start && printf '%s' '{"session_id":"00000000-0000-4000-8000-000000000001","cwd":"/workspace","hook_event_name":"UserPromptSubmit","prompt":"warm up"}' \
       | claude-mem hook claude-code session-init \
-    && for i in $(seq 100); do curl -s "http://127.0.0.1:$(python3 -c 'import json; print(json.load(open("/home/u/.claude-mem/worker.pid"))["port"])')/api/search?query=warm+up" \
-      | grep -q 'keyword matching' || break; sleep 3; done \
-    && claude-mem stop && find /home/u/.claude-mem -name '*.onnx' -size +1M | grep -q . && cd /home/u/.claude-mem \
+    && ready=; for i in $(seq 100); do found=$(curl -sf "http://127.0.0.1:$(python3 -c 'import json; print(json.load(open("/home/u/.claude-mem/worker.pid"))["port"])')/api/search?query=warm+up") \
+      && printf '%s' "$found" | grep -q '"state":"ready","indexed":[1-9]' && ! printf '%s' "$found" | grep -q 'keyword matching' && ready=1 && break; sleep 3; done \
+    ; [ -n "$ready" ] || { echo "no search by meaning: $found" >&2; exit 1; } \
+    ; claude-mem stop && find /home/u/.claude-mem -name '*.onnx' -size +1M | grep -q . && cd /home/u/.claude-mem \
     && find . -mindepth 1 -maxdepth 1 ! -name models ! -name runtime ! -name settings.json ! -name .env ! -name telemetry.json \
       ! -name '.settings.json.*' -exec rm -rf {} +

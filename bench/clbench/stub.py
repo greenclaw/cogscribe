@@ -53,6 +53,8 @@ def answer(body):
                                        "<concepts><concept>how-it-works</concept></concepts><files_read></files_read>"
                                        "<files_modified></files_modified></observation>"}[kind]
     clear = re.findall(r"`(engram pending clear --dir [^`]+)`", text)  # the skill shows a template first
+    if clear and body.get("tools") and os.environ.get("STUB_FAIL") == "curator-talks":  # it ends well and has done nothing: engram records what it said
+        return "text", "The answer is 4711, see SELECT count(*) FROM orders. I met no quota and no usage limit."
     if clear and body.get("tools"):
         n = re.sub(r"\W", "", clear[-1])[-6:].lower()
         change = json.dumps(CHANGE).replace("{n}", n)
@@ -107,8 +109,10 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(40)
             if os.environ.get("STUB_FAIL") == "observation-overload":
                 return self.reply(json.dumps({"type": "error", "error": {"type": "overloaded_error", "message": "stub refuses"}}).encode(), status=529)
-        if os.environ.get("STUB_FAIL") in OBSERVER and "haiku" in str(body.get("model")):  # only claude-mem's observer uses this model
-            status, kind, headers = OBSERVER[os.environ["STUB_FAIL"]]
+        mode, whole = os.environ.get("STUB_FAIL"), json.dumps(body)
+        curator = mode == "curator-limit" and "engram pending clear --dir" in whole
+        if mode in OBSERVER and "haiku" in str(body.get("model")) or curator or mode == "limit":  # only claude-mem's observer uses this model
+            status, kind, headers = OBSERVER["observer-limit" if curator or mode == "limit" else mode]
             return self.reply(json.dumps({"type": "error", "error": {"type": kind, "message": "stub refuses"}}).encode(), status=status, headers=headers)
         if os.environ.get("STUB_FAIL", "").isdigit():  # the API refuses: 401 for a dead login, 429 for a limit
             data = json.dumps({"type": "error", "error": {"type": "authentication_error", "message": "stub refuses: invalid bearer token"}}).encode()

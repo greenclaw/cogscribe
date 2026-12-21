@@ -19,13 +19,15 @@ def stream(session=SESSION, **final):
 
 
 HOOK = {"engram": "engram semantic recall ...", "claude-mem": "# claude-mem status"}
+EVENT = {"engram": "UserPromptSubmit", "claude-mem": "SessionStart"}
+ANSWER = "The answer is 4711: SELECT count(*) FROM orders; the quota of the usage limit table"  # text of a reply, with words of a limit
 
 
 def answered(arm):
     """A question at which nothing went wrong, as settle() sees it before the grade."""
     tool = {"engram": {"recalled": True, "queued": True}, "claude-mem": {"session": {"prompts": 2, "calls": 3}}}.get(arm, {})
     return {"session": SESSION, "index_before": 3, "tool": tool, "settled": {"ended": True, "waited_s": 5, "error": None},
-            "shown": {"index_chars": 0 if arm == "stateless" else 50, "hooks": [{"event": "x", "text": HOOK[arm]}] if arm in HOOK else []}}
+            "shown": {"index_chars": 0 if arm == "stateless" else 50, "hooks": [{"event": EVENT[arm], "text": HOOK[arm]}] if arm in HOOK else []}}
 
 
 def finished(arm):
@@ -70,6 +72,8 @@ def test_rules():
     assert "claude-mem inactive" in changed(rows.unready, answered, "claude-mem", "tool", "session", None)
     assert "claude-mem inactive" in changed(rows.unready, answered, "claude-mem", "tool", "session", "calls", 0)
     assert "claude-mem inactive" in changed(rows.unready, answered, "claude-mem", "shown", "hooks", [])
+    later = [{"event": "PreToolUse", "text": "claude-mem Smart search index for the pending memory lookup"}]  # says nothing about the session's start
+    assert "session start" in changed(rows.unready, answered, "claude-mem", "shown", "hooks", later)
     assert "without a tool" in changed(rows.unready, answered, "builtin", "shown", "hooks", [{"event": "x", "text": "y"}])
     assert "index" in changed(rows.unready, answered, "builtin", "shown", "index_chars", 0)
     assert "stateless" in changed(rows.unready, answered, "stateless", "shown", "index_chars", 9)
@@ -89,6 +93,7 @@ def test_trouble():
                       (line("Observer failed {provider=claude, kind=auth_invalid} x"), "observer failed: auth_invalid"),
                       (line("SDK returned non-XML prose response and the queued batch has no try left — dropping it {outputClass=prose, preview=API Error: 400 x}"), "a batch met an API error"),
                       (line("Generator failed {provider=claude, error=x} x"), "observer failed: error"),
+                      (line("Oversized field compression failed; falling back to truncation {field=tool_input, originalChars=20000} API Error: 529"), "shorten an input"),
                       (line("Conversation observation request failed; this turn is not observed {promptNumber=2} Claude standalone prompt failed (success): API Error: 529"), "API error")):
         error, lost = rows.trouble(look(), look(log))
         assert part in error and not lost, (log, error, lost)
@@ -98,8 +103,10 @@ def test_trouble():
     given_up = line("Batch parked: its paid-send budget is spent, so it is not resent {parkedMessageIds=[1]}") + line("Dropping the buffered summarize after its one rescue pass") \
         + line("Conversation observation request failed; this turn is not observed {promptNumber=2} aborted")
     given_up += line("SDK returned non-XML prose response and the queued batch has no try left — dropping it {outputClass=prose, preview=Nothing to note}")
+    given_up += line("Oversized field compression unusable; falling back to truncation {reason=empty-or-timeout}") \
+        + line("Oversized field too large to condense; falling back to truncation {maxTokens=1}") + line("Conversation observations could not be stored {promptNumber=2} x")
     assert rows.trouble(look(aTotal=2), look(given_up, aTotal=5, evictedParkedObserverInputsTotal=1)) \
-        == (None, {"aTotal": 3, "batch given up": 2, "summary given up": 1, "observation failed": 1})
+        == (None, {"aTotal": 3, "batch given up": 2, "summary given up": 1, "observation failed": 1, "input cut": 2, "observation not stored": 1})
 
 
 def test_call():
@@ -113,7 +120,7 @@ def test_call():
     for seen, own in (([work], True), ([work, retry], False), ([], False)):  # out of time: at work, waiting for the API, nothing at all
         assert rows.call({"code": None, "stdout": "\n".join(map(json.dumps, seen)), "stderr": "timeout"})["own"] is own
     assert not good["own"]
-    assert rows.LIMIT.search("You've hit your limit") and rows.LIMIT.search("api error: 429 rate_limit_error") and not rows.LIMIT.search("no verdict turn")
+    assert rows.LIMIT.search("You've hit your limit") and rows.LIMIT.search("You've hit your 5-hour limit · resets 7pm") and rows.LIMIT.search("api error: 429 rate_limit_error") and not rows.LIMIT.search("no verdict turn")
 
 
 def test_transcript():
@@ -126,6 +133,10 @@ def test_transcript():
         {"type": "assistant", "message": {"content": [{"type": "text", "text": VERDICT}]}}, {"type": "queue-operation"})) + "\n{half a line")
     s = rows.shown(seen)
     assert s["index_chars"] == 5 and [h["text"] for h in s["hooks"]] == ["a\nb", "plain"] and s["slowest_ms"] == 7
+    late, building = "engram: no recall for this prompt - the embedding model did not load in time", "engram: index is still building (3/9 notes)"
+    hits = "engram semantic recall (x):\n- [project] n - d (/p)\n"
+    s = rows.shown([{"attachment": {"type": "hook_success", "hookEvent": "UserPromptSubmit", "stdout": t}} for t in (f"{building}\n{late}\n", hits + building, hits, f"{building}\n")])
+    assert s["no_recall"] == 2 and "".join(h["text"] for h in s["hooks"]) == hits * 2  # two prompts got notes, and only the notes are context
     assert not rows.has_verdict(seen, VERDICT)  # said by the model, not to it
     assert rows.has_verdict([{"type": "user", "message": {"content": f"FEEDBACK: {VERDICT}\n"}}], VERDICT)
     assert rows.has_verdict([{"type": "user", "message": {"content": [{"type": "text", "text": VERDICT}]}}], VERDICT)
@@ -133,11 +144,11 @@ def test_transcript():
         == {"added": 1, "changed": 1, "removed": 1, "index": True}
 
 
-def row(arm, number, index, reward=0.5, void=None, **change):
+def row(arm, number, index, reward=None, void=None, **change):
     zero = dict.fromkeys(rows.KINDS, 0)
-    setup = {"length": 3, "stub": False, "model": "m", "effort": "low", "claude_code": "1", "bench": "b", "bench_image": "i", "image": "i", "tool": None}
-    counted = {"reward": reward, "queries": 1, "failure": None, "verdict_timeout": False, "processing": {}, "drifted": False, "shown": {"hook_chars": 0}, "tokens": {"question": zero, "verdict": zero, "processing": None}}
-    return {"arm": arm, "pass": number, "index": index, "void": void, **setup, **({} if void else counted), **change}
+    setup = {"length": 3, "stub": False, "model": "m", "effort": "low", "claude_code": "1", "bench": "b", "bench_image": "i", "image": "i", "tool": None, "harness": "h"}
+    counted = {"reward": 0.5 if reward is None else reward, "queries": 1, "failure": None, "verdict_timeout": False, "processing": {}, "drifted": False, "shown": {"hook_chars": 0, "no_recall": 0}, "tokens": {"question": zero, "verdict": zero, "processing": None}}
+    return {"arm": arm, "pass": number, "index": index, "void": void, **setup, **({"tokens": None, "tokens_complete": False, **({} if reward is None else {"reward": reward})} if void else counted), **change}
 
 
 def test_analysis():
@@ -158,9 +169,15 @@ def test_analysis():
     assert analyze.table([{**r, "stub": True} for r in whole]).startswith("**STUB")
     assert "at effort low" in analyze.table(whole)
     lossy = [row("claude-mem", 1, i, failure="timeout" if i else None, processing={"lost": {"xTotal": 2}}) for i in range(3)]
-    assert "| claude-mem: 3 | 2 | 0 | 6 | 0 |" in analyze.table(lossy)
+    assert "| claude-mem: 3 | 2 | 0 | 6 | 0 | 0 |" in analyze.table(lossy)
+    five, nothing = {k: 5 for k in rows.KINDS}, {"verdict": None, "processing": None}
+    void = [row("builtin", 1, 0, void="api error", tokens={"question": five, **nothing}, tokens_complete=True),  # before the grade: its own tokens
+            row("builtin", 1, 1, void="x", reward=0.5, tokens={"question": five, "verdict": five, "processing": None}, tokens_complete=True),  # the counted row has the question's
+            *[row("builtin", 2, 0, void="x", reward=0.5, tokens={"question": five, "verdict": five, "processing": None}, tokens_complete=True)] * 2,  # no counted row
+            row("builtin", 1, 2, void="interrupted")]
+    assert "| builtin | 5 | 30 / 10 | 45 / 15 | 0 / 0 | 1 |" in analyze.table([*whole, *void]) and "Void attempts" not in analyze.table(whole)
     for other in ([row("engram", 1, i, model="other") for i in range(3)], [row("builtin", 2, i, image="rebuilt") for i in range(3)],
-                  [row("builtin", 2, i, tool="another commit") for i in range(3)]):
+                  [row("builtin", 2, i, tool="another commit") for i in range(3)], [row("builtin", 2, i, harness="edited") for i in range(3)]):
         try:
             analyze.table([*whole, *other])
         except SystemExit:
@@ -171,7 +188,10 @@ def test_analysis():
 def test_row_written_but_not_noted():
     with tempfile.TemporaryDirectory() as d:
         p = passes.Pass.__new__(passes.Pass)
-        p.dir, p.arm, p.number, p.length, p.stub, p.env = Path(d), "builtin", 1, 1, True, {}
+        p.dir, p.arm, p.number, p.length, p.stub, p.env = Path(d), "builtin", 1, 0, True, {}
+        p.s = {"done": 0, "graded": {"reward": 1.0, "success": True, "queries": 1, "failure": None, "used": {"output": 7}}, "open": 0, "steps": []}
+        assert p.run() == 0 and p.rows()[0]["reward"] == 1.0 and p.rows()[0]["tokens"]["question"] == {"output": 7}  # killed after the grade
+        p.length = 1
         p.s = {"done": 0, "graded": {"steps": [["ANSWER", "x"]]}, "open": 0, "steps": []}
         (p.dir / "rows.jsonl").write_text(json.dumps(row("builtin", 1, 0)) + "\n")
         assert p.run() == 0 and p.s["done"] == 1 and p.s["steps"] == [[["ANSWER", "x"]]] and len(p.rows()) == 1
@@ -185,8 +205,8 @@ class Fake:
         self.verdict, self.feedback, self.stop_hook, self.idle = stream(), VERDICT, (0, ""), True
         self.tool = {"engram": {"errors": {}, "recalled": [SESSION], "pending": [SESSION], "curator": None},
                      "claude-mem": {"status": {}, "faults": [], "drops": [], "calls": {"haiku": [3, 1, 1, 1, 1]}, "observations": 1, "summaries": 1,
-                                    "session": {"prompts": 2, "calls": 3}}}.get(arm, {})
-        self.curate_code = 0
+                                    "idle": True, "session": {"prompts": 2, "calls": 3}}}.get(arm, {})
+        self.curate_code = self.code = 0
         self.curator = {"uuid": "u", "is_error": False, "num_turns": 3, "modelUsage": {}}
         self.__dict__.update(change)
 
@@ -194,7 +214,7 @@ class Fake:
         code, out, err = 0, "", ""
         if command.startswith("claude -p"):
             out = self.verdict
-            code = 0 if '"result"' in out else None
+            code = self.code if '"result"' in out else None
         elif command.startswith("claude-mem"):
             code, err = self.stop_hook
         elif command.startswith("engram pending"):
@@ -202,7 +222,7 @@ class Fake:
         elif command.startswith("engram curate"):
             self.tool, code = {**self.tool, "curator": self.curator, "pending": []}, self.curate_code
         elif command.startswith("cat"):
-            hook = [{"attachment": {"type": "hook_additional_context", "hookEvent": "x", "content": HOOK[self.arm]}}] if self.arm in HOOK else []
+            hook = [{"attachment": {"type": "hook_additional_context", "hookEvent": EVENT[self.arm], "content": HOOK[self.arm]}}] if self.arm in HOOK else []
             out = "\n".join(json.dumps(x) for x in [*hook, {"type": "user", "message": {"content": self.feedback}}])
         return {"code": code, "stdout": out, "stderr": err}
 
@@ -219,12 +239,12 @@ class Fake:
 AT_WORK = "\n".join(json.dumps(x) for x in ({"subtype": "init", "session_id": SESSION}, {"type": "assistant", "message": {"content": []}}))  # killed there
 
 
-def question(d, arm, after=None, call=None, **change):
+def question(d, arm, after=None, call=None, kind=Fake, **change):
     """Drive a question through the real settle(), grade() and after(). `after` changes the container once the grade is known,
     `call` is what Claude's one call of the question gives."""
     p = passes.Pass.__new__(passes.Pass)
-    p.dir, p.arm, p.number, p.at, p.stamp, p.wait_limit, p.env = Path(d), arm, 1, 0, "x", 9, {}
-    p.s, p.ready, p.restored, p.agent = {"done": 0, "graded": None, "open": None, "steps": []}, None, False, Fake(arm)
+    p.dir, p.arm, p.number, p.at, p.stamp, p.wait_limit, p.env, p.stub = Path(d), arm, 1, 0, "x", 9, {}, True
+    p.s, p.ready, p.restored, p.agent = {"done": 0, "graded": None, "open": None, "steps": []}, None, False, kind(arm)
     p.open()
     p.agent.__dict__.update(change)
     p.session = SESSION
@@ -238,8 +258,11 @@ def question(d, arm, after=None, call=None, **change):
         p.settle()
         p.grade({"index": 0, "steps": [], "reward": 1.0, "success": True, "queries": 0, "failure": None, "feedback": VERDICT, "memory": ""})
         p.agent.__dict__.update(after or {})
+        p.used = None  # what a runner started anew knows of the question is in `graded`
         p.after()
-    except passes.Void as e:
+    except passes.Void as e:  # as stretch() and go() do it
+        p.stopped = e.limit
+        p.write(0, str(e), **p.cost())
         return p, str(e)
     return p, None
 
@@ -266,11 +289,50 @@ def test_a_faulty_question_writes_no_row():
     for arm, change in before_grade:
         with tempfile.TemporaryDirectory() as d:
             p, reason = question(d, arm, **change)
-            assert reason and not p.rows() and not p.s["graded"] and not p.agent.saved, (arm, change)  # no grade yet: may be asked again
+            assert reason and all(r["void"] and "reward" not in r and r["tokens_complete"] is not None for r in p.rows()) and not p.s["graded"] and not p.agent.saved, (arm, change)  # no grade yet: may be asked again
     for arm, change in after_grade:
         with tempfile.TemporaryDirectory() as d:
             p, reason = question(d, arm, after=change)
-            assert reason and not p.rows() and p.s["graded"] and p.agent.saved == ["answered.tar"], (arm, change)  # graded: never asked again
+            assert reason and all(r["void"] and r["reward"] == 1.0 and r["tokens"]["question"] for r in p.rows()) and p.s["graded"] and p.agent.saved == ["answered.tar"], (arm, change)  # graded: never asked again
+
+
+def test_no_answer_text_in_a_row():
+    """What a reply says never reaches rows.jsonl and never looks like a usage limit; what the API says does stop the runner."""
+    done = {"uuid": "u", "is_error": False, "num_turns": 3, "modelUsage": {"m": {"outputTokens": 7}}}
+    said = {"errors": {"auto-error": f"2026-12-21T10:00:00Z uncleared: {ANSWER}"}, "recalled": [SESSION], "pending": [SESSION], "curator": done}
+    refused = {**said, "errors": {"auto-error": "2026-12-21T10:00:00Z exit 1: You've hit your 5-hour limit · resets 7:05pm (UTC); not cleared: x"}, "curator": {**done, "is_error": True}}
+
+    class Curates(Fake):
+        def exec(self, command, timeout, env=(), stdin=None):
+            r = super().exec(command, timeout, env, stdin)
+            if command.startswith("engram curate"):
+                self.tool = self.left
+                return {"code": 1, "stdout": "", "stderr": f"engram curate auto: {self.left['errors']['auto-error']}"}
+            return r
+
+    cases = [("engram", {"left": said, "__class__": Curates}, False, "auto-error"), ("engram", {"left": refused, "__class__": Curates}, True, "auto-error"),
+             ("builtin", {"verdict": stream(result=ANSWER), "code": 1}, False, "bad exit"),
+             ("builtin", {"verdict": stream(is_error=True, result=f"You've hit your limit {ANSWER}")}, True, "an error result"),
+             ("claude-mem", {"stop_hook": (0, f"claude-mem: {ANSWER}")}, True, "Stop hook failed")]
+    for arm, change, stops, part in cases:
+        with tempfile.TemporaryDirectory() as d:
+            p, reason = question(d, arm, after={k: v for k, v in change.items() if k != "__class__"}, kind=change.get("__class__", Fake))
+            text = (Path(d) / "rows.jsonl").read_text()
+            assert part in reason and p.stopped is stops, (arm, reason, p.stopped)
+            assert not any(x in text for x in ("4711", "SELECT", "limit")) and p.rows()[0]["reward"] == 1.0, text
+            assert arm != "engram" or p.rows()[0]["tokens"]["processing"]["output"] == 7
+
+
+def test_harness_changed():
+    with tempfile.TemporaryDirectory() as d:
+        p = passes.Pass.__new__(passes.Pass)
+        p.dir, p.arm, p.number, p.stub, p.env = Path(d), "builtin", 1, True, {"harness": "another"}
+        try:
+            p.write(0, None, reward=1.0)
+        except SystemExit:
+            assert not p.rows()
+        else:
+            raise AssertionError("a row of a changed harness was written")
 
 
 def test_scan_after_a_crash():
