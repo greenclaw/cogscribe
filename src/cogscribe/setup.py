@@ -27,11 +27,10 @@ PLUGIN = f"cogscribe@{MARKETPLACE}"
 OLD_PLUGIN = "engram@engram"  # before the rename; also the id of another vendor's plugin
 CLAUDE_TIMEOUT_S = 300  # one `claude plugin` call; its own git clone gives up after 120 s
 SELFTEST_TIMEOUT_S = 120  # a cold load of the model from a slow disk; also the hook's own time budget in the self-test
-# our command in a hook entry: bare, an absolute or ~ path (quoted or not), `uv run --project <path> cogscribe hook ...`,
-# under this name or the old one, engram
-_CALL = r"""(?:"((?:[^"]*/)?NAME)"|'((?:[^']*/)?NAME)'|(?:^|(?<=[\s"']))((?:[^\s"']*/)?NAME))\s+""".replace(
-    "NAME", "(?:cogscribe|engram)")
-HOOK_CALLS = {c: re.compile(_CALL + c.replace(" ", r"\s+") + r"""(?=$|[\s;&|"'])""")
+# the word before our subcommand in a hook entry, as a shell reads it: bare, a path, quoted in whole or in part
+# ("$HOME"/bin/cogscribe hook), after `uv run --project <path>` or inside sh -c "..."
+_WORD = r"""(?:^|(?<=[\s"']))((?:"[^"]*"|'[^']*'|[^\s"'])+)\s+"""
+HOOK_CALLS = {c: re.compile(_WORD + c.replace(" ", r"\s+") + r"""(?=$|[\s;&|"'])""")
               for c in ("hook", "pending add", "check-note")}
 
 
@@ -92,13 +91,15 @@ def _user_files() -> list[Path]:
 def _whose(word: str, before: str) -> str | None:
     """Whose command a hook starts by this word, `before` being the entry's text up to it: "cogscribe"; "engram", the old
     name as our link (scripts/reinstall.sh); "old", this tool from before the rename; "gone", an engram that is not there;
-    None, another tool called engram."""
+    "unknown", a path that cannot be resolved here; None, another tool called engram."""
     if Path(word).name == "cogscribe":
         return "cogscribe"
     if "/" not in word and re.search(r"\buv\s+run\b[^;&|]*$", before):
         return "old"  # a checkout's command, whatever PATH holds; the other tool of that name is no Python project
     p = Path(os.path.expandvars(word)).expanduser()
     if not p.is_absolute():
+        if "/" in word:
+            return "unknown"
         p = Path(shutil.which("engram") or Path.home() / ".local" / "bin" / "engram")
     if not p.exists():
         return "gone"
@@ -109,9 +110,9 @@ def _whose(word: str, before: str) -> str | None:
         return "old" if b"from engram.cli import main" in f.read(1000) else None
 
 
-def _calls(settings: dict, command: str = "hook") -> set[str]:
-    """How the hook entries of these settings call `cogscribe <command>` (_whose); empty: they do not."""
-    hooks, found = settings.get("hooks"), set()
+def _entries(settings: dict, command: str):
+    """(word, the entry's text before it) of every hook entry that calls `<command>` of a cogscribe or an engram."""
+    hooks = settings.get("hooks")
     for groups in hooks.values() if isinstance(hooks, dict) else ():
         for g in groups if isinstance(groups, list) else ():
             for h in (g.get("hooks") if isinstance(g, dict) else None) or ():
@@ -119,14 +120,24 @@ def _calls(settings: dict, command: str = "hook") -> set[str]:
                     args = h.get("args") if isinstance(h.get("args"), list) else []
                     text = " ".join(map(str, [h.get("command") or "", *args]))
                     for m in HOOK_CALLS[command].finditer(text):
-                        found.add(_whose(next(filter(None, m.groups())), text[:m.start()]))
-    return found - {None}
+                        word = re.sub("[\"']", "", m[1])
+                        if word.rpartition("/")[2] in ("cogscribe", "engram"):
+                            yield word, text[:m.start()]
+
+
+def _calls(settings: dict, command: str = "hook") -> set[str]:
+    """How the hook entries of these settings call `cogscribe <command>` (_whose); empty: they do not."""
+    return {_whose(*e) for e in _entries(settings, command)} - {None, "unknown"}
 
 
 def _old_name(sources) -> str:
     """The end of the step's line when hooks call us by the old name ('' when none do). Fails the step where that makes
     everything run twice (the version from before the rename still there, or a command registered under both names) and
-    where a hook's engram is not there."""
+    where a hook's engram is not there; names the hooks it cannot judge."""
+    for p, s in sources:
+        for word in sorted({e[0] for c in HOOK_CALLS for e in _entries(s, c) if _whose(*e) == "unknown"}):
+            print(f"note: {p} calls {word}, which cannot be checked from here; if it is this tool's old name, every recall "
+                  "and commit may run twice: write cogscribe there instead")
     calls = {c: {name: p for p, s in sources for name in _calls(s, c)} for c in HOOK_CALLS}
     for c, by in calls.items():
         if "old" in by:
@@ -332,14 +343,24 @@ def _auto_memory_note() -> str | None:
 
 
 def _old_variables() -> list[str]:
-    """The ENGRAM_* variables, set here or by a settings file's env, that nothing reads any more."""
-    names = set(os.environ)
-    try:
-        for _, s in _read([*_managed_files(), *_user_files()]):
-            names |= set(s["env"]) if isinstance(s.get("env"), dict) else set()
-    except StepFailed:  # the hooks step reports it
-        pass
-    return sorted(n for n in names if n.startswith("ENGRAM_") and n not in OLD_SWITCHES)
+    """A line for each ENGRAM_* variable, set here or by a settings file's env, that nothing reads any more, and for each
+    settings file that cannot be read (the hooks step need not have read them all)."""
+    names, bad = set(os.environ), []
+    for files in (_managed_files, _user_files):
+        try:
+            paths = files()
+        except StepFailed as e:
+            bad.append(e)
+            continue
+        for p in paths:
+            try:
+                for _, s in _read([p]):
+                    names |= set(s["env"]) if isinstance(s.get("env"), dict) else set()
+            except StepFailed as e:
+                bad.append(e)
+    return [*(f"note: variables that the settings set are not all checked: {e}" for e in bad),
+            *(f"note: {n} is set and no longer read; its name is now COGSCRIBE_{n.removeprefix('ENGRAM_')}"
+              for n in sorted(names) if n.startswith("ENGRAM_") and n not in OLD_SWITCHES)]
 
 
 NEXT = f"""
@@ -370,8 +391,8 @@ def run(check: bool = False, plugin: bool = True) -> int:
         print(f"{name}: {line}", flush=True)
     if plugin and (note := _auto_memory_note()):
         print(note)
-    for v in _old_variables():
-        print(f"note: {v} is set and no longer read; its name is now COGSCRIBE_{v.removeprefix('ENGRAM_')}")
+    for line in _old_variables():
+        print(line)
     if not ready:
         print("Cogscribe is not ready: fix the failed steps above, then run cogscribe setup again")
         return 1

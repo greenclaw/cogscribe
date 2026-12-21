@@ -119,6 +119,18 @@ def test_other_old_variables_are_not_read_and_setup_names_them(box, capsys, monk
         ("ENGRAM_AUTO_IDLE_S", "COGSCRIBE_AUTO_IDLE_S"), ("ENGRAM_RELEVANCE_FLOOR", "COGSCRIBE_RELEVANCE_FLOOR")]
 
 
+@pytest.mark.parametrize("args", [("--no-plugin",), ()])
+def test_an_unreadable_settings_file_hides_no_old_variable_of_the_others(box, capsys, args):  # noqa: F811
+    box.user.write_text(json.dumps({"env": {"ENGRAM_RELEVANCE_FLOOR": "0.4"}}))
+    bad = box.project / ".claude" / "settings.local.json"
+    bad.write_text("{")
+    if not args:  # the hooks step is content with the managed hooks and reads no user file
+        box.managed.write_text(json.dumps({"allowManagedHooksOnly": True, **json.loads(_hook_settings("cogscribe hook"))}))
+    rc, _, out = _setup(capsys, *args)
+    assert rc == 0 and "note: ENGRAM_RELEVANCE_FLOOR is set" in out
+    assert re.search(rf"note: .*{re.escape(str(bad))}", out)
+
+
 # --- recall already in a session --------------------------------------------------------------------------------------
 
 def test_lines_printed_under_the_old_header_are_not_repeated(tmp_path, monkeypatch, capsys, notes):  # noqa: F811
@@ -138,7 +150,9 @@ def link(box, target="cogscribe"):  # noqa: F811
 
 
 @pytest.mark.parametrize("form", ["engram hook", "{bin}/engram hook", '"{bin}/engram" hook', "~/.local/bin/engram hook",
-                                  "ENGRAM_DISABLE=0 engram hook -k 5", 'sh -c "engram hook"'])
+                                  "ENGRAM_DISABLE=0 engram hook -k 5", 'sh -c "engram hook"',
+                                  '"$HOME"/.local/bin/engram hook', '"${{HOME}}/.local/bin/engram" hook',
+                                  'sh -c \'"$HOME"/.local/bin/engram hook\''])
 def test_hooks_through_our_link_count_as_registered(box, capsys, form):  # noqa: F811
     link(box)
     home_bin = Path.home() / ".local" / "bin"
@@ -183,7 +197,16 @@ def test_hooks_of_an_old_checkout_fail_the_step(box, capsys, form, on_path):  # 
     assert rc == 1 and "still runs this tool's old version" in line["hooks"] and box.calls() == []
 
 
-@pytest.mark.parametrize("form", ["engram hook", "~/.local/bin/engram hook", "{bin}/engram hook"])
+@pytest.mark.parametrize("form", ["$NOT_SET_HERE/bin/engram hook", "$(brew --prefix)/bin/engram hook", ".venv/bin/engram hook"])
+def test_a_hook_that_cannot_be_resolved_is_named_not_judged(box, capsys, form):  # noqa: F811
+    link(box)  # PATH's engram is ours, and says nothing about the one in the hook
+    box.user.write_text(_hook_settings(form))
+    rc, line, out = _setup(capsys)
+    assert rc == 0 and line["hooks"] == "ok (plugin cogscribe@cogscribe)"
+    assert out.count("cannot be checked") == 1 and str(box.user) in out and "/bin/engram" in out
+
+
+@pytest.mark.parametrize("form", ["engram hook", "~/.local/bin/engram hook", "{bin}/engram hook", '"$HOME"/.local/bin/engram hook'])
 def test_hooks_that_call_a_removed_engram_fail_the_step(box, capsys, form):  # noqa: F811
     box.user.write_text(_hook_settings(form.format(bin=box.root / "bin")))
     rc, line, _ = _setup(capsys)
@@ -289,6 +312,13 @@ def test_reinstall_knows_its_own_engram_however_it_is_linked(tmp_path, reinstall
 def test_the_benchmark_refuses_a_commit_after_the_rename():
     r = subprocess.run([sys.executable, str(ROOT / "bench" / "value" / "run.py"), "build"], capture_output=True, text=True)
     assert r.returncode == 1 and r.stderr.count("\n") == 1 and "HEAD holds no src/engram" in r.stderr
+
+
+@pytest.mark.parametrize("ref", ["no-such-branch", "0123456789012345678901234567890123456789"])
+def test_the_benchmark_shows_gits_reason_for_an_unknown_commit(ref):
+    r = subprocess.run([sys.executable, str(ROOT / "bench" / "value" / "run.py"), "build", "--engram", ref],
+                       capture_output=True, text=True)
+    assert r.returncode == 1 and "fatal: " in r.stderr and "src/engram" not in r.stderr.splitlines()[-1]
 
 
 # --- where the word may still stand ----------------------------------------------------------------------------------

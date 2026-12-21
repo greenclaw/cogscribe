@@ -65,8 +65,8 @@ if [[ -d $tools/engram || -L $old ]]; then
   ln -sfn cogscribe $old || fail "hooks that call $old find nothing; run: ln -sfn cogscribe $old"
   trap - INT TERM HUP
   exec 9>&-
-  installed=$(uv tool list 2>/dev/null)
-  [[ $uninstalled == yes && $'\n'$installed != *$'\n'"engram v"* ]] || fail "the old version is still installed; run: uv tool uninstall engram, then this script again"
+  installed=$(uv tool list) || fail "cannot list the uv tools (above), so it is unknown whether the old version is gone. Hooks already get the new one; run this script again"
+  [[ $uninstalled == yes && $'\n'$installed != *$'\n'"engram v"* ]] || fail "the old version is still installed. Hooks already get the new one; run this script again. To remove it by hand: uv tool uninstall engram; ln -sfn cogscribe $old (the uninstall takes that link away, and hooks need it)"
 fi
 mkdir $tmp/store
 print -r -- $'---\nname: reinstall-probe\ndescription: how to reinstall the cogscribe tool\ntype: project\n---\nReinstall the cogscribe tool.' >$tmp/store/reinstall-probe.md
