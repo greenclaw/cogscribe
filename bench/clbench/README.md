@@ -2,8 +2,9 @@
 
 engram is Cogscribe, called engram until 2026-12-21. The measured version, the rows and this code keep the old name.
 
-**No result yet.** This folder holds the harness. It has run from start to finish only against a stub of the model API, and the scored
-runs come later.
+**No result yet.** This folder holds the harness. It has run from start to finish against a stub of the model API, and once with the real
+model: 3 questions in each arm with memory, to check the harness. Nine questions say nothing about which arm is better. The scored runs
+come later.
 
 **The question.** Claude answers 40 questions about an unknown database, each in a fresh conversation. After question 20 the schema
 changes, so earlier notes go stale. Does engram on top of Claude Code's built-in memory raise the score, above all after the change?
@@ -43,6 +44,8 @@ conversation does not.
 - The benchmark announces the schema change in the prompt of question 21.
 - engram curates right after each question. As shipped it starts at a later stop, half an hour after the session went quiet.
 - engram's prompt hook sees the benchmark's prompt, which is mostly the same service text each time. Its output is recorded as it is.
+- Because of the first point Claude writes most facts into its own notes before a tool gets to them. In the check with the real model
+  engram's curator found nothing to add after any of its 3 questions, and engram's hook showed a note that the memory index lists anyway.
 
 ## What differs from the original benchmark
 
@@ -148,6 +151,8 @@ files is not continued, and passes with different digests do not go into one tab
 - The author works on engram's side. The rules above are fixed before the first scored run.
 - claude-mem is judged as it runs under `claude -p` with the help listed above. Daily use in an open session may differ.
 - The tokens of a call that ran out of time are not known, or appear under the verdict turn.
+- The verdict turn's tokens are the session's total minus the question's, since Claude Code reports the total of a resumed session. In the
+  9 real sessions this total was the sum of the transcript's requests, plus the subagent's where Claude had started one.
 - After a resumed question, claude-mem's worker starts anew and its observer has lost its running conversation. Such rows are marked `restored`.
 - Hooks load a model on each prompt. On a busy machine engram's hook can miss its ten seconds and give no notes. The slowest hook
   and the machine's load are in each row.
