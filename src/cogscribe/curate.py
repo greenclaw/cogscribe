@@ -198,26 +198,24 @@ def _diff(edits, mem_dir: Path) -> str:
     return "".join(out)
 
 
-def _refuse_nested(d: Path) -> None:
-    """Read-only: a store inside another repo can get no provenance commit of its own."""
+def _refuse_nested(d: Path) -> Path | None:
+    """Read-only: a store inside another repo that does not ignore it can get no provenance commit of its own.
+    Returns the store's own repo root, None when it has no repo yet."""
     try:
         top = journal._toplevel(d)
     except (subprocess.SubprocessError, OSError, RuntimeError) as e:
         raise CurateError(f"cannot read the git state of {d} — nothing written: {_git_detail(e)}") from e
     if journal._inside(top, d):
         raise CurateError(f"{d} is inside repo {top}: no provenance commit possible — nothing written "
-                          "(make the store its own repo or move it out)")
+                          "(make the store its own repo, ignore it in the outer repo, or move it out)")
+    return top
 
 
 def _ensure_undo(d: Path) -> None:
     """Before any write: the store is its own repo (journal init path) and every note is committed (a journal
     snapshot), so the curate commit holds only the curator's change. Refuses (CurateError) otherwise."""
     try:
-        top = journal._toplevel(d)
-        if journal._inside(top, d):
-            raise CurateError(f"{d} is inside repo {top}: no provenance commit possible — nothing written "
-                              "(make the store its own repo or move it out)")
-        if top is None:
+        if _refuse_nested(d) is None:
             journal._git(d, "init", "-q")
         journal._ensure_ignore(d)
         # as journal.commit: a lock older than STALE_LOCK_S is a git killed mid-commit; a fresh one fails below

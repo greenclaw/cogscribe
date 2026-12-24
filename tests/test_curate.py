@@ -6,6 +6,13 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from test_journal import (
+    IGNORED,
+    TRACKABLE,
+    broken_check_ignore,
+    outer_repo,
+    outer_state,
+)
 
 from cogscribe.cli import main
 from cogscribe.core import _split_frontmatter
@@ -243,6 +250,50 @@ def test_nested_store_is_refused_and_nothing_written(tmp_path, git_repo, capsys)
     assert not (mem / "n.md").exists() and "old desc" in (mem / "a.md").read_text()
     assert not (mem / ".cogscribe").exists()  # refused before the store lock: nothing created
     assert subprocess.run(["git", "-C", str(outer), "rev-parse", "-q", "--verify", "HEAD"]).returncode != 0
+
+
+def test_store_the_outer_repo_ignores_gets_its_commit(tmp_path):
+    outer = tmp_path / "outer"
+    mem = outer / "memory"
+    _note(mem, "a")
+    outer_repo(outer, IGNORED)
+    before = outer_state(outer)
+    assert apply(mem, {"changes": [{"op": "UPDATE", "target": "a", "description": "changed"}]}) is True
+    assert _git(mem, "log", "--format=%s").splitlines() == ["cogscribe: curate (UPDATE)",
+                                                            "cogscribe: journal before curate (2 files)"]
+    assert outer_state(outer) == before
+
+
+@pytest.mark.parametrize("ignore, force", TRACKABLE.values(), ids=TRACKABLE)
+def test_store_the_outer_repo_could_track_is_refused(tmp_path, ignore, force):
+    outer = tmp_path / "outer"
+    mem = outer / "memory"
+    _note(mem, "a")
+    outer_repo(outer, ignore, *([mem / "a.md"] if force else []))
+    before = outer_state(outer)
+    with pytest.raises(CurateError, match="is inside repo"):
+        apply(mem, {"changes": [{"op": "UPDATE", "target": "a", "description": "changed"}]})
+    assert [p.name for p in mem.iterdir()] == ["a.md"] and "old desc" in (mem / "a.md").read_text()
+    assert outer_state(outer) == before
+
+
+def test_nested_refusal_names_the_three_ways_out(tmp_path, git_repo):
+    outer = git_repo(tmp_path / "outer")
+    _note(outer / "memory", "a")
+    with pytest.raises(CurateError) as e:
+        apply(outer / "memory", {"changes": [{"op": "NOOP"}]})
+    assert str(e.value).endswith("(make the store its own repo, ignore it in the outer repo, or move it out)")
+
+
+def test_failing_check_ignore_refuses_with_nothing_written(tmp_path, monkeypatch):
+    outer = tmp_path / "outer"
+    mem = outer / "memory"
+    _note(mem, "a")
+    outer_repo(outer, IGNORED)
+    broken_check_ignore(tmp_path, monkeypatch)
+    with pytest.raises(CurateError, match="nothing written: git check-ignore failed .*fatal: boom"):
+        apply(mem, {"changes": [{"op": "UPDATE", "target": "a", "description": "changed"}]})
+    assert [p.name for p in mem.iterdir()] == ["a.md"] and "old desc" in (mem / "a.md").read_text()
 
 
 def test_uncommitted_target_edit_is_snapshotted_and_survives_revert(tmp_path):

@@ -305,3 +305,99 @@ def test_unopenable_lock_file_still_commits_and_records_journal_error(mem, monke
     assert "cogscribe: journal abcdef12" in git(mem, "log", "-1", "--format=%s")
     recorded = (state_dir(mem) / journal.ERROR_FILE).read_text()
     assert "StoreLockError" in recorded and "ran without the store lock (result: committed):" in recorded
+
+
+# --- a store inside another repository that ignores it is its own repository; one it tracks, or would, is refused --
+
+IGNORED = "/*\n!/.gitignore\n"
+TRACKABLE = {  # the outer repository holds, or could still take, a file of the store: (its .gitignore, force-add a note)
+    "note in the outer index": (IGNORED, True), "files only": ("*.md\n", False),
+    "contents": ("memory/*\n", False), "contents but notes": ("memory/*\n!memory/*.md\n", False),
+}
+
+
+def outer_repo(outer, ignore, *force_add):
+    """A repository with one commit of its .gitignore; `force_add` paths are staged on top."""
+    outer.mkdir(exist_ok=True)
+    git(outer, "init", "-q")
+    (outer / ".gitignore").write_text(ignore)
+    git(outer, "add", ".gitignore")
+    git(outer, *journal.GIT_CFG, "commit", "-q", "-m", "seed")
+    if force_add:
+        git(outer, "add", "-f", *map(str, force_add))
+
+
+def outer_state(outer):
+    return git(outer, "rev-parse", "HEAD"), git(outer, "ls-files", "-s"), git(outer, "status", "--porcelain")
+
+
+def broken_check_ignore(tmp_path, monkeypatch):
+    fake = tmp_path / "fakegit"
+    fake.write_text('#!/bin/sh\ncase " $* " in *" check-ignore "*) echo "fatal: boom" >&2; exit 128;; esac\nexec git "$@"\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(journal, "GIT", str(fake))
+
+
+@pytest.fixture
+def inner(tmp_path):
+    d = tmp_path / "outer" / "memory"
+    d.mkdir(parents=True)
+    (d / "a.md").write_text(NOTE)
+    return d
+
+
+def test_store_the_outer_repo_ignores_gets_its_own_journal(inner, monkeypatch, capsys):
+    outer_repo(inner.parent, IGNORED)
+    before = outer_state(inner.parent)
+    assert stop(monkeypatch, inner) == 0
+    assert (inner / ".git").is_dir()
+    assert git(inner, "log", "--format=%s").splitlines() == ["cogscribe: journal abcdef12 (2 files)"]
+    assert not (state_dir(inner) / journal.ERROR_FILE).exists() and git(inner, "remote") == ""
+    assert hook_out(monkeypatch, capsys, inner) == ""
+    assert outer_state(inner.parent) == before
+
+
+@pytest.mark.parametrize("ignore, force", TRACKABLE.values(), ids=TRACKABLE)
+def test_store_the_outer_repo_could_track_stays_nested(inner, monkeypatch, capsys, ignore, force):
+    outer = inner.parent
+    outer_repo(outer, ignore, *([inner / "a.md"] if force else []))
+    before = outer_state(outer)
+    assert stop(monkeypatch, inner) == 0
+    assert not (inner / ".git").exists() and not (inner / ".gitignore").exists()
+    assert hook_out(monkeypatch, capsys, inner) == f"cogscribe: journal is OFF - {inner.resolve()} is inside repo {outer.resolve()}\n"
+    assert git(outer, "ls-files", "-s") == before[1] and git(outer, "rev-parse", "HEAD") == before[0]
+
+
+def test_failing_check_ignore_initializes_nothing_and_is_recorded(inner, tmp_path, monkeypatch, capsys):
+    outer_repo(inner.parent, IGNORED)
+    broken_check_ignore(tmp_path, monkeypatch)
+    assert stop(monkeypatch, inner) == 0
+    assert not (inner / ".git").exists() and not (inner / ".gitignore").exists()
+    assert "RuntimeError: git check-ignore failed" in hook_out(monkeypatch, capsys, inner)
+    assert "fatal: boom" in (state_dir(inner) / journal.ERROR_FILE).read_text()
+    git(inner, "init", "-q")  # the store's own repository wins before check-ignore is asked
+    assert journal.stop(inner, "x") == "committed"
+
+
+def test_check_ignore_timeout_initializes_nothing_and_is_recorded(inner, monkeypatch):
+    outer_repo(inner.parent, IGNORED)
+    real = journal._git
+
+    def slow(d, *a, **k):
+        if a[0] == "check-ignore":
+            raise subprocess.TimeoutExpired("git check-ignore", 10)
+        return real(d, *a, **k)
+
+    monkeypatch.setattr(journal, "_git", slow)
+    assert journal.stop(inner, "x") == "error"
+    assert not (inner / ".git").exists()
+    assert "check-ignore" in (state_dir(inner) / journal.ERROR_FILE).read_text()
+
+
+def test_damaged_own_repo_in_an_ignoring_outer_repo_is_not_initialized_over(inner):
+    outer_repo(inner.parent, IGNORED)
+    (inner / ".git").mkdir()  # no HEAD: git skips it and finds the outer repository
+    (inner / ".git" / "config").write_text("")
+    assert journal.stop(inner, "x") == "error"
+    assert [p.name for p in (inner / ".git").iterdir()] == ["config"]
+    assert str(inner.resolve() / ".git") in (state_dir(inner) / journal.ERROR_FILE).read_text()

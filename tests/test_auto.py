@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from autokit import NOTE, err, hook_out, queue, stop
+from test_journal import IGNORED, broken_check_ignore, outer_repo, outer_state
 
 from cogscribe import auto, journal, pending
 from cogscribe.cli import main
@@ -220,6 +221,32 @@ def test_nested_store_fails_before_claude(env):
     assert auto.run(env.mem) == 1
     assert " CurateError: " in err(env) and "is inside repo" in err(env)
     assert env.calls() == [] and "s1" in pending.load(env.mem)
+
+
+def test_store_the_outer_repo_ignores_is_curated(env):
+    outer_repo(env.tmp, IGNORED)
+    before = outer_state(env.tmp)
+    queue(env, "s1")
+    assert auto.run(env.mem) == 0
+    assert len(env.calls()) == 1 and err(env) is None and "s1" not in pending.load(env.mem)
+    assert outer_state(env.tmp) == before
+
+
+def test_store_with_a_note_in_the_outer_index_fails_before_claude(env):
+    outer_repo(env.tmp, IGNORED, env.mem / "a.md")
+    before = outer_state(env.tmp)
+    queue(env, "s1")
+    assert auto.run(env.mem) == 1
+    assert "is inside repo" in err(env) and env.calls() == [] and not (env.mem / ".git").exists()
+    assert outer_state(env.tmp) == before
+
+
+def test_failing_check_ignore_fails_before_claude(env, monkeypatch):
+    outer_repo(env.tmp, IGNORED)
+    broken_check_ignore(env.tmp, monkeypatch)
+    queue(env, "s1")
+    assert auto.run(env.mem) == 1
+    assert "git check-ignore failed" in err(env) and env.calls() == [] and not (env.mem / ".git").exists()
 
 
 def test_nested_store_without_notes_fails_before_claude(env):

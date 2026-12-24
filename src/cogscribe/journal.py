@@ -1,9 +1,9 @@
 """Git journal for a memory store: the Stop hook commits whatever changed, so every write lands in history.
 
-The store dir is its own repository (`git init` on first use). A store nested in another repository is left
-alone (`nested` names that repo for the recall hook's OFF line). Commits use a fixed identity and run no
-user hooks or signing (GIT_CFG/git_env, shared with curate's commit). Only notes (`*.md` at any depth) and
-the store's .gitignore are staged; other files stay untracked. A held index.lock skips (the next Stop commits
+The store dir is its own repository (`git init` on first use). A store nested in another repository that does
+not ignore it is left alone (`nested` names that repo for the recall hook's OFF line). Commits use a fixed
+identity and run no user hooks or signing (GIT_CFG/git_env, shared with curate's commit). Only notes
+(`*.md` at any depth) and the store's .gitignore are staged; other files stay untracked. A held index.lock skips (the next Stop commits
 the same tree); one older than STALE_LOCK_S is a git killed mid-commit and is removed. Never pushes. commit()
 raises on any other git failure; stop() (the Stop-hook entry) records it in ERROR_FILE for the recall hook's
 OFF line and never raises.
@@ -85,10 +85,23 @@ def _has_notes(d: Path) -> bool:
 
 
 def _toplevel(d: Path) -> Path | None:
-    """The repo root holding d, or None when d is in no repository."""
+    """The root of the repository d (resolved) belongs to, or None when it is in none, or only inside one that ignores
+    it: d may then become its own. Raises when git cannot tell."""
     r = _git(d, "rev-parse", "--show-toplevel", check=False)
     if r.returncode == 0:
-        return Path(r.stdout.strip()).resolve()
+        top = Path(r.stdout.strip()).resolve()
+        if not _inside(top, d):
+            return top
+        # the absolute path, not ".": with `memory/*` git calls "." ignored though the outer repo may track a note;
+        # exit 1 also when the outer index holds a file below d
+        r = _git(d, "check-ignore", "-q", str(d), check=False)
+        if r.returncode == 1:
+            return top
+        if r.returncode != 0:
+            raise RuntimeError(f"git check-ignore failed in {d}: {' '.join(r.stderr.split())[:200]}")
+        if (d / ".git").exists():  # git skipped it (damaged) and found the outer repo: never re-init over it
+            raise RuntimeError(f"git cannot read {d / '.git'}: it finds {top} instead")
+        return None
     if (d / ".git").exists():  # a repo git can't read (corrupt, unsafe owner): never re-init over it
         raise RuntimeError(f"git rev-parse failed in {d}: {' '.join(r.stderr.split())[:200]}")
     return None
@@ -100,7 +113,7 @@ def _inside(top: Path | None, d: Path) -> bool:
 
 
 def nested(mem_dir) -> Path | None:
-    """The other repository a store with notes sits inside (journal OFF), else None. Never raises."""
+    """The other repository, not ignoring it, that a store with notes sits inside (journal OFF), else None. Never raises."""
     try:
         d = Path(mem_dir).resolve()
         if not _has_notes(d):  # the journal does nothing here anyway; no git call for an empty store
