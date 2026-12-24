@@ -159,9 +159,9 @@ on first use (`.cogscribe/`, the derived state, is ignored; a store from before 
 depth, deletions included, plus the store's `.gitignore`; other files stay untracked) as `cogscribe: journal
 <session> (<n> files)`, under a fixed `cogscribe` identity, without your git hooks or signing. Curator
 commits use the same identity. It never pushes and never blocks the session. A store that sits inside
-another repository is left alone, and a commit that fails is recorded in `.cogscribe/journal-error` until
-the next Stop that is not blocked by a busy lock; in both cases the recall hook says so on every prompt
-(`cogscribe: journal is OFF - ...`).
+another repository that does not ignore it is left alone, and a commit that fails is recorded in
+`.cogscribe/journal-error` until the next Stop that is not blocked by a busy lock; in both cases the
+recall hook says so on every prompt (`cogscribe: journal is OFF - ...`).
 
 The write guard (`cogscribe check-note`) also refuses a note or `MEMORY.md` holding a well-known credential
 format (private key, AWS, GitHub, Slack, OpenAI/Anthropic, Google keys); `curate apply` refuses such a
@@ -178,8 +178,8 @@ The `/cogscribe:cogscribe-curate` skill (in `src/cogscribe/skills/cogscribe-cura
 it gathers the learnings, recalls each candidate's neighbors, decides the operation and its relation to existing notes
 (compatible, contradictory, subsumes, subsumed), and hands one change-set to `cogscribe curate apply`. Before the first write
 that command makes undo possible: a store that is not yet a repository is initialized with a
-snapshot commit, and a store nested inside another
-repository is refused with nothing written. The output names the commit and its undo
+snapshot commit, and a store inside another
+repository that does not ignore it is refused with nothing written. The output names the commit and its undo
 (`git -C <store> revert <sha>`).
 
 Skill evolution (WikiSkill, formerly `engram evolve`) moved to https://github.com/greenclaw/wiki-skill.
@@ -267,7 +267,7 @@ sequenceDiagram
     alt valid
         E->>S: snapshot uncommitted notes, write, git commit (provenance)
         E-->>C: diff + commit sha (undo: git revert)
-    else invalid / nested store
+    else invalid / store inside a repo that does not ignore it
         E-->>C: error — store untouched
     end
     Note over U,S: undo any time: git -C store revert sha
