@@ -87,14 +87,16 @@ def _has_notes(d: Path) -> bool:
 def _toplevel(d: Path) -> Path | None:
     """The root of the repository d (resolved) belongs to, or None when it is in none, or only inside one that ignores
     it: d may then become its own. Raises when git cannot tell."""
-    r = _git(d, "rev-parse", "--show-toplevel", check=False)
+    r = _git(d, "rev-parse", "--show-toplevel", "--show-prefix", check=False)
     if r.returncode == 0:
-        top = Path(r.stdout.strip()).resolve()
+        root, prefix = r.stdout.split("\n")[:2]  # prefix: d below root, empty when d is the root
+        top = Path(root).resolve()
         if not _inside(top, d):
             return top
         # the absolute path, not ".": with `memory/*` git calls "." ignored though the outer repo may track a note;
-        # exit 1 also when the outer index holds a file below d
-        r = _git(d, "check-ignore", "-q", str(d), check=False)
+        # exit 1 also when the outer index holds a file below d. Git's spelling of the path, not d's: it matches the
+        # index by exact case, and on macOS d keeps the case it was typed in
+        r = _git(d, "check-ignore", "-q", str(top / prefix), check=False)
         if r.returncode == 1:
             return top
         if r.returncode != 0:

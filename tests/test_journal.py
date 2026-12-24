@@ -368,6 +368,15 @@ def test_store_the_outer_repo_could_track_stays_nested(inner, monkeypatch, capsy
     assert git(outer, "ls-files", "-s") == before[1] and git(outer, "rev-parse", "HEAD") == before[0]
 
 
+def test_case_variant_path_of_a_store_in_the_outer_index_stays_nested(inner):
+    outer, variant = inner.parent, inner.parent / "MEMORY"
+    if not variant.exists():
+        pytest.skip("case-sensitive filesystem")
+    outer_repo(outer, IGNORED, inner / "a.md")
+    assert journal.nested(variant) == outer.resolve()  # git matches its index by exact case
+    assert journal.commit(variant, "x") == "nested" and not (inner / ".git").exists()
+
+
 def test_failing_check_ignore_initializes_nothing_and_is_recorded(inner, tmp_path, monkeypatch, capsys):
     outer_repo(inner.parent, IGNORED)
     broken_check_ignore(tmp_path, monkeypatch)
